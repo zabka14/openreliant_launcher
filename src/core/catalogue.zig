@@ -20,6 +20,7 @@ const manifests = @import("mod_manifest.zig");
 const mods = @import("mods.zig");
 const Mod = mods.Mod;
 const parseVersion = manifests.parseVersion;
+const png = @import("png.zig");
 const profile = @import("profile.zig");
 const replaceFile = @import("settings.zig").replaceFile;
 const stand_in = @import("stand_in.zig");
@@ -145,12 +146,17 @@ pub const Action = union(enum) {
     none,
     /// It is there as this folder, which the player put there: it is left alone.
     by_hand: []const u8,
+    /// It is there, and this repository, which it came from, can't be read: another one's isn't offered in
+    /// its place.
+    repository_unread: []const u8,
     /// It needs this version of the engine.
     engine_too_old: Version,
 };
 
 /// What can be done with `entry`, in a game that has the mods `there`, played by the engine `running`.
-pub fn actionOf(description: *const mods.Description, entry: *const Entry, there: []const Mod, running: ?Version) Action {
+/// `unread` is the repository that the mod came from, when it is another than that of `entry` and isn't
+/// read.
+pub fn actionOf(description: *const mods.Description, entry: *const Entry, there: []const Mod, running: ?Version, unread: ?[]const u8) Action {
     var archive: ?*const Mod = null;
     for (there) |*mod| if (std.ascii.eqlIgnoreCase(description.plainName(mod.name), entry.id)) switch (mod.kind) {
         .folder => return .{ .by_hand = mod.name },
@@ -161,6 +167,7 @@ pub fn actionOf(description: *const mods.Description, entry: *const Entry, there
         const offered = entry.number orelse break :action .install_again;
         break :action if (offered.order(own) == .gt) .update else .none;
     } else .install;
+    if (action == .update or action == .install_again) if (unread) |repository| return .{ .repository_unread = repository };
     if (action != .none) if (entry.needs(running)) |version| return .{ .engine_too_old = version };
     return action;
 }
@@ -303,6 +310,9 @@ pub const Catalogue = struct {
     /// The repositories that couldn't be read, in their order.
     failed: []const Failure = &.{},
 
+    /// Those that didn't answer yet, in the order of the list.
+    pending: []const Repository = &.{},
+
     pub const Failure = struct { repository: Repository, err: anyerror };
 
     /// The place of the mod `id`, in any case.
@@ -312,9 +322,10 @@ pub const Catalogue = struct {
     }
 };
 
-/// Reads the lists of the repositories. It sends one event, once it has tried them all.
+/// Reads the lists of the repositories, all at once. It sends an event as each answers, and is done with
+/// them when none is pending.
 pub const Reading = Job(union(enum) {
-    /// In the job's memory.
+    /// What was read so far, in the job's memory.
     read: Catalogue,
     failed: Allocator.Error,
 }, void);
@@ -326,7 +337,6 @@ pub fn run(job: *Reading, network: fetch.Network, description: *const mods.Descr
         error.Canceled => |canceled| return canceled,
         error.OutOfMemory => |other| return job.send(.{ .failed = other }),
     };
-    try job.send(.{ .read = catalogue });
     if (kept) |folder| if (catalogue.failed.len == 0) thumbnails.tidy(job.gpa, job.io, folder, catalogue.entries) catch |err| switch (err) {
         error.Canceled => |canceled| return canceled,
         // They only take room.
@@ -334,29 +344,93 @@ pub fn run(job: *Reading, network: fetch.Network, description: *const mods.Descr
     };
 }
 
+/// What came of asking one repository.
+const Answered = union(enum) {
+    pending,
+    /// The mods of its list alone.
+    read: []const Entry,
+    failed: anyerror,
+};
+
+const Arrival = struct {
+    /// The place of the repository in the list.
+    at: usize,
+    text: fetch.Error![]const u8,
+};
+
 fn gather(job: *Reading, network: fetch.Network, description: *const mods.Description, from: []const Repository) (Allocator.Error || Io.Cancelable)!Catalogue {
-    const arena = job.arena();
-    var entries: std.ArrayList(Entry) = .empty;
-    var failed: std.ArrayList(Catalogue.Failure) = .empty;
-    for (from) |repository| readOne(job, network, description, repository, &entries) catch |err| switch (err) {
-        error.Canceled, error.OutOfMemory => |other| return other,
-        else => try failed.append(arena, .{ .repository = repository, .err = err }),
-    };
-    std.mem.sort(Entry, entries.items, {}, Entry.before);
-    return .{ .entries = entries.items, .failed = failed.items };
+    // Each has its own, since they are asked at the same time.
+    const memories = try job.gpa.alloc(std.heap.ArenaAllocator, from.len);
+    defer job.gpa.free(memories);
+    for (memories) |*memory| memory.* = .init(job.gpa);
+    defer for (memories) |memory| memory.deinit();
+    const answers = try job.gpa.alloc(Answered, from.len);
+    defer job.gpa.free(answers);
+    @memset(answers, .pending);
+
+    const Asking = Io.Select(union(enum) { arrived: Arrival });
+    const room = try job.gpa.alloc(Asking.Union, from.len);
+    defer job.gpa.free(room);
+    var asking: Asking = .init(job.io, room);
+    defer asking.cancelDiscard();
+    for (from, memories, 0..) |repository, *memory, at| {
+        const args = .{ network, memory.allocator(), repository, at };
+        // Without another thread they are asked one after the other.
+        asking.concurrent(.arrived, ask, args) catch asking.async(.arrived, ask, args);
+    }
+
+    var catalogue: Catalogue = .{};
+    if (from.len == 0) try job.send(.{ .read = catalogue });
+    for (from) |_| {
+        const arrival = (try asking.await()).arrived;
+        answers[arrival.at] = if (arrival.text) |text| read: {
+            var entries: std.ArrayList(Entry) = .empty;
+            break :read if (addList(job.gpa, job.arena(), description, from[arrival.at], text, &entries)) |_| .{ .read = entries.items } else |err| switch (err) {
+                error.OutOfMemory => |other| return other,
+                else => .{ .failed = err },
+            };
+        } else |err| switch (err) {
+            error.Canceled, error.OutOfMemory => |other| return other,
+            else => .{ .failed = err },
+        };
+        _ = memories[arrival.at].reset(.free_all);
+        catalogue = try merge(job.gpa, job.arena(), from, answers);
+        try job.send(.{ .read = catalogue });
+    }
+    return catalogue;
 }
 
-fn readOne(job: *Reading, network: fetch.Network, description: *const mods.Description, repository: Repository, entries: *std.ArrayList(Entry)) !void {
-    var memory: std.heap.ArenaAllocator = .init(job.gpa);
-    defer memory.deinit();
-    const text = try network.read(memory.allocator(), .{
+fn ask(network: fetch.Network, arena: Allocator, repository: Repository, at: usize) Arrival {
+    return .{ .at = at, .text = network.read(arena, .{
         .url = repository.url,
         .limit = max_list,
         .reach = repository.reach(),
         .patience = small_patience,
         .within = small_time,
-    });
-    try addList(job.gpa, job.arena(), description, repository, text, entries);
+    }) };
+}
+
+/// The catalogue that the repositories `from` make, whichever answered first: the first in the list that
+/// has a mod wins.
+fn merge(gpa: Allocator, arena: Allocator, from: []const Repository, answers: []const Answered) Allocator.Error!Catalogue {
+    var memory: std.heap.ArenaAllocator = .init(gpa);
+    defer memory.deinit();
+    // In small letters.
+    var taken: std.StringHashMapUnmanaged(void) = .empty;
+    var entries: std.ArrayList(Entry) = .empty;
+    var failed: std.ArrayList(Catalogue.Failure) = .empty;
+    var pending: std.ArrayList(Repository) = .empty;
+    for (from, answers) |repository, answer| switch (answer) {
+        .pending => try pending.append(arena, repository),
+        .failed => |err| try failed.append(arena, .{ .repository = repository, .err = err }),
+        .read => |listed| for (listed) |entry| {
+            if (entries.items.len == max_entries) break;
+            const id = try std.ascii.allocLowerString(memory.allocator(), entry.id);
+            if (!(try taken.getOrPut(memory.allocator(), id)).found_existing) try entries.append(arena, entry);
+        },
+    };
+    std.mem.sort(Entry, entries.items, {}, Entry.before);
+    return .{ .entries = entries.items, .failed = failed.items, .pending = pending.items };
 }
 
 /// How long a server may send nothing of a list or a picture, and how long one may take in all.
@@ -365,11 +439,11 @@ const small_time: Io.Duration = .fromSeconds(60);
 
 /// The pictures of the mods, kept in a folder of the launcher's so that each is fetched once.
 pub const thumbnails = struct {
-    const png = @import("png.zig");
     const Sha256 = std.crypto.hash.sha2.Sha256;
 
     const max_file = 2 * 1024 * 1024;
     const max_pixels = 1024 * 1024;
+    const max_picture = 4 * max_pixels;
     const extension = ".png";
     const name_length = 2 * Sha256.digest_length + extension.len;
 
@@ -396,7 +470,7 @@ pub const thumbnails = struct {
         const file = if (kept) |folder| try std.fs.path.join(scratch, &.{ folder, &nameOf(entry) }) else null;
         if (file) |path| {
             if (disk.readFile(job.io, Io.Dir.cwd(), path, scratch, .limited(max_file))) |bytes| {
-                if (png.read(job.arena(), bytes, max_pixels)) |picture| return picture else |_| {}
+                if (png.read(job.arena(), bytes, max_picture)) |picture| return picture else |_| {}
             } else |err| if (err == error.Canceled) return error.Canceled;
         }
         const bytes = try network.read(scratch, .{
@@ -406,7 +480,7 @@ pub const thumbnails = struct {
             .patience = small_patience,
             .within = small_time,
         });
-        const picture = try png.read(job.arena(), bytes, max_pixels);
+        const picture = try png.read(job.arena(), bytes, max_picture);
         if (file) |path| replaceFile(job.io, .cwd(), path, bytes) catch |err| switch (err) {
             error.Canceled => |canceled| return canceled,
             // It is fetched again the next time.
@@ -625,9 +699,13 @@ test actionOf {
             .repository = "",
             .reach = .stranger,
         };
-        try testing.expectEqual(case.expected, std.meta.activeTag(actionOf(&stand_in.mods, &entry, case.there, try .parse("1.1.0"))));
+        try testing.expectEqual(case.expected, std.meta.activeTag(actionOf(&stand_in.mods, &entry, case.there, try .parse("1.1.0"), null)));
+        // Another repository's doesn't take the place of one whose own isn't read.
+        const held_back = actionOf(&stand_in.mods, &entry, case.there, null, "official");
+        const has_archive = case.there.len == 1 and case.there[0].kind == .archive and case.expected != .install and case.expected != .none;
+        try testing.expectEqual(has_archive, held_back == .repository_unread);
         // Nothing is known of what an engine without a version can't do.
-        if (case.expected == .engine_too_old) try testing.expect(actionOf(&stand_in.mods, &entry, case.there, null) != .engine_too_old);
+        if (case.expected == .engine_too_old) try testing.expect(actionOf(&stand_in.mods, &entry, case.there, null, null) != .engine_too_old);
     }
 }
 
@@ -683,6 +761,45 @@ fn waitFor(job: anytype) !@typeInfo(@TypeOf(job.next())).optional.child {
     return error.TestTimedOut;
 }
 
+/// What the repositories offer, once all have answered.
+fn waitForWhole(job: *Reading) !Catalogue {
+    while (true) {
+        const found = (try waitFor(job)).read;
+        if (found.pending.len == 0) return found;
+    }
+}
+
+test "a slow repository holds back only its own mods, and still comes first" {
+    var fixture: Fixture = .create();
+    defer fixture.destroy();
+    var end: Io.Event = .unset;
+    const others = try fixture.list(&.{ "ships1", "ships2" });
+    try fixture.network.put("https://slow.test/", .{ .late = .{ .end = &end, .bytes = try fixture.list(&.{ "SHIPS1", "sound1" }) } });
+    try fixture.network.put("https://b.test/", .{ .bytes = others });
+    const job = try fixture.read(&.{ .{ .name = "slow", .url = "https://slow.test/" }, .{ .name = "b", .url = "https://b.test/" } });
+    defer job.destroy();
+    const first = (try waitFor(job)).read;
+    try testing.expectEqualStrings("slow", first.pending[0].name);
+    try testing.expectEqual(2, first.entries.len);
+    try testing.expectEqualStrings("b", first.entries[first.find("ships1").?].repository);
+    end.set(testing.io);
+    const whole = try waitForWhole(job);
+    try testing.expectEqual(3, whole.entries.len);
+    try testing.expectEqualStrings("slow", whole.entries[whole.find("ships1").?].repository);
+    try testing.expectEqualStrings("b", whole.entries[whole.find("ships2").?].repository);
+}
+
+test "a picture of 640 by 480 is shown" {
+    var fixture: Fixture = .create();
+    defer fixture.destroy();
+    const arena = fixture.network.arena();
+    const pixels = try arena.alloc(u8, 4 * 640 * 480);
+    @memset(pixels, 0);
+    const url = "https://a.test/large.png";
+    try fixture.network.put(url, .{ .bytes = try png.build(arena, 640, 480, pixels) });
+    try testing.expectEqual(640, try fixture.picture(.{ .id = "viper", .archive = "", .size = 0, .digest = @splat(0), .thumbnail = url, .repository = "", .reach = .stranger }));
+}
+
 test "a repository that can't be read is named with the reason, and the others still count" {
     var fixture: Fixture = .create();
     defer fixture.destroy();
@@ -696,7 +813,7 @@ test "a repository that can't be read is named with the reason, and the others s
         .{ .name = "off", .url = "https://off.test/" },
     });
     defer job.destroy();
-    const found = (try waitFor(job)).read;
+    const found = try waitForWhole(job);
     try testing.expectEqual(3, found.entries.len);
     for ([_][]const u8{ "ships1", "ships2", "sound1" }, found.entries) |id, entry| try testing.expectEqualStrings(id, entry.id);
     try testing.expectEqual(1, found.find("SHIPS2").?);
@@ -734,13 +851,13 @@ test "a picture is fetched once, and goes with its mod" {
     try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "pictures/mine.png", .data = "" });
     try fixture.network.put("https://b.test/", .{ .bytes = try fixture.list(&.{"ships1"}) });
     const failing = try fixture.read(&.{ .{ .name = "b", .url = "https://b.test/" }, .{ .name = "gone", .url = "https://gone.test/" } });
-    _ = try waitFor(failing);
+    _ = try waitForWhole(failing);
     while (!failing.isOver()) try testing.io.sleep(.fromMilliseconds(1), .awake);
     failing.destroy();
     try fixture.tmp.dir.access(testing.io, path, .{});
     const job = try fixture.read(&.{.{ .name = "b", .url = "https://b.test/" }});
     defer job.destroy();
-    _ = try waitFor(job);
+    _ = try waitForWhole(job);
     while (!job.isOver()) try testing.io.sleep(.fromMilliseconds(1), .awake);
     try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, path, .{}));
     try fixture.tmp.dir.access(testing.io, "pictures/mine.png", .{});

@@ -170,6 +170,8 @@ pub const CatalogueAction = union(enum) {
     open,
     /// Read them again.
     read,
+    /// Stop reading them.
+    stop,
     choose: []const u8,
     /// Install the mod, or its newer version.
     install: []const u8,

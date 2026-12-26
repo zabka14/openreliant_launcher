@@ -53,7 +53,7 @@ pub const Catalogue = struct {
             page.open(.text);
             defer page.close();
             if (said) |what| if (what.problem) widgets.problem(what.words) else widgets.text(what.words);
-            for (failed) |failure| widgets.problem(gui.fill(words.unread, .{ .name = failure.repository.name, .reason = strings.repositoryReason(failure.err) }));
+            drawUnread(failed);
         }
         {
             page.open(.content);
@@ -73,7 +73,9 @@ pub const Catalogue = struct {
             if (count > 0) if (widgets.button(update_all, .{ .kind = .main, .enabled = launcher.canGetMod() })) {
                 view.catalogue = .update_all;
             };
-            if (widgets.button(words.refresh, .{ .enabled = own.exists() and !own.isReading() and launcher.network != null })) view.catalogue = .read;
+            if (own.isReading()) {
+                if (widgets.button(strings.common.cancel, .{})) view.catalogue = .stop;
+            } else if (widgets.button(words.refresh, .{ .enabled = own.exists() and launcher.network != null })) view.catalogue = .read;
             if (widgets.button(strings.repositories.open, .{})) view.go = .repositories;
             if (widgets.button(strings.mods.title, .{})) view.go = .mods;
         }
@@ -82,7 +84,7 @@ pub const Catalogue = struct {
 
     fn drawContent(screen: *Catalogue, view: *View, found: *const catalogues.Catalogue) void {
         if (found.entries.len == 0) {
-            if (found.failed.len == 0) widgets.text(words.none);
+            if (found.failed.len == 0 and found.pending.len == 0) widgets.text(words.none);
             return;
         }
         const room = c.ImGui_GetContentRegionAvail();
@@ -162,9 +164,23 @@ pub const Catalogue = struct {
 /// What the player should know before the list.
 fn situation(launcher: *const Launcher) ?mods.Said {
     if (mods.situation(launcher)) |said| return said;
-    if (launcher.catalogue.isReading()) return .{ .words = words.reading };
-    if (!launcher.catalogue.exists()) return .{ .words = words.no_repository };
+    const own = &launcher.catalogue;
+    if (own.reading) |reading| return .{ .words = gui.fill(words.reading, .{ .names = named(reading.pending) }) };
+    if (!own.exists()) return .{ .words = words.no_repository };
+    // The player stopped it.
+    if (own.found()) |found| if (found.pending.len > 0) return .{ .words = gui.fill(words.not_read, .{ .names = named(found.pending) }) };
     return null;
+}
+
+fn named(repositories: []const catalogues.Repository) []const u8 {
+    const names = gui.frameArena().alloc([]const u8, repositories.len) catch @panic("out of memory");
+    for (names, repositories) |*name, repository| name.* = repository.name;
+    return std.mem.join(gui.frameArena(), ", ", names) catch @panic("out of memory");
+}
+
+/// Says which repositories can't be read, and why.
+pub fn drawUnread(failed: []const catalogues.Catalogue.Failure) void {
+    for (failed) |failure| widgets.problem(gui.fill(words.unread, .{ .name = failure.repository.name, .reason = strings.repositoryReason(failure.err) }));
 }
 
 fn pictureOf(view: *const View, at: usize) ?catalogue_row.Picture {
@@ -183,15 +199,19 @@ fn titled(name: []const u8) []const u8 {
 }
 
 fn detailOf(entry: *const Entry) []const u8 {
-    const version = if (entry.version) |version| gui.fill(strings.common.version, .{ .version = version }) else null;
-    if (version != null and entry.author != null) return gui.print("{s}, {s}", .{ version.?, entry.author.? });
-    return version orelse entry.author orelse entry.id;
+    return versionAndAuthor(entry.version, entry.author) orelse entry.id;
+}
+
+/// The words for the version and the author of a mod, or null when neither is known.
+pub fn versionAndAuthor(version: ?[]const u8, author: ?[]const u8) ?[]const u8 {
+    const numbered = gui.fill(strings.common.version, .{ .version = version orelse return author });
+    return if (author) |name| gui.print("{s}, {s}", .{ numbered, name }) else numbered;
 }
 
 fn stateOf(launcher: *const Launcher, action: catalogues.Action) []const u8 {
     return switch (action) {
         .install => "",
-        .install_again, .none, .by_hand => words.installed,
+        .install_again, .none, .by_hand, .repository_unread => words.installed,
         .update => words.update,
         .engine_too_old => gui.fill(words.engine_too_old, .{ .engine = launcher.game.engine.name }),
     };
@@ -229,6 +249,7 @@ fn drawAction(view: *View, entry: *const Entry, action: catalogues.Action) void 
         .update => gui.fill(strings.update.install, .{ .version = entry.version orelse "" }),
         .none => return widgets.text(words.up_to_date_one),
         .by_hand => |folder| return widgets.text(gui.fill(words.by_hand, .{ .folder = folder })),
+        .repository_unread => |name| return widgets.text(gui.fill(words.origin_unread, .{ .name = name })),
         .engine_too_old => |version| return drawRemedy(view, version),
     };
     if (widgets.button(button, .{ .kind = .main, .enabled = launcher.canGetMod() })) view.catalogue = .{ .install = entry.id };
@@ -272,4 +293,40 @@ test titled {
     defer gui.newFrame();
     try std.testing.expectEqualStrings("Capital ships", titled("capital-ships"));
     try std.testing.expectEqualStrings("", titled(""));
+}
+
+fn testEntry(entry: struct { id: []const u8 = "", name: ?[]const u8 = null, version: ?[]const u8 = null, author: ?[]const u8 = null, category: ?[]const u8 = null }) Entry {
+    return .{
+        .id = entry.id,
+        .name = entry.name,
+        .version = entry.version,
+        .author = entry.author,
+        .category = entry.category,
+        .archive = "",
+        .size = 0,
+        .digest = @splat(0),
+        .repository = "",
+        .reach = .stranger,
+    };
+}
+
+test "a search looks in the name, the id, the author and the category, in any case" {
+    const entry = testEntry(.{ .id = "viper", .name = "Red ships", .author = "Ann", .category = "ships/fighters" });
+    for ([_][]const u8{ "", "RED", "vip", "ann", "fighters" }) |search| try std.testing.expect(Catalogue.matches(&entry, search));
+    try std.testing.expect(!Catalogue.matches(&entry, "blue"));
+    try std.testing.expect(!Catalogue.matches(&testEntry(.{}), "red"));
+}
+
+test detailOf {
+    defer gui.newFrame();
+    const expect = std.testing.expectEqualStrings;
+    try expect("Version 1.2, Ann", detailOf(&testEntry(.{ .version = "1.2", .author = "Ann" })));
+    try expect("Version 1.2", detailOf(&testEntry(.{ .version = "1.2" })));
+    try expect("Ann", detailOf(&testEntry(.{ .author = "Ann" })));
+    try expect("viper", detailOf(&testEntry(.{ .id = "viper" })));
+}
+
+test named {
+    defer gui.newFrame();
+    try std.testing.expectEqualStrings("one, two", named(&.{ .{ .name = "one", .url = "" }, .{ .name = "two", .url = "" } }));
 }

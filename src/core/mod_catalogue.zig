@@ -25,9 +25,11 @@ pub const ModCatalogue = struct {
     memory: std.heap.ArenaAllocator,
     repositories: []const Repository = &.{},
 
-    /// The job that reads the repositories, and whether the player asked for it.
-    reading: ?struct { job: *catalogues.Reading, asked: bool, of: u64 } = null,
-    /// The job that read what is shown, which holds it in its memory, and the repositories it is of.
+    /// The job that reads the repositories, and whether the player asked for it. `pending` are those that
+    /// didn't answer yet.
+    reading: ?struct { job: *catalogues.Reading, asked: bool, of: u64, pending: []const Repository } = null,
+    /// The job that read what is shown, which holds it in its memory, and the repositories it is of. It is
+    /// also the one of `reading` while only some of them answered.
     shown: ?struct { job: *catalogues.Reading, of: u64 } = null,
     catalogue: Catalogue = .{},
     /// The repositories that were read last, or that the launcher tried to read.
@@ -65,7 +67,7 @@ pub const ModCatalogue = struct {
     }
 
     pub fn deinit(own: *ModCatalogue) void {
-        if (own.reading) |reading| reading.job.destroy();
+        if (own.reading) |reading| if (!own.isShown(reading.job)) reading.job.destroy();
         if (own.shown) |shown| shown.job.destroy();
         for (own.pictures) |picture| if (picture.job) |job| job.destroy();
         for (own.leaving.items) |job| job.destroy();
@@ -84,12 +86,17 @@ pub const ModCatalogue = struct {
         var memory: std.heap.ArenaAllocator = .init(own.gpa);
         errdefer memory.deinit();
         const arena = memory.allocator();
-        const kept = try arena.alloc(Repository, repositories.len);
-        for (kept, repositories) |*one, given| one.* = .{ .name = try arena.dupe(u8, given.name), .url = try arena.dupe(u8, given.url) };
+        const kept = try dupe(arena, repositories);
         own.memory.deinit();
         own.memory = memory;
         own.repositories = kept;
         if (own.reading) |reading| if (reading.of != own.mark()) try own.stop();
+    }
+
+    fn dupe(arena: Allocator, repositories: []const Repository) Allocator.Error![]const Repository {
+        const made = try arena.alloc(Repository, repositories.len);
+        for (made, repositories) |*one, given| one.* = .{ .name = try arena.dupe(u8, given.name), .url = try arena.dupe(u8, given.url) };
+        return made;
     }
 
     fn same(a: []const Repository, b: []const Repository) bool {
@@ -119,6 +126,14 @@ pub const ModCatalogue = struct {
         return if (shown.of == own.mark()) &own.catalogue else null;
     }
 
+    /// Whether the repository `name` is one of those of the game shown, and what is shown lacks its mods.
+    pub fn isUnread(own: *const ModCatalogue, name: []const u8) bool {
+        const catalogue = own.found() orelse return false;
+        for (catalogue.failed) |failure| if (std.ascii.eqlIgnoreCase(failure.repository.name, name)) return true;
+        for (catalogue.pending) |repository| if (std.ascii.eqlIgnoreCase(repository.name, name)) return true;
+        return false;
+    }
+
     pub fn isReading(own: *const ModCatalogue) bool {
         return own.reading != null;
     }
@@ -136,7 +151,7 @@ pub const ModCatalogue = struct {
 
     /// Reads the repositories. `asked` says whether the player wants it. What is shown stays until that
     /// is done. `kept` is the folder that keeps the pictures.
-    pub fn look(own: *ModCatalogue, network: fetch.Network, description: *const Description, kept: ?[]const u8, asked: bool) (Allocator.Error || Io.ConcurrentError)!void {
+    pub fn read(own: *ModCatalogue, network: fetch.Network, description: *const Description, kept: ?[]const u8, asked: bool) (Allocator.Error || Io.ConcurrentError)!void {
         if (!own.exists()) return;
         own.tried = own.mark();
         if (own.reading) |*reading| {
@@ -147,10 +162,9 @@ pub const ModCatalogue = struct {
         errdefer job.destroy();
         const arena = job.arena();
         // The job keeps its own, which outlive the ones of the game shown.
-        const from = try arena.alloc(Repository, own.repositories.len);
-        for (from, own.repositories) |*one, given| one.* = .{ .name = try arena.dupe(u8, given.name), .url = try arena.dupe(u8, given.url) };
-        try job.start(catalogues.run, .{ network, description, @as([]const Repository, from), if (kept) |folder| @as(?[]const u8, try arena.dupe(u8, folder)) else null });
-        own.reading = .{ .job = job, .asked = asked, .of = own.mark() };
+        const from = try dupe(arena, own.repositories);
+        try job.start(catalogues.run, .{ network, description, from, if (kept) |folder| @as(?[]const u8, try arena.dupe(u8, folder)) else null });
+        own.reading = .{ .job = job, .asked = asked, .of = own.mark(), .pending = from };
     }
 
     /// Stops what the launcher reads by itself, and has it read again once it may.
@@ -159,32 +173,63 @@ pub const ModCatalogue = struct {
         if (!reading.asked) try own.stop();
     }
 
+    /// Stops reading because the player wants it. What came stays, and nothing is read again by itself.
+    pub fn cancel(own: *ModCatalogue) Allocator.Error!void {
+        if (own.reading == null) return;
+        const tried = own.tried;
+        try own.stop();
+        own.tried = tried;
+    }
+
     fn stop(own: *ModCatalogue) Allocator.Error!void {
-        try own.leaving.ensureUnusedCapacity(own.gpa, 1);
         const reading = own.reading.?;
-        reading.job.cancel();
-        own.leaving.appendAssumeCapacity(reading.job);
         own.reading = null;
         own.tried = null;
+        // What is shown is in its memory.
+        if (own.isShown(reading.job)) reading.job.cancel() else try own.letGo(reading.job);
+    }
+
+    /// Whether what is shown is in the memory of `job`.
+    fn isShown(own: *const ModCatalogue, job: *const catalogues.Reading) bool {
+        return if (own.shown) |shown| shown.job == job else false;
+    }
+
+    /// Lets go of a job that may take a while to end.
+    fn letGo(own: *ModCatalogue, job: *catalogues.Reading) Allocator.Error!void {
+        try own.leaving.ensureUnusedCapacity(own.gpa, 1);
+        job.cancel();
+        own.leaving.appendAssumeCapacity(job);
+    }
+
+    /// Whether every repository answered for what is shown.
+    pub fn isWhole(own: *const ModCatalogue) bool {
+        return if (own.found()) |catalogue| catalogue.pending.len == 0 else false;
+    }
+
+    /// Shows what `reading` read so far. What is whole stays until the new one is whole too.
+    fn take(own: *ModCatalogue, given: Catalogue) Allocator.Error!void {
+        const reading = &own.reading.?;
+        reading.pending = given.pending;
+        const whole = given.pending.len == 0;
+        if (!whole and own.isWhole()) return;
+        try own.forgetPictures();
+        if (own.shown) |shown| if (shown.job != reading.job) try own.letGo(shown.job);
+        own.shown = .{ .job = reading.job, .of = reading.of };
+        own.catalogue = given;
+        if (whole) own.reading = null;
+        // The mod that the player looked at may be in a list that didn't come yet.
+        if (own.chosenPlace() == null and (whole or own.chosen == null)) try own.choose(if (given.entries.len > 0) given.entries[0].id else null);
     }
 
     /// Takes in what the jobs sent.
     pub fn update(own: *ModCatalogue) Allocator.Error!void {
-        if (own.reading) |reading| while (reading.job.next()) |event| switch (event) {
-            .read => |read| {
-                try own.forgetPictures();
-                if (own.shown) |shown| shown.job.destroy();
-                own.shown = .{ .job = reading.job, .of = reading.of };
-                own.catalogue = read;
-                own.reading = null;
-                if (own.chosenPlace() == null) try own.choose(if (read.entries.len > 0) read.entries[0].id else null);
-                break;
-            },
+        while (own.reading) |reading| switch (reading.job.next() orelse break) {
+            .read => |catalogue| try own.take(catalogue),
             .failed => |err| return err,
         };
         if (own.reading) |reading| if (reading.job.isOver()) {
-            reading.job.destroy();
             own.reading = null;
+            if (!own.isShown(reading.job)) reading.job.destroy();
         };
         for (&own.pictures) |*picture| if (picture.pending) if (picture.job.?.next()) |event| {
             picture.picture = event.read;
@@ -222,7 +267,7 @@ pub const ModCatalogue = struct {
 
     /// Has the pictures of the mods at `places` fetched, which are on the screen, a few at a time. Each
     /// call is a turn: the ones that were seen the longest ago make room.
-    pub fn show(own: *ModCatalogue, network: fetch.Network, kept: ?[]const u8, places: []const usize) Allocator.Error!void {
+    pub fn fetchPictures(own: *ModCatalogue, network: fetch.Network, kept: ?[]const u8, places: []const usize) Allocator.Error!void {
         const catalogue = own.found() orelse return;
         own.turn += 1;
         for (places) |place| if (own.pictureOf(place)) |picture| {
@@ -306,7 +351,7 @@ const Fixture = struct {
     }
 
     fn look(fixture: *Fixture, asked: bool) !void {
-        try fixture.own.look(fixture.network.network(), &stand_in.mods, null, asked);
+        try fixture.own.read(fixture.network.network(), &stand_in.mods, null, asked);
     }
 
     fn settle(fixture: *Fixture) !void {
@@ -359,6 +404,49 @@ test "what is shown is of the repositories of the game shown" {
     try testing.expect(!own.exists() and own.found() == null);
 }
 
+test "a repository that answered is shown while another is awaited, until the player stops that" {
+    var fixture: Fixture = undefined;
+    fixture.init();
+    defer fixture.deinit();
+    const own = &fixture.own;
+    try fixture.put("https://one.test/", 2);
+    try fixture.network.put("https://two.test/", .{ .stays = "{" });
+    try own.follow(&.{ first[0], second[0] });
+    try fixture.look(true);
+    for (0..2000) |_| {
+        try own.update();
+        if (own.found() != null) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expectEqual(2, own.found().?.entries.len);
+    try testing.expect(own.isReading() and !own.isWhole());
+    try testing.expectEqualStrings("two", own.reading.?.pending[0].name);
+    try testing.expect(own.isUnread("TWO") and !own.isUnread("one"));
+    try own.cancel();
+    try testing.expect(!own.isReading() and !own.isNew() and own.isUnread("two"));
+    try testing.expectEqual(2, own.found().?.entries.len);
+
+    // Read again, whole this time, then what is whole stays until the rest came.
+    try fixture.put("https://two.test/", 3);
+    try fixture.look(true);
+    try fixture.settle();
+    try testing.expect(own.isWhole());
+    try testing.expectEqual(3, own.found().?.entries.len);
+    try fixture.network.put("https://two.test/", .{ .stays = "{" });
+    fixture.network.waiting.reset();
+    try fixture.look(true);
+    try fixture.network.waiting.wait(testing.io);
+    for (0..200) |_| {
+        try own.update();
+        if (own.reading.?.pending.len == 1) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expect(own.isWhole() and own.found().?.entries.len == 3);
+    try own.cancel();
+    try fixture.settle();
+    try testing.expect(own.isWhole());
+}
+
 test "what the launcher reads by itself stops, and what the player asked for goes on" {
     var fixture: Fixture = undefined;
     fixture.init();
@@ -394,14 +482,14 @@ test "the pictures on the screen are fetched, and make room for others" {
     for (&places, 0..) |*place, index| place.* = index;
     const network = fixture.network.network();
     for (0..count) |_| {
-        try own.show(network, null, places[0..ModCatalogue.most_pictures]);
+        try own.fetchPictures(network, null, places[0..ModCatalogue.most_pictures]);
         try fixture.settle();
     }
     for (places[0..ModCatalogue.most_pictures]) |place| try testing.expect(own.pictureOf(place).?.picture != null);
     // More than there is room for changes nothing.
-    try own.show(network, null, &places);
+    try own.fetchPictures(network, null, &places);
     try testing.expectEqual(1 + ModCatalogue.most_pictures, fixture.network.asked.items.len);
-    try own.show(network, null, places[count - 2 ..]);
+    try own.fetchPictures(network, null, places[count - 2 ..]);
     try fixture.settle();
     try testing.expect(own.pictureOf(count - 1).?.picture != null);
     try testing.expectEqual(null, own.pictureOf(0));

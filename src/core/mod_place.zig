@@ -4,8 +4,8 @@
 //! A mod is made in a corner of that folder, under a name that the game leaves out, and is moved to its
 //! own name in one step once it is whole. What it replaces waits in the corner meanwhile, and comes
 //! back if something goes wrong. A mod that is taken out goes to the corner in one step too, so that
-//! the game never finds a part of one. A launcher that was stopped leaves the corner, and the next
-//! change puts things right.
+//! the game never finds a part of one. A launcher that was stopped leaves the corner: the next start
+//! puts things right, or the next change when the first can't.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -18,6 +18,7 @@ const mods = @import("mods.zig");
 const paths = @import("paths.zig");
 const Description = mods.Description;
 const Digest = mods.Digest;
+const profile = @import("profile.zig");
 const stand_in = @import("stand_in.zig");
 
 /// The corner, in the folder of the mods. The game leaves out names that start with a dot, and a copy of
@@ -34,6 +35,33 @@ const Shelf = enum {
     gone,
 };
 
+/// The file in the corner that says which mod is being put in place from a repository, and which one: a
+/// launcher that is stopped before the game's settings say so has them say it at the next start.
+const origin_name = "origin.txt";
+/// More than two names take.
+const max_origin = 64 * 1024;
+
+/// Where a mod comes from, which the game's settings have to say.
+pub const Origin = struct {
+    /// As the folder has it.
+    name: []const u8,
+    repository: []const u8,
+};
+
+/// Has the game's settings say where a mod that is in place comes from.
+pub const Recorder = struct {
+    context: *anyopaque,
+    record: *const fn (context: *anyopaque, origin: Origin) anyerror!void,
+};
+
+/// Puts right what a launcher that was stopped left in the folder of the mods, without a change of the
+/// mods. Returns whether there was anything. Nothing else may use the corner meanwhile.
+pub fn mend(arena: Allocator, io: Io, description: *const Description, game: []const u8, recorder: Recorder) !bool {
+    const folder = try mods.findFolder(arena, io, description, game) orelse return false;
+    const place: Place = try .init(arena, io, description, game, folder);
+    return place.putRight(recorder);
+}
+
 /// A mod that is whole, to put in place.
 pub const Made = struct {
     /// Its folder or its archive: a full path in `Place.making`.
@@ -41,6 +69,8 @@ pub const Made = struct {
     name: []const u8,
     /// For an archive, the digest to write a checksum file from. Without one it gets no such file.
     digest: ?Digest = null,
+    /// For one that was downloaded, the repository it comes from.
+    repository: ?[]const u8 = null,
 };
 
 pub const Error = error{
@@ -60,25 +90,29 @@ pub const Place = struct {
     folder: []const u8,
     making: []const u8,
     /// Whether the folder of the mods wasn't there.
-    made_folder: bool,
+    made_folder: bool = false,
 
-    /// Gets the corner ready in the folder of the mods, which is made if the game has none. `close` must
-    /// follow. One change at a time uses the corner.
-    pub fn open(arena: Allocator, io: Io, description: *const Description, game: []const u8) !Place {
-        const found = try mods.findFolder(arena, io, description, game);
-        const folder = found orelse try std.fs.path.join(arena, &.{ game, description.folder });
-        if (found == null) try Io.Dir.cwd().createDir(io, folder, .default_dir);
-        var place: Place = .{
+    fn init(arena: Allocator, io: Io, description: *const Description, game: []const u8, folder: []const u8) Allocator.Error!Place {
+        return .{
             .arena = arena,
             .io = io,
             .description = description,
             .game = game,
             .folder = folder,
             .making = try std.fs.path.join(arena, &.{ folder, corner_name, @tagName(Shelf.new) }),
-            .made_folder = found == null,
         };
+    }
+
+    /// Gets the corner ready in the folder of the mods, which is made if the game has none. `close` must
+    /// follow. One change at a time uses the corner.
+    pub fn open(arena: Allocator, io: Io, description: *const Description, game: []const u8, recorder: Recorder) !Place {
+        const found = try mods.findFolder(arena, io, description, game);
+        const folder = found orelse try std.fs.path.join(arena, &.{ game, description.folder });
+        if (found == null) try Io.Dir.cwd().createDir(io, folder, .default_dir);
+        var place: Place = try .init(arena, io, description, game, folder);
+        place.made_folder = found == null;
         errdefer place.dropFolder();
-        try place.putRight();
+        _ = try place.putRight(recorder);
         try Io.Dir.cwd().createDirPath(io, place.making);
         return place;
     }
@@ -145,6 +179,7 @@ pub const Place = struct {
             defer _ = place.io.swapCancelProtection(protection);
             if (place.pathOf(checksum_name)) |path| Io.Dir.cwd().deleteFile(place.io, path) catch {} else |_| {}
         };
+        if (made.repository) |repository| try place.writeOrigin(.{ .name = name, .repository = repository }, made);
         try disk.moveNew(place.io, made.path, try place.pathOf(name));
         place.made_folder = false;
         return name;
@@ -240,13 +275,43 @@ pub const Place = struct {
         try disk.moveNew(place.io, try place.pathOf(name), try place.shelfPath(shelf, name));
     }
 
+    fn originPath(place: *const Place) Allocator.Error![]const u8 {
+        return std.fs.path.join(place.arena, &.{ place.folder, corner_name, origin_name });
+    }
+
+    /// Notes where `made` comes from before it gets its name. No name in the game's settings has
+    /// the end of a line.
+    fn writeOrigin(place: *const Place, origin: Origin, made: Made) !void {
+        const text = try std.fmt.allocPrint(place.arena, "{s}\n{s}\n{s}\n", .{ origin.name, origin.repository, std.fs.path.basename(made.path) });
+        try Io.Dir.cwd().writeFile(place.io, .{ .sub_path = try place.originPath(), .data = text });
+    }
+
+    /// The mod that got its name, when the launcher was stopped after that and before the game's settings
+    /// said where it comes from. Null for a note that is damaged, or whose mod never got there.
+    fn readOrigin(place: *const Place) !?Origin {
+        const text = disk.readFile(place.io, Io.Dir.cwd(), try place.originPath(), place.arena, .limited(max_origin)) catch |err| return switch (err) {
+            error.FileNotFound, error.StreamTooLong => null,
+            else => err,
+        };
+        if (!std.mem.endsWith(u8, text, "\n")) return null;
+        var parts = std.mem.splitScalar(u8, text[0 .. text.len - 1], '\n');
+        const origin: Origin = .{ .name = parts.next().?, .repository = parts.next() orelse return null };
+        const made = parts.next() orelse return null;
+        // The settings are only written with what a list may hold.
+        if (!profile.isKey(origin.name) or !profile.isKey(origin.repository) or !std.mem.eql(u8, std.fs.path.basename(made), made)) return null;
+        // One that is still where it was made never got its name.
+        if (Io.Dir.cwd().access(place.io, try place.shelfPath(.new, made), .{})) |_| return null else |err| if (err != error.FileNotFound) return err;
+        const there = try place.find(origin.name) orelse return null;
+        return .{ .name = there, .repository = origin.repository };
+    }
+
     /// Puts what a launcher that was stopped left right again: the mod that was being replaced comes
-    /// back, and the rest is deleted.
-    fn putRight(place: *const Place) !void {
+    /// back, and the rest is deleted. Returns whether there was anything.
+    fn putRight(place: *const Place, recorder: Recorder) !bool {
         const cwd = Io.Dir.cwd();
         const path = try place.cornerPath();
         const stat = cwd.statFile(place.io, path, .{ .follow_symlinks = false }) catch |err| return switch (err) {
-            error.FileNotFound => {},
+            error.FileNotFound => false,
             else => err,
         };
         if (stat.kind != .directory) return error.NotOurs;
@@ -256,11 +321,14 @@ pub const Place = struct {
             var entries = corner.iterate();
             while (try entries.next(place.io)) |entry| {
                 const known = std.meta.stringToEnum(Shelf, entry.name) != null and entry.kind == .directory;
-                if (!known and !place.description.isChecksumFile(entry.name)) return error.NotOurs;
+                const own_file = std.mem.eql(u8, entry.name, origin_name) and entry.kind == .file;
+                if (!known and !own_file and !place.description.isChecksumFile(entry.name)) return error.NotOurs;
             }
         }
         try place.restore();
+        if (try place.readOrigin()) |origin| try recorder.record(recorder.context, origin);
         try place.empty();
+        return true;
     }
 
     /// Moves what was replaced back to its place, unless the new mod is there.
@@ -311,6 +379,9 @@ const Fixture = struct {
     memory: std.heap.ArenaAllocator,
     tmp: testing.TmpDir,
     game: []const u8,
+    /// What was recorded last, and whether it can't be.
+    origin: ?Origin = null,
+    refuses: bool = false,
 
     fn create() !Fixture {
         var memory: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -334,8 +405,18 @@ const Fixture = struct {
         }
     }
 
+    fn recorder(fixture: *Fixture) Recorder {
+        return .{ .context = fixture, .record = record };
+    }
+
+    fn record(context: *anyopaque, origin: Origin) anyerror!void {
+        const fixture: *Fixture = @ptrCast(@alignCast(context));
+        if (fixture.refuses) return error.Canceled;
+        fixture.origin = origin;
+    }
+
     fn open(fixture: *Fixture) !Place {
-        return .open(fixture.memory.allocator(), testing.io, &stand_in.mods, fixture.game);
+        return .open(fixture.memory.allocator(), testing.io, &stand_in.mods, fixture.game, fixture.recorder());
     }
 
     /// Makes an archive or a folder with one file where mods are made.
@@ -466,6 +547,56 @@ test "what a launcher that was stopped left is put right" {
     place = try fixture.open();
     try testing.expectEqual(null, place.close());
     try fixture.expectFiles(&.{ "mods/One.pak", "mods/One.pak.sum=mods/.launcher/old/One.pak.sum" });
+}
+
+test "a start puts right what a launcher that was stopped left, and says where the new mod comes from" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const arena = fixture.memory.allocator();
+    const note = "mods/.launcher/origin.txt";
+    const mendIt = struct {
+        fn mendIt(given: *Fixture) !bool {
+            return mend(given.memory.allocator(), testing.io, &stand_in.mods, given.game, given.recorder());
+        }
+    }.mendIt;
+    try testing.expect(!try mendIt(&fixture));
+    try fixture.write(&.{"mods/one/a.shp"});
+    try testing.expect(!try mendIt(&fixture));
+
+    // Stopped before the new archive got its name.
+    try fixture.write(&.{ "mods/.launcher/new/two.pak", "mods/.launcher/old/two.pak" });
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = note, .data = "two.pak\nofficial\ntwo.pak\n" });
+    try testing.expect(try mendIt(&fixture));
+    try testing.expectEqual(null, fixture.origin);
+    try fixture.expectFiles(&.{ "mods/one/a.shp", "mods/two.pak=mods/.launcher/old/two.pak" });
+
+    // Stopped after, and what can't be recorded is recorded the next time.
+    try fixture.write(&.{"mods/.launcher/old/two.pak"});
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = note, .data = "TWO.pak\nofficial\ntwo.pak\n" });
+    fixture.refuses = true;
+    try testing.expectError(error.Canceled, mendIt(&fixture));
+    fixture.refuses = false;
+    try testing.expect(try mendIt(&fixture));
+    try testing.expectEqualStrings("two.pak", fixture.origin.?.name);
+    try testing.expectEqualStrings("official", fixture.origin.?.repository);
+    try testing.expect(!try mendIt(&fixture));
+
+    // A note that isn't whole says nothing.
+    fixture.origin = null;
+    for ([_][]const u8{ "", "two.pak", "two.pak\nofficial\n", "two.pak\nofficial\ntwo", "../two.pak\nofficial\ntwo.pak\n", "two.pak\nofficial\n../two.pak\n", "gone.pak\nofficial\ngone.pak\n" }) |text| {
+        try fixture.tmp.dir.createDirPath(testing.io, "mods/.launcher");
+        try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = note, .data = text });
+        try testing.expect(try mendIt(&fixture));
+        try testing.expectEqual(null, fixture.origin);
+    }
+
+    // The note is there before the mod has its name.
+    var place = try fixture.open();
+    const made = try std.fs.path.join(arena, &.{ place.making, "three.pak" });
+    try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = made, .data = "three" });
+    _ = try place.put(.{ .path = made, .name = "three.pak", .repository = "official" }, null);
+    try testing.expectEqualStrings("three.pak\nofficial\nthree.pak\n", try fixture.tmp.dir.readFileAlloc(testing.io, note, arena, .unlimited));
+    try testing.expectEqual(null, place.close());
 }
 
 test "a corner that holds something else is left alone" {

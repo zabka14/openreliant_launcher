@@ -732,8 +732,12 @@ the mods or takes from it, for what the player gives and for what is downloaded:
    ones come back. It refuses a name that is taken, unless it is given the name to replace.
 4. `Place.close` deletes `.launcher`, also after a cancel.
 
-A launcher that was stopped halfway leaves `.launcher`. The next change puts the mod that was being replaced
-back if the new one isn't there, and deletes the rest. When `.launcher` holds something the launcher didn't
+A launcher that was stopped halfway leaves `.launcher`. At the next start, the job that looks at the
+installations puts the mod that was being replaced back if the new one isn't there, and deletes the rest
+(`mod_place.mend`). It does so before the game can be played or copied, and leaves out a folder that can't
+be written to, and every one while the game still runs: the next change does it there. `origin.txt` in
+`.launcher` names the repository of a download that is being put in place, so that the game's settings get
+their line even when the launcher was stopped just before it. When `.launcher` holds something the launcher didn't
 put there, nothing is done.
 
 Before `put`, the line of a downloaded archive goes from the settings (`Event.ready`). The game doesn't load
@@ -763,6 +767,9 @@ of its settings file (`Description.repositories`), and so does the launcher, by 
 - without the section, the game's official repository is read alone;
 - with it, those it lists are read, in its order, and an empty section means no catalogue;
 - the first repository that lists a mod wins, whatever the case of its id;
+- the repositories are asked at the same time, and the mods of each are shown as it answers, still by the
+  order of the list. What was read whole stays on the screen until the new reading is whole too. The
+  screen names those that are awaited, and Cancel stops that. `Catalogue.pending` keeps them;
 - a repository that fails doesn't stop the others. `Catalogue.failed` keeps it with the reason, and the
   screen names it. One whose list is in a later format asks the player to update the launcher.
 
@@ -787,16 +794,26 @@ reason in the catalogue and in the list.
 
 **When it is read**: once when the player looks at their mods, if the launcher may go on the network by
 itself, to tell which have a newer version; when the player opens the catalogue; and when they press
-Refresh. Opening it again doesn't read it again, unless a repository failed.
+Refresh. Opening it again doesn't read it again, unless a repository failed or was awaited when the player
+stopped it.
 
 **What can be done** with a mod is `catalogue.actionOf`, by the game's rules. A mod that is there as an
 archive can be updated when the catalogue has a newer version, and installed again when one of the two
 versions can't be read. One that is there as a folder was put there by the player, and is left alone. One
 that needs a newer engine can't be installed: the screen offers what helps (`Launcher.remedyFor`).
 
+A mod that was downloaded has its repository in the game's settings. While that one is in the list and
+can't be read, or didn't answer yet, another repository's version of the mod isn't offered, and the screens
+of the mods and of the catalogue say which can't be read. This is stricter than the game. Once it is off
+the list, the first that lists the mod counts, as in the game.
+
+An archive without such a line is the player's own. Installing or updating it from the catalogue asks before
+it is replaced, as adding a file does. "Update all" leaves it out, and names it.
+
 **Installing** (`mod_change.get`) downloads the archive to `Place.making`, stops as soon as more comes
 than the list says, compares the size and the SHA-256 digest, checks that the game can open it, and puts it
-in place with its checksum file. The settings then get the line that says which repository it comes from,
+in place with its checksum file. A folder of the mod that the player added meanwhile is left alone. The
+settings then get the line that says which repository it comes from,
 as the game writes it. The line comes last, since the game refuses a downloaded archive without a checksum
 file. "Update all" does this for each mod in turn; when one fails, the others are still updated. A
 download that is cancelled leaves nothing, and stops those that follow.
@@ -1175,8 +1192,8 @@ version stays without a word, and is tried again after the next update.
   the folder holds something else too, the launcher leaves it, says so once, and forgets it.
 - The copies get the rights of new files, so that a game copied from a disc can be written to.
 - What a launcher that was stopped left of a completion, `launcher.partial`, isn't copied. Neither is the
-  `.launcher` folder that a stopped change of the mods left ("Adding and removing a mod").
-  When a mod was being replaced, the copy lacks that mod: the original gets it back at its next change.
+  `.launcher` folder that a stopped change of the mods left, where the start couldn't put it right ("Adding
+  and removing a mod").
 - A link to a file is copied as the file. A link to a folder, such as a `mods` folder that several
   installations share, stops the copy and is named. Copying the link would make both installations write
   to the same files, and copying what it leads to could copy anything.

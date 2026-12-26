@@ -172,8 +172,8 @@ pub const beside = struct {
     pub const use_what = "The launcher runs it where it is, and never changes or deletes it. You update it yourself.";
 };
 
-/// The screen that installs from disc images, `src/screens/install.zig`, and what the launcher says of
-/// the files given there (`src/core/discs.zig`).
+/// The screen that installs from disc images or a drive, `src/screens/install.zig`, and what the
+/// launcher says of the files given there (`src/core/discs.zig`).
 pub const install = struct {
     pub const title = "Install {game}";
     pub const about = "Put a disc in a drive, or choose an image of each disc.";
@@ -496,8 +496,9 @@ pub const mods = struct {
 pub const catalogue = struct {
     pub const open = "Get mods";
     pub const title = "Get mods";
-    pub const reading = "Reading the catalog...";
-    pub const unread = "{name} can't be read: {reason}.";
+    pub const reading = "Reading {names}...";
+    pub const not_read = "Not read: {names}. Refresh to read them.";
+    pub const unread = "{name} can't be read: {reason}. Its mods are left out. Refresh to try again.";
     pub const no_repository = "No mod repository in the game's settings.";
     pub const none = "The catalog has no mods.";
     pub const refresh = "Refresh";
@@ -518,6 +519,8 @@ pub const catalogue = struct {
     pub const install_again = "Install again";
     pub const up_to_date_one = "Installed, and up to date.";
     pub const by_hand = "Installed by hand, in the folder {folder}.";
+    /// The mod came from this one, so another repository's isn't offered.
+    pub const origin_unread = "Installed from {name}, which can't be read now.";
     pub const page = "Web page";
     pub const needs_engine = "Needs {engine} {version} or later. You have {current}.";
     pub const update_engine = "Update {engine} to {version}";
@@ -667,6 +670,7 @@ pub const problems = struct {
     pub const mod_not_removed = "{name} wasn't removed: {reason}. Close the programs that use it, and try again.";
     pub const mod_has_folders = "{name} was added. {game} leaves out the folders in it, and only reads the files directly in the mod.";
     pub const mod_left = "The change was made, but {path} couldn't be deleted. {path} does no harm, and you can delete it yourself.";
+    pub const mods_left_out = "Not updated, since you added them yourself: {names}. Update them one at a time.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
     pub const download_failed = "{engine} can't be downloaded: {reason}. Try again, or choose a copy of {engine} already on this computer.";

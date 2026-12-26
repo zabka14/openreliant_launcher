@@ -62,6 +62,8 @@ pub const Problem = union(enum) {
     mod_has_folders: []const u8,
     /// What this is couldn't be deleted after a mod was added or removed.
     mod_left: []const u8,
+    /// These archives of the player's own have a newer version, and weren't updated with the others.
+    mods_left_out: []const u8,
     install_failed: Failure,
     /// Nothing was added to an installed game.
     completion_failed: Failure,
@@ -140,6 +142,7 @@ pub const Problem = union(enum) {
             .mod_not_removed => |what| strings.fill(arena, texts.mod_not_removed, .{ .name = what.name, .reason = strings.modReason(what.err) }),
             .mod_has_folders => |name| strings.fill(arena, texts.mod_has_folders, .{ .name = name, .game = game.name }),
             .mod_left => |path| strings.fill(arena, texts.mod_left, .{ .path = path }),
+            .mods_left_out => |names| strings.fill(arena, texts.mods_left_out, .{ .names = names }),
             .install_failed => |failure| installWords(arena, game, failure.why),
             .completion_failed => |failure| switch (failure.why) {
                 .unwritable => |err| strings.fill(arena, strings.install_problems.unwritable_added, .{ .reason = strings.reason(err) }),
@@ -231,6 +234,7 @@ pub const Problem = union(enum) {
             .mod_not_removed,
             .mod_has_folders,
             .mod_left,
+            .mods_left_out,
             .archive_refused,
             .import_failed,
             => return null,

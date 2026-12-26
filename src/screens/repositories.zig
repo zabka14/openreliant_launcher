@@ -87,10 +87,12 @@ pub const Repositories = struct {
                     .{ .words = words.remove, .enabled = shown.enabled },
                 },
             }) orelse continue;
-            edit = switch (pressed) {
-                0 => .{ .move = .{ .name = one.name, .to = listed[at - 1].name } },
-                1 => .{ .move = .{ .name = one.name, .to = listed[at + 1].name } },
-                else => .{ .remove = one.name },
+            // In the order of the buttons above.
+            const Button = enum { up, down, remove };
+            edit = switch (@as(Button, @fromBackingInt(@intCast(pressed)))) {
+                .up => .{ .move = .{ .name = one.name, .to = listed[at - 1].name } },
+                .down => .{ .move = .{ .name = one.name, .to = listed[at + 1].name } },
+                .remove => .{ .remove = one.name },
             };
         }
         if (!repository_list.hasOfficial(listed, shown.description)) {

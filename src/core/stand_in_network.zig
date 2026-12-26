@@ -27,6 +27,8 @@ pub const Network = struct {
         fails: fetch.Error,
         /// Gives these first bytes, then nothing until it is cancelled.
         stays: []const u8,
+        /// Gives the bytes once this is set.
+        late: struct { end: *Io.Event, bytes: []const u8 },
         /// Doesn't end until this is set, even when it is cancelled, as a search for a server's
         /// address on Windows.
         deaf: *Io.Event,
@@ -74,6 +76,10 @@ pub const Network = struct {
         const bytes = switch (answer) {
             .bytes, .stays => |bytes| bytes,
             .fails => |err| return err,
+            .late => |late| late: {
+                try late.end.wait(testing.io);
+                break :late late.bytes;
+            },
             .deaf => |end| {
                 self.waiting.set(testing.io);
                 end.waitUncancelable(testing.io);
@@ -81,7 +87,7 @@ pub const Network = struct {
                 return error.NoNetwork;
             },
         };
-        if (request.exact and answer == .bytes and bytes.len != request.limit) return error.WrongLength;
+        if (request.exact and answer != .stays and bytes.len != request.limit) return error.WrongLength;
         if (bytes.len > request.limit) return error.TooLarge;
         try out.writeAll(bytes);
         const total = if (answer == .stays) bytes.len * 2 else bytes.len;

@@ -6,6 +6,8 @@ const Io = std.Io;
 const c = @import("c");
 
 const isPage = @import("../core/catalogue.zig").isPage;
+const drawUnread = @import("catalogue.zig").drawUnread;
+const versionAndAuthor = @import("catalogue.zig").versionAndAuthor;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const mod_change = @import("../core/mod_change.zig");
 const ModList = @import("../core/mod_list.zig").ModList;
@@ -73,7 +75,9 @@ pub const Mods = struct {
         if (view.drop != null and launcher.canChangeMods()) view.mods = .add_dropped;
         const said = situation(launcher);
         var slots: layout.Slots = .initMany(&.{ .title, .content, .buttons });
-        if (said != null) slots.insert(.text);
+        // The updates of its mods aren't offered.
+        const failed = if (launcher.catalogue.found()) |found| found.failed else &.{};
+        if (said != null or failed.len > 0) slots.insert(.text);
         const adding = isAdding(launcher);
         if (adding) slots.insert(.progress);
         const page: Page = .begin(slots);
@@ -83,10 +87,11 @@ pub const Mods = struct {
             defer page.close();
             widgets.title(words.title);
         }
-        if (said) |what| {
+        if (slots.contains(.text)) {
             page.open(.text);
             defer page.close();
-            if (what.problem) widgets.problem(what.words) else widgets.text(what.words);
+            if (said) |what| if (what.problem) widgets.problem(what.words) else widgets.text(what.words);
+            drawUnread(failed);
         }
         {
             page.open(.content);
@@ -112,7 +117,7 @@ pub const Mods = struct {
             if (widgets.button(words.refresh, .{ .enabled = list != null and list.?.reading == null })) view.mods = .read;
             if (launcher.catalogue.exists()) {
                 if (widgets.button(strings.catalogue.open, .{})) view.go = .catalogue;
-            } else if (launcher.installation() != null and launcher.game.mods != null and launcher.game.mods.?.repositories != null) {
+            } else if (launcher.repositoriesDescription() != null) {
                 // The way back to the catalogue, which an empty list hides.
                 if (widgets.button(strings.repositories.open, .{})) view.go = .repositories;
             }
@@ -316,9 +321,7 @@ fn detailOf(launcher: *const Launcher, list: *const ModList, at: usize) []const 
     const mod = list.modOf(list.items[at]);
     if (launcher.updateOf(mod)) |entry| return gui.fill(words.update_available, .{ .version = mod.manifest.version.?, .newer = entry.version.? });
     const about = mod.manifest;
-    const version = if (about.version) |version| gui.fill(strings.common.version, .{ .version = version }) else null;
-    if (version != null and about.author != null) return gui.print("{s}, {s}", .{ version.?, about.author.? });
-    return version orelse about.author orelse mod.name;
+    return versionAndAuthor(about.version, about.author) orelse mod.name;
 }
 
 /// Why a mod won't load.

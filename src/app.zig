@@ -169,6 +169,7 @@ pub const App = struct {
             // Not for a picture of the screen, which asks nothing of the network.
             .open => if (app.launcher.begun) try app.launcher.openCatalogue(),
             .read => try app.launcher.readCatalogue(),
+            .stop => try app.launcher.cancelCatalogue(),
             .choose => |id| try app.launcher.catalogue.choose(id),
             .install => |id| try app.launcher.getMod(id),
             .update_all => try app.launcher.updateMods(),
