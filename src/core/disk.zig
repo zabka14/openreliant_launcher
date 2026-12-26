@@ -15,7 +15,8 @@ pub fn readFile(io: Io, folder: Io.Dir, path: []const u8, gpa: Allocator, limit:
     var reader = file.reader(io, &.{});
     // The reader keeps the size.
     _ = reader.getSize() catch |err| if (err == error.Canceled) return error.Canceled;
-    return reader.interface.allocRemaining(gpa, limit) catch |err| switch (err) {
+    // Unlike `allocRemaining`, this refuses a file that just reaches the limit, as `readFileAlloc` does.
+    return reader.interface.allocRemainingAlignedSentinel(gpa, limit, .of(u8), null) catch |err| switch (err) {
         error.ReadFailed => reader.err.?,
         else => |other| other,
     };
@@ -261,6 +262,17 @@ test free {
     const room = (try free(gpa, ".")).?;
     try std.testing.expect(room > 0 and room < 1 << 60);
     try std.testing.expectEqual(null, try free(gpa, "no-such-folder"));
+}
+
+test "a file that reaches the limit is too long, as for readFileAlloc" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "file", .data = "text" });
+    try std.testing.expectError(error.StreamTooLong, readFile(io, tmp.dir, "file", std.testing.allocator, .limited(4)));
+    const text = try readFile(io, tmp.dir, "file", std.testing.allocator, .limited(5));
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings("text", text);
 }
 
 test "reading a file never loses a cancel" {
