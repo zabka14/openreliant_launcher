@@ -1,0 +1,90 @@
+# Keeps a release pull request open with the next version and its changelog, worked out by
+# release-please from the Conventional Commits pushed to main. Merging that pull request, and nothing
+# else, tags the version and publishes a GitHub release with its changelog; the archives for each
+# system are then attached to it, with a file of their SHA-256 checksums and a build provenance
+# attestation each. docs/releases.md describes the process, and the repository settings it needs.
+#
+# Run by hand from the Actions tab, it builds the archives and keeps them as the run's artifacts, but
+# publishes nothing.
+#
+# The archives are attached after release-please has published the release, so the repository's
+# immutable releases must stay off: GitHub refuses files for an immutable release once it is
+# published.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Each job asks for what it needs.
+permissions: {}
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: ${{ github.ref_name }}
+
+  archives:
+    needs: release-please
+    # `!cancelled()` lets a run by hand go on, where release-please is skipped.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.created == 'true') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/archives.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag }}
+
+  publish:
+    needs: [release-please, archives]
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    # The attestations need a token from GitHub's OIDC provider, to get a signing certificate from
+    # Sigstore.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: python3 scripts/package.py --tag "$TAG" checksums --every-target
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+      # Running the job again replaces the files, and leaves the note as it is.
+      - name: Attach the archives to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          notes="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          note="OpenReliant Launcher needs your own copy of StarLancer. The macOS builds are not signed, so macOS blocks them at first: run \`xattr -d com.apple.quarantine openreliant-launcher\` once to allow them. To check a download, compare it with \`openreliant-launcher-$TAG-sha256sums.txt\`, or run \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`."
+          if [[ $notes != "$note"* ]]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$note
+
+          $notes"
+          fi

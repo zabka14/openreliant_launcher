@@ -1,0 +1,56 @@
+# Builds and packs the launcher for the six targets with scripts/package.py, and keeps each archive as
+# an artifact of the run. The tests and the releases call it, so that every push checks what a
+# release will do.
+name: Archives
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag, which has to be the version in build.zig.zon. Empty for a build that isn't released.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-latest }
+          - { name: linux-aarch64, os: ubuntu-latest }
+          - { name: windows-x86_64, os: ubuntu-latest }
+          - { name: windows-aarch64, os: ubuntu-latest }
+          # SDL needs Apple's SDK, which only a Mac has.
+          - { name: macos-x86_64, os: macos-latest }
+          - { name: macos-aarch64, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          cache-key: ${{ matrix.name }}
+      - name: Build and pack
+        env:
+          SYSTEM: ${{ matrix.name }}
+          TAG: ${{ inputs.tag }}
+        run: python3 scripts/package.py --tag "$TAG" build "$SYSTEM"
+      # Where the runner can run it, the program in the archive has to start.
+      - if: matrix.name == 'linux-x86_64' || matrix.name == 'macos-aarch64'
+        run: |
+          mkdir unpacked
+          tar -xzf dist/*.tar.gz -C unpacked --strip-components=1
+          unpacked/openreliant-launcher --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7

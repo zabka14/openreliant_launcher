@@ -141,7 +141,9 @@ zig build test
 scripts/check-files.sh
 ```
 
-The last one checks that nothing from the game, and no em or en dash, is in the repository.
+The last one checks that nothing from the game, and no em or en dash, is in the repository. Each push
+runs the same checks on Windows, Linux and macOS, and packs the archives of a release
+([docs/releases.md](docs/releases.md)).
 
 ## Commits and pull requests
 
