@@ -72,9 +72,11 @@ pub const Installing = struct {
                 .canceled => if (widgets.button(strings.actions.resume_install, .{ .kind = .main, .enabled = launcher.canResume(installing.id) })) {
                     view.resume_install = .{ .id = installing.id, .starts = true };
                 },
-                .running, .waiting => drawCancel(view, installing),
+                .running, .waiting => {},
             }
             if (widgets.button(strings.common.back, .{})) view.go = .home;
+            // Not first, where a second click would resume the install.
+            if (!flow.phase.isEnd()) drawCancel(view, installing);
             if (widgets.button(if (screen.log) texts.show_steps else texts.show_log, .{})) screen.log = !screen.log;
             if (flow.log) |path| if (widgets.button(strings.home.open_log, .{})) {
                 view.open = .{ .file = path };

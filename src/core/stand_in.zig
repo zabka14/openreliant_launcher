@@ -164,18 +164,27 @@ pub const game: Game = .{
     .room = room,
     .install = install,
     .arguments = arguments,
-    .settings = .{ .file = "game.ini", .settings = &.{ loud, music } },
+    .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
 };
 
 pub const loud: Setting = .{
+    .page = "Sound",
     .section = "Sound",
     .key = "Loud",
     .field = .{ .id = "loud", .group = "Sound", .label = "Loudness", .kind = .{ .range = .{ .min = 0, .max = 127, .default = 127 } } },
 };
 pub const music: Setting = .{
+    .page = "Sound",
     .section = "Sound",
     .key = "Music",
     .field = .{ .id = "music", .group = "Sound", .label = "Music", .kind = .{ .range = .{ .min = 0, .max = 127, .default = 80 } } },
+};
+
+pub const fast: Setting = .{
+    .page = "Look",
+    .section = "Look",
+    .key = "Fast",
+    .field = .{ .id = "fast", .group = "Look", .label = "Fast", .kind = .{ .toggle = false } },
 };
 
 pub const releases = [_]contract.Release{

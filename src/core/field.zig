@@ -39,7 +39,13 @@ pub const Field = struct {
     pub const Option = struct { value: []const u8, label: []const u8 };
 
     /// A whole number, both ends included.
-    pub const Range = struct { min: i32, max: i32, default: i32 };
+    pub const Range = struct {
+        min: i32,
+        max: i32,
+        default: i32,
+        /// Shown after the number, such as a percent sign.
+        unit: []const u8 = "",
+    };
 
     /// A file or a folder, which starts empty.
     pub const Path = enum { file, folder };

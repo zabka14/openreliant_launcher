@@ -124,6 +124,8 @@ pub fn main(init: std.process.Init) !u8 {
         };
         window.endFrame(background);
     }
+    // A search for a server that can't be stopped would keep it on the screen.
+    if (options.screenshot == null) window.hide();
     return 0;
 }
 

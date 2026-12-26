@@ -34,7 +34,8 @@ the network through the `std.Io` it is given.
   it asks for. Every screen that offers the ways has its button then.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
 - **A setting of a game** is a line in the list its description gives, with the section and the key the
-  game's file has it under. The settings screen draws it as it is.
+  game's file has it under. The settings screen draws it as it is. For StarLancer the list is in
+  `src/games/starlancer_settings.zig`, to be read again at each release of OpenReliant.
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
@@ -59,6 +60,7 @@ player can change. `src/games/` answers for each game.
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
+| `src/core/sheet.zig` | What the settings are, from that file and the game's description, and what each choice of the player changes in it |
 | `src/core/field.zig` | Something the player can set, as data |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
@@ -73,8 +75,10 @@ player can change. `src/games/` answers for each game.
 | `src/core/disk.zig` | The room left on a disk, where another disk starts, and moving a folder that another program looks at |
 | `src/core/launch.zig` | Starting the game, and how it ended |
 | `src/core/download.zig` | Getting an engine: the job that looks for the latest release, fetches it, checks it and gives it to the store |
-| `src/core/releases.zig` | What GitHub says of an engine's releases, and the names of its archives |
-| `src/core/store.zig` | The engines the launcher keeps: adding one from its archive, wherever the archive comes from |
+| `src/core/releases.zig` | What GitHub says of an engine's releases, the names of its archives, and a release's notes as plain text |
+| `src/core/updates.zig` | Looking for a newer release, GitHub's last answer, and what a release is to the player |
+| `src/core/preferences.zig` | What the player chose for the launcher itself |
+| `src/core/store.zig` | The engines the launcher keeps: adding one from its archive, wherever the archive comes from, and removing one |
 | `src/core/archive.zig` | Unpacking a `.zip` or a `.tar.gz` |
 | `src/core/tar.zig` | Reading the entries of a tar |
 | `src/core/fetch.zig` | Fetching a file over HTTPS |
@@ -116,9 +120,10 @@ two installations the same name: the folder tells them apart.
 
 ## Downloading the engine
 
-When it opens without an engine, the launcher downloads the latest release for its system and
-architecture. The player can go on meanwhile, cancel it, or pick an engine that is already on the
-machine, which stops the download. Without a network the launcher says so, and that choice stays.
+When it opens without an engine, and the player lets it go on the network, the launcher downloads the
+latest release for its system and architecture. The player can go on meanwhile, cancel it, or pick an
+engine that is already on the machine, which stops the download. Without a network the launcher says
+so, and that choice stays.
 
 An engine's description names its repository on GitHub, and the launcher takes no file from
 elsewhere. A release of an engine has one archive for each target, and one file with their SHA-256
@@ -130,7 +135,7 @@ digests:
 | Checksums | `<program>-v<version>-sha256sums.txt` |
 
 The archive holds one folder of the same name. The launcher asks GitHub for the latest release, which
-is never a pre-release. With `Launcher.prereleases` it asks for the last 20 of any kind, and takes the
+is never a pre-release. With the preference `Prereleases` it asks for the last 20 of any kind, and takes the
 highest version. The latest release can be older than the oldest version the launcher drives, or be
 out before its files are: the launcher then says so, and fetches nothing. Nothing is installed
 unchecked.
@@ -164,7 +169,7 @@ archive holds, such as the engine's tools beside its program.
 
 Several jobs can use the store at once: each works in a folder of its own in `downloads/`, and only
 moving an engine to its place waits for the others. A launcher that is stopped meanwhile leaves its
-folders there, and the next download of another launcher deletes them. Their names have a number for
+folders there, and the next download or removal of another launcher deletes them. Their names have a number for
 each run of the launcher, which tells them from the ones in use.
 
 ### Unpacking
@@ -193,7 +198,73 @@ machine.
 
 Two limits come from Zig's standard library. On Windows a search for a server's address can't be
 stopped, so a cancelled download ends once the system has given up on it, and so does the launcher if
-it is closed meanwhile. The player can pick an engine and play before that. The proxy that a system sets up isn't used.
+it is closed meanwhile. The player can pick an engine and play before that. The proxy that a system
+sets up isn't used.
+
+## Updating the engine
+
+### Which engine plays
+
+`Launcher.engineOf` is the one place that says which engine plays an installation. The player may
+have chosen an external engine for it, whose id is then in its entry. Otherwise the entry names none,
+and the installation follows the version in use: one managed version for each engine, which
+`Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
+installation that follows. A version that is only added to the list doesn't become the one in use.
+
+### Looking for a newer version
+
+`Launcher.begin` starts a `Look` when the launcher opens with an engine, unless the player turned
+`CheckUpdates` off. It holds nothing back: the window is there and the game can be played meanwhile,
+and a look that fails shows nothing on the home screen. GitHub's answer is kept in `cache/`, and
+stands in when GitHub can't be reached. Once it has answered it isn't asked again until the next
+start: a download uses the answer that is there. GitHub is asked again only when the player asks for
+it, and only when it didn't answer, or when they have no engine and the answer gave none to install.
+
+`Launcher.offer` gives the newer release there is, and what it is to the player:
+
+| Kind | When | The home screen |
+|---|---|---|
+| `update` | The launcher can install it | Says so with what it changes, and a button next to Play installs it |
+| `left` | The player went back from this version or a later one | Says that they went back, and a button uses the version again |
+| `external` | The game is played with an external engine | Says that it exists. The launcher doesn't update that engine |
+
+A release that has no files for this computer yet isn't offered for a managed engine.
+
+The notes come from the network. `releases.readable` makes plain text of them, of 4000 bytes at most,
+without links. The versions screen has a button to the release's page, which opens it only in the
+repository declared for the engine.
+
+### Installing it
+
+`Launcher.updateEngine` does it from any screen that sets `View.update_engine`, when
+`Launcher.canUpdate`. It isn't possible while the game runs, while the engine reads a disc or
+installs the game (`Launcher.canChangeEngines`), and the game can't be started or installed until it is
+over. Going back and removing a version wait for the same. A version that is in the store already is used at once,
+without a download.
+
+The launcher never updates without being asked, unless `AutomaticUpdates` is on. Even then it doesn't
+for a player who went back, whatever comes out, and it tries once a start.
+
+### Going back and removing
+
+After an update the launcher keeps the version in use and `OlderVersions` older ones, first of all the
+one that was in use before. It removes the others, except one that plays an installation.
+
+The versions screen lists the engines on this computer. A button goes back to the version before.
+`Engines.use` then notes the version that was left, until the player has one as recent again.
+
+Any version can be removed. For one that plays an installation, the player first confirms, and is told
+which version plays next: the latest older one, or else the latest there is. `store.remove` deletes
+only the folder that `store.add` makes for the version, once links are followed. When the program is
+anywhere else, the version is taken off the list and its files are left alone. A folder that holds
+anything but the engine stays, with the version ("Where a game can't go"). An external engine is
+only ever taken off the list.
+
+The launcher doesn't ask before it closes during a removal, since a version is whole or gone at every
+moment. Its folder leaves the store in one step, to a folder in `downloads/` where it is deleted. A launcher
+that closes takes a version that is gone off the list. One that is killed may leave it there, without its
+program, so it can't be used, and can be removed. What it left in `downloads/` goes with the next removal or
+download.
 
 ## While the game runs
 
@@ -232,12 +303,13 @@ holds, and writes each change there as the player makes it.
   opens the settings screen, when the game ends, and before each change, so that a change made
   elsewhere in the meantime stays.
 - A change writes the lines of the keys that changed, and nothing at all when the setting has that
-  value already. The rest of the file stays byte for byte.
+  value already. Some choices change several lines, as below. The rest of the file stays byte for byte.
 - It is written whole to a temporary file beside it, which then takes its place. A file that isn't
   there is made at the first change. A file that is there but can't be read is never written.
 - Settings are offered for an installation that is ready to play, so that no file is made in a folder
   that doesn't hold the game any more.
-- Nothing is written while the game runs, since the game writes the whole file as it ends. The screen
+- Nothing is written while the game is installed, copied or deleted, nor while it runs, since the
+  game writes the whole file as it ends. The screen
   then shows the settings without letting the player change them. The launcher doesn't know of a game
   started without it, as said above, and a change made during that game is lost when it ends.
 
@@ -247,9 +319,61 @@ only the first section of a name and the first line of a key count, a value can 
 and a new file has Windows' line endings. A key the launcher writes looks as if the game had written
 it.
 
-A setting is a `Field` (`src/core/field.zig`) with its place in the file. A field has an id, a group, a
-label, an explanation, and a kind: a switch, a choice, a range, a text or a path. `Form`
-(`src/ui/form.zig`) draws any list of fields and tells what the player did. A slider or a text counts as
+### What a setting is
+
+A `Setting` (`src/core/game_settings.zig`) is a `Field` with its place in the file, the page of the
+screen it is on, how the game reads its value, the first version of the engine that knows it, and what
+the looks do to it. `Sheet` (`src/core/sheet.zig`) answers for all of them on a file:
+
+- A value that the setting doesn't offer is shown in the colour of problems, with what the game does
+  with it: most are left out, and a few of the game's own count all the same. It stays in the file
+  until the player changes that setting.
+- A setting that the engine of the installation is too old for isn't offered, and its line is left
+  alone. The last page names those settings.
+- What a setting needs, such as shadows needing per-pixel lighting, is said under it, and its control
+  is off until then.
+- The keys of the engine's section that the description doesn't have are on the last page, as text. The
+  ones that the game writes for itself aren't.
+
+What the machine can do comes from the platform as a plain value, `Machine`: the sizes that the display
+offers, whether it is in HDR, and the system. The sizes are among the choices for the resolution. HDR on
+a display that isn't in HDR stays offered, with a line that says it does nothing there, since it is on
+by default and the display can change. The brightnesses in HDR aren't offered on macOS, where they do
+nothing.
+
+### The looks
+
+OpenReliant has two looks, original and modern. The original one is a line of its own, `Original=1`,
+under which most settings are something else as long as they have no line. The launcher follows what the
+game's own screen does (`src/openreliant/settings.zig` and `options.zig` in OpenReliant):
+
+- Choosing the original look writes `Original=1`, and takes out the lines of the settings that the look
+  sets. Choosing the modern one takes `Original` out as well: it is the file without them.
+- The interface's size, the brightnesses in HDR and the effects of mods go with the graphics, but a
+  look leaves them as they are.
+- The texture detail, the graphic detail and the light maps are the original game's settings. A look
+  writes them at their highest, where they aren't.
+- A setting changed afterwards has a line only while it differs from the look under it. When all are
+  as the look has them again, the file is that look alone, as if it had been chosen.
+- The original look has the original's mixer, with neither 3D sound nor reverb. A valid line of either
+  brings OpenReliant's own back, even one that says off. Choosing the original look writes what the
+  sound is, so that it doesn't change with the picture. Under that look, a reset of one of the two
+  takes out both lines, which gives the original's mixer.
+- The settings that no look sets are written when they change, even to their default. The frame rate
+  limit and the field of view lose their line then, as in the game.
+
+A reset takes a setting's line out, which gives what the look under it has. "Reset all" does it for each
+setting the launcher offers, and for the look. Keys the launcher doesn't know stay, and so do the
+controls and the mods.
+
+The launcher differs from the game's screen in one thing: that screen also takes out a line it leaves
+out when another change makes the settings a look, and the launcher keeps it. The game plays the same.
+
+### Fields
+
+A `Field` (`src/core/field.zig`) has an id, a group, a label, an explanation, and a kind: a switch, a
+choice, a range, a text or a path. `Form` (`src/ui/form.zig`) draws any list of fields and tells what
+the player did. It marks a field that can be put back, and gives it a button. A slider or a text counts as
 one change, once the player lets go of it. The form knows nothing of a file or a game, so that other
 options can use it.
 
@@ -445,9 +569,12 @@ way up is compared by its path and by the number that the system gives it on its
 junction, another case, a short name or a share of the same computer all lead to the same answer. The
 folders in the data folder may be links themselves. When this can't be told, the folder is refused.
 
-The store has a check of its own (`src/core/store.zig`): it replaces the folder of a version only when all
-that the folder holds is in the archive too. Otherwise nothing is moved, and the launcher names the file
-that isn't the engine's.
+The store has a check of its own (`src/core/store.zig`), for a game that got there all the same. When it
+adds a version, it lists the files of the engine in `.launcher-files`, in the version's folder. It replaces
+or removes that folder only when all it holds is on the list, or in the archive that replaces it. It
+doesn't remove one with an installation of the list in it either, whatever is there. Otherwise nothing is
+moved, and the launcher names what isn't the engine's. When older versions are removed after an update, the
+version stays without a word, and is tried again after the next update.
 
 ## Copying a game
 
@@ -551,8 +678,8 @@ the user (`src/platform/user_folder.zig`).
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
 | `engines/` | The engines the launcher downloaded, as `<engine>/<version>/` |
 | `downloads/` | What isn't finished yet. Deleted when it is empty |
+| `cache/<engine>-releases.json` | GitHub's last answer about the engine's latest release. With pre-releases, `cache/<engine>-prereleases.json` |
 | `games/` | The games installed where the launcher proposes |
-| `cache/` | Named for later, and not made yet |
 
 The launcher also writes the game's settings file, in the game's folder.
 
@@ -565,10 +692,21 @@ The settings have these sections:
 
 | Section | Keys |
 |---|---|
-| `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media |
+| `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Made`: `yes` when the launcher made the folder, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
+| `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |
+
+The preferences are in `[Launcher]`, and `Preferences.of` is the one place that reads them. A screen to
+change them comes with issue #16.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `CheckUpdates` | `yes` | The launcher may go on the network by itself. With `no` it connects only when the player asks |
+| `AutomaticUpdates` | `no` | An update of the engine is installed without a click |
+| `Prereleases` | `no` | Pre-releases are offered too |
+| `OlderVersions` | `1` | How many versions older than the one in use are kept, up to 255 |
 
 An entry that this version doesn't understand stays in the file, and its id isn't given again.
 

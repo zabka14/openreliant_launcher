@@ -63,6 +63,12 @@ pub const Problem = union(enum) {
     release_unready: engines.Version,
     /// This archive isn't the one the release's checksums are for.
     digest_wrong: []const u8,
+    /// This version of the engine stays in the store.
+    version_not_removed: struct { version: engines.Version, err: anyerror },
+    /// The version was taken off the list alone: its program isn't in the store.
+    version_elsewhere: []const u8,
+    /// The version stays, since its folder holds this file or folder, which isn't the engine's.
+    version_holds: struct { version: engines.Version, path: []const u8 },
     /// The store didn't take the archive `file`. The launcher needs the one for `needed`.
     archive_refused: struct { file: []const u8, why: store.Refusal, needed: releases.Target },
     /// The archive `file` couldn't be read, or its engine written to the store.
@@ -109,6 +115,9 @@ pub const Problem = union(enum) {
             .release_too_old => |version| tooOld(arena, texts.release_too_old, engine, version),
             .release_unready => |version| strings.fill(arena, texts.release_unready, .{ .engine = engine.name, .version = try print(arena, version) }),
             .digest_wrong => |file| strings.fill(arena, texts.digest_wrong, .{ .file = file }),
+            .version_not_removed => |what| strings.fill(arena, texts.version_not_removed, .{ .engine = engine.name, .version = try print(arena, what.version), .reason = strings.reason(what.err) }),
+            .version_holds => |what| strings.fill(arena, texts.version_holds, .{ .engine = engine.name, .version = try print(arena, what.version), .path = what.path }),
+            .version_elsewhere => |program| strings.fill(arena, texts.version_elsewhere, .{ .file = program }),
             .import_failed => |what| strings.fill(arena, texts.import_failed, .{ .file = what.file, .reason = strings.reason(what.err) }),
             .archive_refused => |what| switch (what.why) {
                 .not_engine => strings.fill(arena, texts.archive_not_engine, .{ .file = what.file, .engine = engine.name }),

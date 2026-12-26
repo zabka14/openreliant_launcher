@@ -2,9 +2,9 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
-const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
+const sheets = @import("../core/sheet.zig");
 const Screen = @import("screens.zig").Screen;
 
 pub const View = struct {
@@ -16,10 +16,22 @@ pub const View = struct {
     go: ?Screen = null,
     /// Set to start the game.
     play: bool = false,
-    /// Set to change one of the game's settings.
-    set: ?struct { setting: *const Setting, value: Value } = null,
+    /// What this machine can do, for the game's settings.
+    machine: sheets.Machine = .{},
+    /// Set to change the game's settings.
+    set: ?sheets.Sheet.Wish = null,
     /// Set to download the engine.
     download: bool = false,
+    /// Set to install the newer engine that `Launcher.offer` gives, when `Launcher.canUpdate`.
+    update_engine: bool = false,
+    /// Set to have GitHub asked for a newer engine.
+    look_for_updates: bool = false,
+    /// Set to play with the engine that has this id.
+    use_engine: ?[]const u8 = null,
+    /// Set to play with the version before the one in use.
+    go_back: bool = false,
+    /// Set to remove an engine.
+    remove_engine: ?RemoveEngine = null,
     /// Set to stop the download.
     cancel_download: bool = false,
     /// Set to stop adding the archive that the player picked.
@@ -56,6 +68,12 @@ pub const View = struct {
     cancel_delete: bool = false,
     /// Set, when the player clicked for it alone, to open something outside the launcher.
     open: ?Open = null,
+};
+
+pub const RemoveEngine = struct {
+    id: []const u8,
+    /// Whether the player confirmed it, which one in use needs.
+    confirmed: bool,
 };
 
 pub const Drop = struct { x: f32, y: f32 };

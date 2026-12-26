@@ -53,6 +53,53 @@ pub const Window = struct {
     /// Frames left to draw before the window waits for the next event.
     busy_frames: u8 = settle_frames,
     dropping: Dropping = .{},
+    /// What `display` found, until something changes.
+    shown_on: ?Display = null,
+    display_sizes: [max_sizes][2]u32 = undefined,
+
+    /// What the display the window is on can do.
+    pub const Display = struct {
+        /// The sizes it offers in pixels, the largest first, without repeats.
+        sizes: []const [2]u32,
+        /// Whether it is in HDR.
+        hdr: bool,
+
+        /// Reads them, in `sizes`.
+        fn read(handle: *c.SDL_Window, sizes: *[max_sizes][2]u32) Display {
+            const id = c.SDL_GetDisplayForWindow(handle);
+            const hdr = c.SDL_GetBooleanProperty(c.SDL_GetDisplayProperties(id), c.SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN, false);
+            var count: c_int = 0;
+            const modes = c.SDL_GetFullscreenDisplayModes(id, &count) orelse return .{ .sizes = &.{}, .hdr = hdr };
+            defer c.SDL_free(@ptrCast(modes));
+            var kept: usize = 0;
+            for (modes[0..@intCast(count)]) |mode| kept = keepSize(sizes, kept, mode.*);
+            return .{ .sizes = sizes[0..kept], .hdr = hdr };
+        }
+
+        /// Adds the size of `mode` to the first `count` of `sizes`, which are the larger ones, and
+        /// returns how many there are then. SDL gives a size once for each of its rates.
+        fn keepSize(sizes: *[max_sizes][2]u32, count: usize, mode: c.SDL_DisplayMode) usize {
+            const density = if (mode.pixel_density > 0) mode.pixel_density else 1;
+            const size: [2]u32 = .{
+                @intFromFloat(@round(@as(f32, @floatFromInt(@max(0, mode.w))) * density)),
+                @intFromFloat(@round(@as(f32, @floatFromInt(@max(0, mode.h))) * density)),
+            };
+            if (size[1] < min_height or count == max_sizes) return count;
+            for (sizes[0..count]) |before| if (std.mem.eql(u32, &before, &size)) return count;
+            sizes[count] = size;
+            return count + 1;
+        }
+    };
+
+    const max_sizes = 64;
+
+    /// What the display can do now. Its sizes live until the display changes.
+    pub fn display(window: *Window) Display {
+        if (window.shown_on) |known| return known;
+        const found: Display = .read(window.handle, &window.display_sizes);
+        window.shown_on = found;
+        return found;
+    }
 
     /// What the player dropped on the window.
     pub const Drop = struct {
@@ -159,9 +206,21 @@ pub const Window = struct {
                 window.scale = displayScale(window.handle);
                 setMinimumSize(window.handle, window.scale);
             },
+            c.SDL_EVENT_WINDOW_DISPLAY_CHANGED,
+            c.SDL_EVENT_WINDOW_HDR_STATE_CHANGED,
+            c.SDL_EVENT_WINDOW_FOCUS_GAINED,
+            c.SDL_EVENT_DISPLAY_ADDED,
+            c.SDL_EVENT_DISPLAY_REMOVED,
+            c.SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED,
+            => window.shown_on = null,
             c.SDL_EVENT_DROP_BEGIN, c.SDL_EVENT_DROP_FILE, c.SDL_EVENT_DROP_COMPLETE => window.dropping.add(&event.drop),
             else => {},
         }
+    }
+
+    /// Takes the window away for good, while the program ends what it was doing.
+    pub fn hide(window: *Window) void {
+        if (!c.SDL_HideWindow(window.handle)) logError("SDL_HideWindow");
     }
 
     /// What was dropped since the last call. It lives until the window reads its events again.
@@ -272,4 +331,17 @@ test "the files of a drop are taken together, once" {
         try std.testing.expectEqual(30, drop.y);
         try std.testing.expectEqual(null, dropping.take());
     }
+}
+
+test "a display's sizes are kept once each, in pixels, without the smallest" {
+    var sizes: [Window.max_sizes][2]u32 = undefined;
+    var count: usize = 0;
+    for ([_]c.SDL_DisplayMode{
+        .{ .w = 1920, .h = 1080, .pixel_density = 2, .refresh_rate = 60 },
+        .{ .w = 1920, .h = 1080, .pixel_density = 1, .refresh_rate = 120 },
+        .{ .w = 1920, .h = 1080, .refresh_rate = 60 },
+        .{ .w = 640, .h = 480, .pixel_density = 1 },
+        .{ .w = 640, .h = 400, .pixel_density = 1 },
+    }) |mode| count = Window.Display.keepSize(&sizes, count, mode);
+    try std.testing.expectEqualDeep(@as([]const [2]u32, &.{ .{ 3840, 2160 }, .{ 1920, 1080 }, .{ 640, 480 } }), sizes[0..count]);
 }
