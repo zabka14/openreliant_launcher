@@ -152,7 +152,7 @@ pub const App = struct {
         if (view.dismiss) app.launcher.dismiss();
         if (view.go) |screen| {
             // The file may have changed since the launcher read it.
-            if (screen == .settings) try app.launcher.readGameSettings();
+            if (screen == .settings or screen == .repositories) try app.launcher.readGameSettings();
             if (screen == .mods or screen == .catalogue) try app.launcher.readMods();
             if (screen == .catalogue) try app.launcher.openCatalogue();
             if (screen == .install) try app.launcher.refreshDestination();
@@ -173,6 +173,7 @@ pub const App = struct {
             .install => |id| try app.launcher.getMod(id),
             .update_all => try app.launcher.updateMods(),
         };
+        if (view.repositories) |edit| try app.launcher.setRepositories(edit);
         if (view.answer) |answer| {
             try app.launcher.decide(answer);
             if (app.launcher.close_agreed) app.window.close_asked = true;
@@ -317,7 +318,7 @@ pub const App = struct {
             .installing => if (app.launcher.installing) |installing| if (installing.flow.phase == .done) .installed else .installing else .other,
             // The countdown before the game starts stands in for the home screen.
             .starting => .home,
-            .versions, .settings, .library, .mods, .catalogue, .preferences, .about, .launch_options, .listing => .other,
+            .versions, .settings, .library, .mods, .catalogue, .repositories, .preferences, .about, .launch_options, .listing => .other,
         };
     }
 

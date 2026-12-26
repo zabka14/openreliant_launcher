@@ -12,6 +12,7 @@ const Launcher = @import("../core/launcher.zig").Launcher;
 const Preferences = @import("../core/preferences.zig").Preferences;
 const Listing = @import("../core/listing.zig").Description;
 const LaunchOption = @import("../core/launch_options.zig").Option;
+const RepositoryEdit = @import("../core/repository_list.zig").Edit;
 const sheets = @import("../core/sheet.zig");
 const catalogue_row = @import("../ui/catalogue_row.zig");
 const pin = @import("pin.zig");
@@ -124,6 +125,8 @@ pub const View = struct {
     picture: ?Picture = null,
     /// Set to do something with the catalogue of mods.
     catalogue: ?CatalogueAction = null,
+    /// Set to change which repositories of mods the game reads.
+    repositories: ?RepositoryEdit = null,
     /// The pictures of the mods of the catalogue, drawn by the platform.
     thumbnails: []const Thumbnail = &.{},
     /// The places in the catalogue of the mods on the screen, whose pictures are wanted.

@@ -190,6 +190,8 @@ pub const Row = struct {
     mark: ?[]const u8 = null,
     /// A discreet line under the label.
     detail: ?[]const u8 = null,
+    /// What is wrong with it, under the rest.
+    problem: ?[]const u8 = null,
     buttons: []const Button,
 
     pub const Button = struct { words: []const u8, enabled: bool = true };
@@ -216,6 +218,7 @@ pub fn row(options: Row) ?usize {
         label(theme.accent, words);
     }
     if (options.detail) |detail| note(detail);
+    if (options.problem) |words| remark(words, true);
     c.ImGui_PopTextWrapPos();
     c.ImGui_EndGroup();
     const height = c.ImGui_GetItemRectSize().y;

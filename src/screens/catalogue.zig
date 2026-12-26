@@ -73,6 +73,7 @@ pub const Catalogue = struct {
                 view.catalogue = .update_all;
             };
             if (widgets.button(words.refresh, .{ .enabled = own.exists() and !own.isReading() and launcher.network != null })) view.catalogue = .read;
+            if (widgets.button(strings.repositories.open, .{})) view.go = .repositories;
             if (widgets.button(strings.mods.title, .{})) view.go = .mods;
         }
         if (widgets.button(strings.common.back, .{})) view.go = .home;

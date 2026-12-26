@@ -18,7 +18,7 @@ pub const Error = error{
     NoNetwork,
     /// The connection couldn't be made secure.
     NoSecureConnection,
-    /// The address, or the one the server sent to, isn't an HTTPS one.
+    /// The address, or the one the server sent to, isn't an HTTPS one, or is none at all.
     NotHttps,
     /// The connection ended before the file did.
     Interrupted,
@@ -78,6 +78,17 @@ pub const Reach = enum {
         return asked;
     }
 };
+
+/// Whether `url` can be the address of a repository, as far as its words tell: one that isn't can't be
+/// asked by the launcher, nor by the game. This computer is allowed, since the player says it is theirs.
+pub fn isAddress(url: []const u8) bool {
+    for (url) |byte| if (std.ascii.isControl(byte) or byte == ' ') return false;
+    const uri = Uri.parse(url) catch return false;
+    _ = Reach.own_computer.secured(uri, true) catch return false;
+    var buffer: [Io.net.HostName.max_len]u8 = undefined;
+    _ = Io.net.HostName.fromUri(uri, &buffer) catch return false;
+    return true;
+}
 
 /// Whether `uri` names this computer by a name or an address that always does, in any of the forms that
 /// systems take. One whose name can't be read counts too. A name of the network's that leads here
@@ -515,6 +526,11 @@ test "what a stranger names is asked over HTTPS, and never on this computer" {
         // A server elsewhere can't send here.
         if (isOwnComputer(uri)) try testing.expectError(error.OwnComputer, Reach.own_computer.secured(uri, false));
     }
+}
+
+test isAddress {
+    for ([_][]const u8{ "https://a.test/mods.json", "HTTPS://A.test:8443", "http://a.test/mods.json", "http://127.0.0.1:8000/mods.json", "https://a.test/\u{e9}t\u{e9}.json?a=b" }) |url| try testing.expect(isAddress(url));
+    for ([_][]const u8{ "", "a.test/mods.json", "https://", "https:a.test", "ftp://a.test/", "file:///mods.json", "https://a.test/my mods.json", "https://a b.test/", "https://a.test/\n", "https://a.test:port/", "C:\\mods.json" }) |url| try testing.expect(!isAddress(url));
 }
 
 test isOwnComputer {

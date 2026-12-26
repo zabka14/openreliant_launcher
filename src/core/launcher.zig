@@ -37,6 +37,7 @@ const hog = @import("hog.zig");
 const mod_change = @import("mod_change.zig");
 const catalogues = @import("catalogue.zig");
 const ModCatalogue = @import("mod_catalogue.zig").ModCatalogue;
+const repository_list = @import("repository_list.zig");
 const Mod = @import("mods.zig").Mod;
 const looks = @import("look.zig");
 const Look = looks.Look;
@@ -812,6 +813,32 @@ pub const Launcher = struct {
         // A file that can't be read may name others.
         const known = description != null and file.unread == null;
         try launcher.catalogue.follow(if (known) try catalogues.repositories(memory.allocator(), description.?, &file.document) else &.{});
+    }
+
+    /// Whether the player can change which repositories the game shown reads. A mod that is downloaded
+    /// comes from the list as it is.
+    pub fn canSetRepositories(launcher: *const Launcher) bool {
+        if (!launcher.canSetGame() or launcher.changing_mods != null) return false;
+        const description = launcher.installation().?.game.mods orelse return false;
+        return description.repositories != null;
+    }
+
+    /// Changes which repositories the game shown reads, in its settings. That asks nothing of the network.
+    pub fn setRepositories(launcher: *Launcher, edit: repository_list.Edit) Allocator.Error!void {
+        if (!launcher.canSetRepositories()) return;
+        const file = &launcher.game_settings.?;
+        // The change is to the list as the file has it now.
+        try file.refresh(launcher.io);
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        const changes = try repository_list.plan(memory.allocator(), launcher.installation().?.game.mods.?.repositories.?, &file.document, edit);
+        if (file.change(launcher.io, changes)) {
+            if (launcher.notice) |notice| if (notice.kind == .game_settings_not_kept) {
+                launcher.notice = null;
+            };
+        } else |err| try launcher.report(.{ .game_settings_not_kept = .{ .file = file.name, .err = err } });
+        try launcher.followRepositories();
+        try launcher.followMods();
     }
 
     /// Reads the repositories of the game shown because the player asks for it.
@@ -7187,6 +7214,71 @@ test "the catalogue is read by itself only when the player looks at their mods, 
     try fixture.settle();
     try testing.expect(!launcher.catalogue.exists());
     try testing.expectEqual(before + 1, network.asked.items.len);
+}
+
+test "the player chooses which repositories are read, and in which order" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    const official = stand_in.mods.repositories.?.default;
+    const mine: catalogues.Repository = .{ .name = "mine", .url = "https://mine.test/mods.json" };
+    try prepareMods(fixture);
+    try stand_in.replaceFile(files, "game/game.ini", "[Sound]\r\nMusic=3\r\n");
+    // Its list has the same mod as the official one, and another.
+    try putMods(fixture, &network, &.{ .{ .id = "viper", .version = "2.0" }, .{ .id = "coyote", .version = "1.0" } });
+    try network.put(mine.url, .{ .bytes = try fixture.program.arena().dupe(u8, network.answers.get(official.url).?.bytes) });
+    try putMods(fixture, &network, &.{.{ .id = "viper", .version = "1.0" }});
+    try launcher.setPreference(.check_updates, .{ .toggle = false });
+    try fixture.restartOn(&network);
+    try launcher.readMods();
+    try fixture.settle();
+
+    try launcher.setRepositories(.{ .add = mine });
+    try expectSettings(fixture, "[Sound]\r\nMusic=3\r\n[Repositories]\r\nofficial=https://mods.example.test/mods.json\r\nmine=https://mine.test/mods.json\r\n");
+    try testing.expectEqual(2, launcher.catalogue.repositories.len);
+    try fixture.settle();
+    // Nothing is asked until the player opens the catalogue.
+    try testing.expectEqual(0, network.asked.items.len);
+    try launcher.openCatalogue();
+    try fixture.settle();
+    var found = launcher.catalogue.found().?;
+    try testing.expectEqual(2, found.entries.len);
+    try testing.expectEqualStrings("official", found.entries[found.find("viper").?].repository);
+
+    try launcher.setRepositories(.{ .move = .{ .name = "mine", .to = "official" } });
+    try testing.expectEqual(null, launcher.catalogue.found());
+    // One that can't be read leaves the others.
+    try network.put(official.url, .{ .fails = error.NotFound });
+    try launcher.openCatalogue();
+    try fixture.settle();
+    found = launcher.catalogue.found().?;
+    try testing.expectEqualStrings("mine", found.entries[found.find("viper").?].repository);
+    try testing.expectEqualStrings("2.0", found.entries[found.find("viper").?].version.?);
+    try testing.expectEqual(1, found.failed.len);
+    try testing.expectEqualStrings("official", found.failed[0].repository.name);
+
+    // What was written there since stays.
+    try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Repositories]\r\nmine=https://mine.test/mods.json\r\n[Sound]\r\nMusic=4\r\n" });
+    try launcher.setRepositories(.{ .remove = "mine" });
+    try expectSettings(fixture, "[Repositories]\r\n[Sound]\r\nMusic=4\r\n");
+    try testing.expect(!launcher.catalogue.exists());
+    try launcher.setRepositories(.add_official);
+    try expectSettings(fixture, "[Repositories]\r\nofficial=https://mods.example.test/mods.json\r\n[Sound]\r\nMusic=4\r\n");
+    try testing.expect(launcher.catalogue.exists());
+
+    // The game writes the whole file as it ends.
+    try fixture.program.hold();
+    try launcher.play();
+    _ = try fixture.waitTurn();
+    try testing.expect(!launcher.canSetRepositories());
+    try launcher.setRepositories(.{ .add = mine });
+    try testing.expectEqual(1, launcher.catalogue.repositories.len);
+    try fixture.program.release();
+    try fixture.settle();
+    try testing.expect(launcher.canSetRepositories());
 }
 
 test "a mod that needs a newer engine says what can be done about it" {

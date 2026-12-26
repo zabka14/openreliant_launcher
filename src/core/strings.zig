@@ -524,6 +524,26 @@ pub const catalogue = struct {
     pub const update_all = "Update all ({count})";
 };
 
+/// The screen of the repositories of mods, `src/screens/repositories.zig`.
+pub const repositories = struct {
+    pub const open = "Repositories";
+    pub const title = "Mod repositories";
+    pub const about = "Where the catalog's mods come from. When two repositories have the same mod, the first in the list is used.";
+    pub const none = "Without a repository there is no catalog, in the launcher or in the game.";
+    pub const unread = "Can't be read: {reason}.";
+    pub const up = "Up";
+    pub const down = "Down";
+    pub const remove = "Remove";
+    pub const add_official = "Add the official repository";
+    pub const add_title = "Add a repository";
+    pub const name = "Name, such as My mods";
+    pub const address = "Address, such as https://example.com/mods.json";
+    pub const add = "Add";
+    pub const name_unwritable = "The name can't start with [ or have an equals sign in it.";
+    pub const name_taken = "{name} is already in the list.";
+    pub const not_address = "The address must be a full one that starts with https://, without spaces.";
+};
+
 /// The questions about one mod, `src/screens/mod_questions.zig`.
 pub const mod_questions = struct {
     pub const replace_title = "Replace {name}?";
