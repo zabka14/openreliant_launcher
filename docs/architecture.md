@@ -1021,6 +1021,9 @@ A screen starts a `Page` (`src/ui/page.zig`) with the slots it uses, and puts it
 | `progress` | How far a long operation is |
 | `buttons` | What the player can do |
 
+Buttons that don't fit on a line go on under it. The page keeps how many lines they took, and gives the
+slot that much height at the next frame, at the cost of what is above it (`layout.raiseButtons`).
+
 The screen never places a control in the window. `src/ui/layout.zig` gives each slot its rectangle in
 the neutral look, in the design's pixels, and another look can give its own. The design is for a
 window of 960 by 600. `gui.px` scales the design's pixels to the display.

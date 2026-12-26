@@ -349,6 +349,8 @@ pub fn tabs(names: []const []const u8, current: usize) ?usize {
 }
 
 pub const button_height = 44;
+/// From a line of buttons to the one under it.
+pub const button_line = button_height + 8;
 
 pub const ButtonKind = enum {
     /// The one action the screen is for.
@@ -369,7 +371,7 @@ pub const ButtonOptions = struct {
 };
 
 /// A button, and whether the player pressed it. Buttons drawn one after the other stand side by
-/// side in the slot.
+/// side in the slot, and go on under the line when it is full.
 pub fn button(words: []const u8, options: ButtonOptions) bool {
     c.ImGui_PushIDInt(@intCast(options.id));
     defer c.ImGui_PopID();
@@ -384,10 +386,14 @@ pub fn button(words: []const u8, options: ButtonOptions) bool {
     }
     defer if (colored) c.ImGui_PopStyleColorEx(4);
     const shown = gui.z(words);
+    const fitted = c.ImGui_CalcTextSizeEx(shown, null, true, -1).x + 2 * c.ImGui_GetStyle().*.FramePadding.x;
     const width = if (options.width) |given| gui.px(given) else switch (options.kind) {
-        .main => @max(gui.px(160), c.ImGui_CalcTextSize(shown).x + 2 * c.ImGui_GetStyle().*.FramePadding.x),
-        .other => 0,
+        .main => @max(gui.px(160), fitted),
+        .other => fitted,
     };
+    // A pixel more is what rounding makes of a button placed at the end of its line.
+    const is_first = c.ImGui_GetCursorPosX() <= c.ImGui_GetCursorStartPos().x;
+    if (!is_first and width > c.ImGui_GetContentRegionAvail().x + 1) c.ImGui_NewLine();
     const pressed = c.ImGui_ButtonEx(shown, .{ .x = width, .y = gui.px(button_height) });
     if (colored) c.ImGui_SetItemDefaultFocus();
     c.ImGui_SameLine();

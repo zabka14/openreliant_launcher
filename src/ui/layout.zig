@@ -75,6 +75,20 @@ pub fn neutral(width: f32, height: f32, used: Slots) Layout {
     return layout;
 }
 
+/// Gives the buttons `extra` more height, at the cost of what is above them.
+pub fn raiseButtons(layout: *Layout, extra: f32) void {
+    const buttons = layout.getPtr(.buttons);
+    buttons.y -= extra;
+    buttons.height += extra;
+    const progress = layout.getPtr(.progress);
+    if (progress.height > 0) progress.y = @min(progress.y, buttons.y - gap - progress.height);
+    const end = if (progress.height > 0) progress.y else buttons.y;
+    for ([_]Slot{ .text, .content }) |slot| {
+        const rect = layout.getPtr(slot);
+        rect.height = @max(0, @min(rect.height, end - gap - rect.y));
+    }
+}
+
 const testing = std.testing;
 
 const window_sizes = [_][2]f32{ .{ 640, 480 }, .{ 960, 600 }, .{ 2560, 1400 }, .{ 300, 100 } };
