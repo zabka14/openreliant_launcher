@@ -22,6 +22,8 @@ pub const View = struct {
     download: bool = false,
     /// Set to stop the download.
     cancel_download: bool = false,
+    /// Set to stop adding the archive that the player picked.
+    cancel_import: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
     /// What the player dropped on the window during this frame, and where: in ImGui's pixels.
@@ -69,7 +71,8 @@ pub const Pick = struct {
 
     pub const What = union(enum) {
         game_folder,
-        engine_program,
+        /// The engine's program, or an archive of the engine.
+        engine_file,
         /// Where the installation shown is now.
         moved_folder,
         /// The folder to copy the installation shown in.

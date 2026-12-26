@@ -27,6 +27,7 @@ test {
     _ = @import("core/game.zig");
     _ = @import("core/releases.zig");
     _ = @import("core/store.zig");
+    _ = @import("core/tar.zig");
     _ = @import("core/held.zig");
     _ = @import("core/ini.zig");
     _ = @import("core/instance.zig");
