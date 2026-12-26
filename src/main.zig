@@ -89,6 +89,7 @@ pub fn main(init: std.process.Init) !u8 {
     var launcher: Launcher = try .init(init.gpa, io, window_file.wake, &settings, &games.all);
     defer launcher.deinit();
     launcher.network = http.network();
+    launcher.guarded = try guardedPlaces(arena, io);
     // A picture shows a screen, and does nothing else.
     if (options.screenshot == null) try launcher.begin();
     var app: App = .{
@@ -124,6 +125,15 @@ pub fn main(init: std.process.Init) !u8 {
         window.endFrame(background);
     }
     return 0;
+}
+
+/// What the launcher must never delete, whatever its settings say: the user's folders, and itself.
+fn guardedPlaces(arena: std.mem.Allocator, io: std.Io) ![]const []const u8 {
+    const own = std.process.executablePathAlloc(io, arena) catch |err| {
+        std.log.warn("can't tell where the launcher is: {t}", .{err});
+        return user_folder.places(arena);
+    };
+    return std.mem.concat(arena, []const u8, &.{ try user_folder.places(arena), &.{own} });
 }
 
 fn print(io: std.Io, text: []const u8) !u8 {

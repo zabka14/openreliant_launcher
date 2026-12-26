@@ -88,7 +88,7 @@ pub const Home = struct {
         }
     }
 
-    fn drawProgress(copying: Launcher.Copying) void {
+    pub fn drawProgress(copying: Launcher.Copying) void {
         const progress = copying.progress orelse return widgets.progress(0, "");
         const total: f32 = @floatFromInt(@max(1, progress.total));
         widgets.progress(@as(f32, @floatFromInt(progress.done)) / total, gui.fill(strings.home.progress, .{
@@ -100,14 +100,7 @@ pub const Home = struct {
     /// The buttons of what the installation's state offers.
     fn drawActions(view: *View) void {
         const launcher = view.launcher;
-        if (launcher.copying) |copying| {
-            if (widgets.button(strings.common.cancel, .{ .enabled = !copying.job.isCanceled() })) view.cancel_copy = true;
-            return;
-        }
-        if (launcher.checking) |checking| if (checking.unpacking) {
-            if (widgets.button(strings.common.cancel, .{ .enabled = !checking.job.isCanceled() })) view.cancel_import = true;
-            return;
-        };
+        if (drawCancel(view)) return;
         // Without an installation, or before the launcher has looked at it, Play waits.
         const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
         for (actions, 0..) |action, index| {
@@ -203,6 +196,24 @@ pub const Home = struct {
     }
 };
 
+/// The button that stops the copy, the deletion or the archive being added that runs. Returns whether
+/// one does.
+pub fn drawCancel(view: *View) bool {
+    if (view.launcher.copying) |copying| {
+        if (widgets.button(strings.common.cancel, .{ .enabled = !copying.job.isCanceled() })) view.cancel_copy = true;
+        return true;
+    }
+    if (view.launcher.deleting) |deleting| {
+        if (widgets.button(strings.common.cancel, .{ .enabled = !deleting.job.isCanceled() })) view.cancel_delete = true;
+        return true;
+    }
+    if (view.launcher.checking) |checking| if (checking.unpacking) {
+        if (widgets.button(strings.common.cancel, .{ .enabled = !checking.job.isCanceled() })) view.cancel_import = true;
+        return true;
+    };
+    return false;
+}
+
 /// What the launcher waits for the end of, which holds back most of what the player can do. Null when
 /// it waits for nothing.
 pub fn busy(launcher: *const Launcher) ?[]const u8 {
@@ -211,6 +222,9 @@ pub fn busy(launcher: *const Launcher) ?[]const u8 {
     if (launcher.copying) |copying| {
         if (copying.job.isCanceled()) return strings.home.stopping;
         return gui.fill(strings.home.copying, .{ .game = game, .folder = copying.parent });
+    }
+    if (launcher.deleting) |deleting| {
+        return if (deleting.job.isCanceled()) strings.home.canceling else gui.fill(strings.home.deleting, .{ .folder = deleting.folder });
     }
     const checking = launcher.checking orelse return null;
     if (!checking.unpacking) return strings.home.checking;

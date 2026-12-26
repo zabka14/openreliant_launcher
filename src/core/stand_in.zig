@@ -100,6 +100,36 @@ pub fn setWritable(io: Io, path: []const u8, writable: bool) !bool {
     return writable or std.c.geteuid() != 0;
 }
 
+/// Makes `link` lead to the folder `target`, both full paths. On Windows it is a junction, which every
+/// user can make.
+pub fn linkFolder(io: Io, target: []const u8, link: []const u8) !void {
+    if (builtin.os.tag != .windows) return Io.Dir.cwd().symLink(io, target, link, .{ .is_directory = true });
+    // It takes a forward slash for an option.
+    const from = try std.fs.path.resolve(testing.allocator, &.{link});
+    defer testing.allocator.free(from);
+    const to = try std.fs.path.resolve(testing.allocator, &.{target});
+    defer testing.allocator.free(to);
+    const result = try std.process.run(testing.allocator, io, .{ .argv = &.{ "cmd", "/c", "mklink", "/J", from, to } });
+    testing.allocator.free(result.stdout);
+    testing.allocator.free(result.stderr);
+    if (!result.term.success()) return error.TestUnexpectedResult;
+}
+
+/// Opens the file `path` so that Windows lets nobody delete it until it is closed, as the programs of
+/// others do. The standard library always lets others delete, hence the call to the system.
+pub fn holdFile(path: []const u8) !Io.File {
+    const generic_read = 0x8000_0000;
+    const share_read = 1;
+    const open_existing = 3;
+    const wide = try std.unicode.wtf8ToWtf16LeAllocZ(testing.allocator, path);
+    defer testing.allocator.free(wide);
+    const handle = CreateFileW(wide, generic_read, share_read, null, open_existing, 0, null);
+    if (handle == std.os.windows.INVALID_HANDLE_VALUE) return error.TestUnexpectedResult;
+    return .{ .handle = handle, .flags = .{ .nonblocking = false } };
+}
+
+extern "kernel32" fn CreateFileW(path: [*:0]const u16, access: u32, share: u32, security: ?*anyopaque, creation: u32, flags: u32, template: ?std.os.windows.HANDLE) callconv(.winapi) std.os.windows.HANDLE;
+
 pub const engine: Engine = .{
     .id = "stand-in-engine",
     .name = "Stand-in Engine",
@@ -111,7 +141,8 @@ pub const engine: Engine = .{
 };
 
 /// A game made of one file, `game.dat`, which comes on two discs. A file whose text is a key of
-/// `disc_texts` is an image of one, once there is an engine to read it.
+/// `disc_texts` is an image of one, once there is an engine to read it, and one that starts with
+/// `describes` is for the image beside it that it names.
 pub const game: Game = .{
     .id = "stand-in",
     .name = "Stand-in Game",
@@ -173,6 +204,8 @@ const disc_texts = std.StaticStringMap(contract.Medium.Found).initComptime(.{
     .{ "disc 2", contract.Medium.Found{ .medium = 1, .edition = .untold } },
 });
 
+const describes = "describes ";
+
 fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) contract.InspectError!contract.Inspection {
     if (program == null) return .{ .nothing = .no_engine };
     for (0..2000) |_| {
@@ -180,6 +213,11 @@ fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8)
             error.Canceled => |canceled| canceled,
             else => .{ .unreadable = err },
         };
+        if (std.mem.cutPrefix(u8, text, describes)) |name| {
+            const image = try std.fs.path.join(arena, &.{ std.fs.path.dirname(path).?, name });
+            const there = if (Io.Dir.cwd().access(io, image, .{})) |_| true else |_| false;
+            return .{ .nothing = .{ .description = if (there) .{ .image = image } else .{ .missing = name } } };
+        }
         // An empty file is one that the test writes again at this moment.
         if (text.len > 0 and !std.mem.eql(u8, text, disc_waits)) return if (disc_texts.get(text)) |found| .{ .medium = found } else .{ .nothing = .not_image };
         try io.sleep(.fromMilliseconds(5), .awake);
