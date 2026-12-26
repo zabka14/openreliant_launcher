@@ -56,6 +56,10 @@ pub const home = struct {
     pub const none = "None yet";
     pub const getting = "You can play as soon as the download is over.";
     pub const cancel_download = "Cancel download";
+    /// Under the engine, to switch to another one.
+    pub const use_kept = "Use the launcher's version {version}";
+    pub const use_own = "Use your copy in {folder}, version {version}";
+    pub const manage_engine = "Let the launcher look after {engine}";
     pub const looking = "Looking for the latest {engine}...";
     pub const downloading = "Downloading {engine} {version}: {done} of {total}";
     pub const unpacking = "Checking and unpacking {engine} {version}...";
@@ -104,6 +108,20 @@ pub const versions = struct {
     pub const confirm_last = "{engine} {version} is in use. Without it, {game} can't be played until you get another version.";
     pub const remove_anyway = "Remove anyway";
     pub const keep = "Keep it";
+};
+
+/// The question about the engine that came with a game, `src/screens/beside.zig`.
+pub const beside = struct {
+    pub const title = "Who looks after {engine}?";
+    pub const found = "{engine} {version} came with this game: {file}";
+    pub const too_old = "{engine} {version} came with this game, but it is too old for this launcher, which needs {minimum} or later: {file}";
+    pub const stranger = "This program came with the game, but it isn't {engine}: {file}";
+    pub const unstartable = "This program came with the game, but it can't be started, because {reason}: {file}";
+    pub const manage = "Let the launcher do it";
+    pub const manage_recommended = manage ++ " (recommended)";
+    pub const manage_what = "The launcher keeps its own copy of {engine}, and downloads one if it has none. It tells you when a newer version is out. The program that is there stays as it is.";
+    pub const use = "Use the one that is there";
+    pub const use_what = "The launcher runs it where it is, and never changes or deletes it. You update it yourself.";
 };
 
 /// The screen that installs from disc images, `src/screens/install.zig`, and what the launcher says of

@@ -62,6 +62,19 @@ pub const Answer = union(enum) {
     /// It isn't the engine.
     stranger,
     unstartable: anyerror,
+
+    /// A copy in `arena`.
+    pub fn dupe(answer: Answer, arena: Allocator) Allocator.Error!Answer {
+        return switch (answer) {
+            .version => |version| .{ .version = try copyOf(arena, version) },
+            .too_old => |version| .{ .too_old = try copyOf(arena, version) },
+            .stranger, .unstartable => answer,
+        };
+    }
+
+    fn copyOf(arena: Allocator, version: Version) Allocator.Error!Version {
+        return Version.parse(try std.fmt.allocPrint(arena, "{f}", .{version})) catch unreachable;
+    }
 };
 
 /// An engine answers at once. The time leaves room for a system that checks a new program first.
@@ -385,11 +398,7 @@ pub const Engines = struct {
             if (std.ascii.eqlIgnoreCase(installed.id, id)) break installed;
         } else return false;
         const arena = engines.memory.allocator();
-        installed.answer = switch (answer) {
-            .version => |version| .{ .version = try copyOf(arena, version) },
-            .too_old => |version| .{ .too_old = try copyOf(arena, version) },
-            .stranger, .unstartable => answer,
-        };
+        installed.answer = try answer.dupe(arena);
         if (answer != .version) return false;
         const version = installed.answer.?.version;
         const was = try std.fmt.allocPrint(arena, "{f}", .{installed.version});
@@ -398,10 +407,6 @@ pub const Engines = struct {
         if (std.mem.eql(u8, was, now)) return false;
         try engines.settings.file.set(try Settings.sectionOf(arena, section_kind, installed.id), key.version, now);
         return true;
-    }
-
-    fn copyOf(arena: Allocator, version: Version) Allocator.Error!Version {
-        return Version.parse(try std.fmt.allocPrint(arena, "{f}", .{version})) catch unreachable;
     }
 };
 
