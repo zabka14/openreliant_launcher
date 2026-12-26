@@ -273,6 +273,62 @@ const deep = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x
 /// 3 by 3, in seven passes. A pixel's level is 10 times its row, plus its column.
 const in_passes = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x03\x00\x00\x00\x03\x08\x04\x00\x00\x01\x8b\x26\x4d\xa2\x00\x00\x00\x20\x49\x44\x41\x54\x78\xda\x05\xc1\x31\x02\x00\x30\x04\xc0\xc0\xe8\x88\x11\xff\xff\x69\x7a\x07\xf2\x64\x3c\x09\x59\x49\xcb\xf6\x03\x66\xc4\x09\x5b\xfc\x23\xc8\x3f\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 
+/// The bytes of a PNG file with these pixels, for a test that needs a larger one. They aren't
+/// compressed.
+pub fn build(arena: Allocator, width: u32, height: u32, rgba: []const u8) Allocator.Error![]u8 {
+    var rows: std.ArrayList(u8) = .empty;
+    for (0..height) |y| {
+        try rows.append(arena, 0);
+        try rows.appendSlice(arena, rgba[y * width * 4 ..][0 .. width * 4]);
+    }
+    var data: std.ArrayList(u8) = .empty;
+    try data.appendSlice(arena, "\x78\x01");
+    var rest: []const u8 = rows.items;
+    while (true) {
+        const size: u16 = @intCast(@min(rest.len, 0xffff));
+        try data.append(arena, @intFromBool(rest.len == size));
+        var sizes: [4]u8 = undefined;
+        std.mem.writeInt(u16, sizes[0..2], size, .little);
+        std.mem.writeInt(u16, sizes[2..4], ~size, .little);
+        try data.appendSlice(arena, &sizes);
+        try data.appendSlice(arena, rest[0..size]);
+        rest = rest[size..];
+        if (rest.len == 0) break;
+    }
+    var sum: [4]u8 = undefined;
+    std.mem.writeInt(u32, &sum, std.hash.Adler32.hash(rows.items), .big);
+    try data.appendSlice(arena, &sum);
+
+    var head: [13]u8 = .{ 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0 };
+    std.mem.writeInt(u32, head[0..4], width, .big);
+    std.mem.writeInt(u32, head[4..8], height, .big);
+    var file: std.ArrayList(u8) = .empty;
+    try file.appendSlice(arena, "\x89PNG\r\n\x1a\n");
+    for ([_]struct { []const u8, []const u8 }{ .{ "IHDR", &head }, .{ "IDAT", data.items }, .{ "IEND", "" } }) |part| {
+        const name, const body = part;
+        var number: [4]u8 = undefined;
+        std.mem.writeInt(u32, &number, @intCast(body.len), .big);
+        try file.appendSlice(arena, &number);
+        const start = file.items.len;
+        try file.appendSlice(arena, name);
+        try file.appendSlice(arena, body);
+        std.mem.writeInt(u32, &number, std.hash.Crc32.hash(file.items[start..]), .big);
+        try file.appendSlice(arena, &number);
+    }
+    return file.items;
+}
+
+test build {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    // More than one part of the data can hold.
+    const rgba = try memory.allocator().alloc(u8, 200 * 100 * 4);
+    for (rgba, 0..) |*byte, at| byte.* = @truncate(at * 7);
+    const picture = try read(memory.allocator(), try build(memory.allocator(), 200, 100, rgba), rgba.len);
+    try testing.expectEqual(200, picture.width);
+    try testing.expectEqualSlices(u8, rgba, picture.rgba);
+}
+
 test "pictures of every kind are read" {
     var memory: std.heap.ArenaAllocator = .init(testing.allocator);
     defer memory.deinit();

@@ -15,6 +15,7 @@ const installs = @import("install.zig");
 const launch_options = @import("launch_options.zig");
 const Option = @import("options.zig").Option;
 const Setting = @import("game_settings.zig").Setting;
+const look = @import("look.zig");
 const Mods = @import("mods.zig").Description;
 
 /// Copies of the program in `stand_in_program.zig`, each in a temporary folder of its own with the
@@ -246,6 +247,7 @@ pub const game: Game = .{
     .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = listThings }},
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
     .mods = &mods,
+    .look = &look.stand_in.description,
 };
 
 /// Mods as another game might have them.
@@ -409,7 +411,7 @@ pub const disc_waits = "wait";
 /// The text of one that can't be read.
 pub const disc_scratched = "scratched";
 /// The file with this text in a folder that holds a disc's files.
-const disc_file = "disc.txt";
+pub const disc_file = "disc.txt";
 const disc_texts = std.StaticStringMap(contract.Medium.Found).initComptime(.{
     .{ "disc 1", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[0] } } },
     .{ "whole", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[1] } } },

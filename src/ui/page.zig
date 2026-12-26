@@ -14,6 +14,7 @@ const c = @import("c");
 
 const gui = @import("gui.zig");
 const layout = @import("layout.zig");
+const skin = @import("skin.zig");
 const Slot = layout.Slot;
 const Slots = layout.Slots;
 
@@ -27,7 +28,7 @@ pub const Page = struct {
         c.ImGui_SetNextWindowPos(viewport.*.Pos, 0);
         c.ImGui_SetNextWindowSize(size, 0);
         _ = c.ImGui_Begin("##page", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings | c.ImGuiWindowFlags_NoBringToFrontOnFocus);
-        return .{ .layout = layout.neutral(size.x / gui.scale, size.y / gui.scale, used) };
+        return .{ .layout = skin.begin(size.x / gui.scale, size.y / gui.scale, used) };
     }
 
     pub fn end(_: Page) void {

@@ -15,7 +15,7 @@ pub fn readFile(io: Io, folder: Io.Dir, path: []const u8, gpa: Allocator, limit:
     var reader = file.reader(io, &.{});
     // The reader keeps the size.
     _ = reader.getSize() catch |err| if (err == error.Canceled) return error.Canceled;
-    return reader.interface.allocRemaining(gpa, limit) catch |err| switch (err) {
+    return reader.interface.allocRemainingAlignedSentinel(gpa, limit, .of(u8), null) catch |err| switch (err) {
         error.ReadFailed => reader.err.?,
         else => |other| other,
     };
@@ -282,6 +282,8 @@ test "reading a file never loses a cancel" {
             return false;
         }
     };
+    // It takes as much as `readFileAlloc` does.
+    try std.testing.expectError(error.StreamTooLong, readFile(io, tmp.dir, "file", std.testing.allocator, .limited(4)));
     for (0..50) |_| {
         var reading: Reading = .{};
         var running = try io.concurrent(Reading.run, .{ &reading, tmp.dir });
