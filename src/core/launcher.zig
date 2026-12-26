@@ -34,6 +34,7 @@ const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
 const Sheet = @import("sheet.zig").Sheet;
 const Target = @import("releases.zig").Target;
+const Value = @import("field.zig").Value;
 const stand_in = @import("stand_in.zig");
 const StandInNetwork = @import("stand_in_network.zig").Network;
 const stand_in_archive = @import("stand_in_archive.zig");
@@ -1117,6 +1118,12 @@ pub const Launcher = struct {
         try launcher.discs.pick(index, path, launcher.usableProgram());
     }
 
+    /// Sets the option at `index` of the game's install options, for the next install.
+    pub fn setOption(launcher: *Launcher, index: usize, value: Value) Allocator.Error!void {
+        launcher.resuming = null;
+        try launcher.discs.setOption(index, value);
+    }
+
     /// Adds the installed game that was given for the medium `index`, as `pickFolder` does.
     pub fn addFromDisc(launcher: *Launcher, index: usize) Allocator.Error!void {
         const folder = switch (launcher.discs.status(index)) {
@@ -1197,7 +1204,8 @@ pub const Launcher = struct {
         const installed = launcher.library.find(id).?;
         launcher.notice = null;
         if (!std.mem.eql(u8, launcher.installation().?.id, installed.id)) try launcher.select(installed.id);
-        for (0..launcher.discs.fields.len) |index| launcher.discs.clear(index);
+        launcher.discs.reset();
+        for (0..launcher.game.options.len) |index| if (try launcher.library.optionOf(installed.id, index)) |value| try launcher.discs.setOption(index, value);
         for (installed.discs, 0..) |disc, index| if (disc) |path| try launcher.discs.pick(index, path, launcher.usableProgram());
         launcher.destination = null;
         try launcher.startCheck(checkPlace, installed.folder, .{ .place = .{ .chosen = false } }, .{});
@@ -1634,6 +1642,7 @@ pub const Launcher = struct {
         for (sources) |*source| source.path = try arena.dupe(u8, source.path);
         var given = request;
         given.sources = sources;
+        if (request.translation) |translation| given.translation = try arena.dupe(u8, translation);
         const there = try launcher.library.at(launcher.game, folder);
         const engine_id: ?[]const u8 = switch (used.kind) {
             .external => used.id,
@@ -1698,6 +1707,7 @@ pub const Launcher = struct {
         } else try launcher.library.add(.{ .game = launcher.game, .folder = folder, .made = made, .engine = engine_id, .incomplete = true });
         const id = launcher.installation().?.id;
         try launcher.library.setDiscs(id, sources);
+        try launcher.library.setOptions(id, &launcher.discs.options);
         try launcher.settings.save(launcher.io);
         return id;
     }
@@ -1725,9 +1735,16 @@ pub const Launcher = struct {
         }
         if (!installing.job.isOver()) return;
         installing.flow.stopped();
-        if (installing.flow.phase == .done or installing.flow.whole.items.len == 0) return;
+        const whole = installing.flow.whole.items;
+        if (installing.flow.phase == .done or whole.len == 0) return;
+        // Once all are copied, what comes next may have changed their files, such as a translation.
+        var given: usize = 0;
+        if (launcher.library.find(installing.id)) |installed| for (installed.discs) |disc| {
+            given += @intFromBool(disc != null);
+        };
+        if (whole.len >= given) return;
         // Only now, so that a computer that stops during the install leaves no such claim.
-        launcher.library.setWhole(installing.id, installing.flow.whole.items, installing.engine) catch |err| return launcher.report(.{ .not_kept = err });
+        launcher.library.setWhole(installing.id, whole, installing.engine) catch |err| return launcher.report(.{ .not_kept = err });
         try launcher.keep();
     }
 
@@ -1737,7 +1754,7 @@ pub const Launcher = struct {
         launcher.library.setIncomplete(installing.id, false) catch |err| return launcher.report(.{ .not_kept = err });
         try launcher.library.setCondition(installing.id, .writable);
         // The next install starts from nothing.
-        for (0..launcher.discs.fields.len) |index| launcher.discs.clear(index);
+        launcher.discs.reset();
         launcher.destination = null;
         try launcher.shownChanged();
         try launcher.keep();
@@ -3783,6 +3800,31 @@ test "an install that fails says why, in the installer's words too" {
     try testing.expect(launcher.discs.status(0) == .found);
 }
 
+test "an install does what its options ask, and the next one starts without them" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .tell_request, .make_game } };
+    try prepareInstall(fixture, &.{"unknown"});
+    try testing.expect(!try launcher.canInstall());
+    try launcher.setOption(stand_in.option.without_disc_2, .{ .toggle = true });
+    try testing.expect(!try launcher.canInstall());
+    try launcher.setOption(stand_in.option.unknown_release, .{ .toggle = true });
+    try launcher.setOption(stand_in.option.translation, .{ .path = "/texts/es" });
+    try testing.expect(try launcher.canInstall());
+    try launcher.install();
+    try fixture.settle();
+    try testing.expect(launcher.installing.?.flow.phase == .done);
+    try testing.expectEqualStrings("0 unknown, /texts/es", launcher.installing.?.flow.lines.items[0]);
+    for (0..stand_in.game.options.len) |index| try testing.expect(!launcher.discs.options.isOn(index));
+
+    try prepareInstall(fixture, &.{ "disc 1", "disc 2" });
+    try launcher.install();
+    try fixture.settle();
+    try testing.expectEqualStrings("0 1 First release, no translation", launcher.installing.?.flow.lines.items[0]);
+}
+
 test "a folder that isn't fit is refused before anything is written" {
     const fixture: *Fixture = try .create();
     defer fixture.destroy();
@@ -3846,6 +3888,31 @@ test "an install that asks for a disc goes on with the answer" {
     try fixture.settle();
     try testing.expectEqualStrings("/discs/two", launcher.installing.?.flow.lines.items[1]);
     try fixture.expectState(.ready);
+}
+
+test "a resumed install has the options it was given" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .make_game, .{ .whole = 0 }, .{ .say = "  game.dat" }, .stay } };
+    try prepareInstall(fixture, &.{"unknown"});
+    try launcher.setOption(stand_in.option.without_disc_2, .{ .toggle = true });
+    try launcher.setOption(stand_in.option.unknown_release, .{ .toggle = true });
+    try launcher.setOption(stand_in.option.translation, .{ .path = "/texts/es" });
+    try launcher.install();
+    try waitInstall(fixture);
+    launcher.cancelInstall();
+    try fixture.settle();
+    // Every disc was copied, so the translation may have been on its way.
+    try testing.expectEqual(0, launcher.installation().?.whole.len);
+    try fixture.restart();
+    stand_in.script = .{ .acts = &.{ .tell_request, .make_game } };
+    try launcher.resumeInstall(launcher.installation().?.id, true);
+    try settleResumed(fixture);
+    try fixture.expectState(.ready);
+    try testing.expectEqualStrings("0 unknown, /texts/es", launcher.installing.?.flow.lines.items[0]);
+    for (0..stand_in.game.options.len) |index| try testing.expectEqual(null, try launcher.library.optionOf(launcher.installation().?.id, index));
 }
 
 test "an install that waits for a disc can be cancelled, then resumed" {

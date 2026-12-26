@@ -7,11 +7,13 @@ const Allocator = std.mem.Allocator;
 const Condition = @import("condition.zig").Condition;
 const contract = @import("game.zig");
 const Game = contract.Game;
+const Options = @import("options.zig").Options;
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
 const Settings = settings_file.Settings;
 const stand_in = @import("stand_in.zig");
 const testing = std.testing;
+const Value = @import("field.zig").Value;
 
 pub const Installation = struct {
     /// What the settings call it.
@@ -76,6 +78,8 @@ pub const Library = struct {
         const disc = "Disc";
         /// The same.
         const whole = "Whole";
+        /// With the id of one of the game's options after it.
+        const option = "Option-";
     };
     /// In the launcher's own section: the installation shown, and the one played last.
     const selected_key = "Installation";
@@ -323,6 +327,38 @@ pub const Library = struct {
         installation.whole = &.{};
     }
 
+    /// Keeps the options that the install of the installation `id` was given, to resume it: null for none.
+    pub fn setOptions(library: *Library, id: []const u8, options: ?*const Options) !void {
+        const installation = library.find(id) orelse return;
+        const arena = library.memory.allocator();
+        const file = &library.settings.file;
+        const section = try Settings.sectionOf(arena, section_kind, installation.id);
+        for (installation.game.options, 0..) |option, index| {
+            const name = try std.mem.concat(arena, u8, &.{ key.option, option.field.id });
+            if (options) |given| if (given.isOn(index)) {
+                try file.set(section, name, switch (given.values[index]) {
+                    .path => |path| path,
+                    else => yes,
+                });
+                continue;
+            };
+            try file.remove(section, name);
+        }
+    }
+
+    /// The value of the option at `index` of the game's that the install of the installation `id` was
+    /// given. Null when it was left at its default.
+    pub fn optionOf(library: *Library, id: []const u8, index: usize) Allocator.Error!?Value {
+        const installation = library.find(id) orelse return null;
+        const arena = library.memory.allocator();
+        const option = installation.game.options[index];
+        const text = library.settings.file.get(try Settings.sectionOf(arena, section_kind, installation.id), try std.mem.concat(arena, u8, &.{ key.option, option.field.id })) orelse return null;
+        return switch (option.field.kind) {
+            .path => .{ .path = text },
+            else => .{ .toggle = std.ascii.eqlIgnoreCase(text, yes) },
+        };
+    }
+
     /// Keeps which media the install of the installation `id` had copied whole with `engine` when it
     /// stopped.
     pub fn setWhole(library: *Library, id: []const u8, media: []const usize, engine: []const u8) !void {
@@ -341,7 +377,9 @@ pub const Library = struct {
         const file = &library.settings.file;
         if (incomplete) try file.set(section, key.incomplete, yes) else try file.remove(section, key.incomplete);
         installation.incomplete = incomplete;
-        if (!incomplete) try library.setDiscs(id, &.{});
+        if (incomplete) return;
+        try library.setDiscs(id, &.{});
+        try library.setOptions(id, null);
     }
 
     /// Notes what the folder of the installation `id` was found to be like.

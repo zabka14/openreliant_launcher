@@ -32,8 +32,9 @@ pub const Install = struct {
         {
             page.open(.content);
             defer page.close();
-            for (0..launcher.discs.game.media.len) |index| drawField(view, index);
+            for (0..launcher.discs.game.media.len) |index| if (launcher.discs.needs(index)) drawField(view, index);
             drawDestination(view);
+            if (launcher.discs.options.list.len > 0) drawOptions(view);
         }
         {
             page.open(.buttons);
@@ -58,19 +59,28 @@ pub const Install = struct {
         const discs = &launcher.discs;
         const path = discs.pathOf(index);
         const area: widgets.Area = .begin();
-        if (widgets.choice(.{
+        const folders = discs.options.has(.folders);
+        const pressed = widgets.choices(.{
             .label = launcher.discs.game.media[index].name,
             .value = discs.words(gui.frameArena(), index) catch @panic("out of memory"),
             .wrong = discs.isWrong(index),
             .none = strings.install.none,
             .detail = path,
-            .button = if (path == null) strings.common.choose else strings.common.change,
-        })) view.pick = .{
+            .button = if (folders) strings.common.file else if (path == null) strings.common.choose else strings.common.change,
+            .more = if (folders) &.{strings.common.folder} else &.{},
+        });
+        if (pressed) |button| view.pick = .{
             .what = .{ .disc = index },
-            .kind = .file,
-            .filters = filters(launcher.discs.game.images),
+            .kind = if (button == 0) .file else .folder,
+            .filters = if (button == 0) filters(launcher.discs.game.images) else &.{},
             .start = folderFor(view, index),
         };
+        if (discs.isUnknown(index)) {
+            const engine = launcher.game.engine;
+            if (widgets.link(gui.fill(strings.install.report_release, .{ .engine = engine.name }), .{ .width = gui.px(320) })) {
+                view.open = .{ .page = engine.issues };
+            }
+        }
         switch (discs.status(index)) {
             .found => |found| if (found == .installed) {
                 if (widgets.button(strings.library.add_folder, .{ .enabled = launcher.canPick(), .id = index })) {
@@ -79,11 +89,25 @@ pub const Install = struct {
                 }
                 widgets.endLine();
             },
-            .empty, .looking, .twice => {},
+            .empty, .looking, .twice, .unneeded => {},
         }
         if (view.drop) |drop| if (area.holds(drop.x, drop.y)) {
             view.drop_disc = index;
         };
+    }
+
+    /// The way to the options, and the ones that ask for something.
+    fn drawOptions(view: *View) void {
+        const options = &view.launcher.discs.options;
+        if (widgets.link(strings.install.options, .{ .width = gui.px(320) })) view.go = .options;
+        var labels: std.ArrayList([]const u8) = .empty;
+        for (options.list, 0..) |option, index| if (options.isOn(index)) {
+            labels.append(gui.frameArena(), option.field.label) catch @panic("out of memory");
+        };
+        if (labels.items.len == 0) return;
+        const all = std.mem.join(gui.frameArena(), ", ", labels.items) catch @panic("out of memory");
+        widgets.beside();
+        widgets.text(gui.fill(strings.install.options_set, .{ .options = all }));
     }
 
     /// The folder to install in, and what is wrong with it.
