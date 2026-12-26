@@ -799,9 +799,9 @@ disk, the Russian release and real discs weren't tried.
 
 ## Closing the launcher
 
-When the window is asked to close during an install, a copy, a deletion, a download, while a mod is added, or while an archive
-of the engine is added, the launcher asks first (`src/screens/confirm.zig`). `Launcher.unfinished` says what would stop halfway. The question goes away
-when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
+When the window is asked to close during an install, a copy, a deletion or a download,
+or while a mod or an archive of the engine is added, the launcher asks first (`src/screens/confirm.zig`).
+`Launcher.unfinished` says what would stop halfway. The question goes away when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
 aren't applied are asked about after that ("The mods").
 
 ## Copying a game
@@ -829,7 +829,8 @@ incomplete installation can't be duplicated.
 ## Deleting an installation's files
 
 `Launcher.delete` is the only way to delete an installation's files, and `src/core/delete.zig` the only
-code that does it. One mod is removed another way ("Adding and removing a mod"). It takes an installation of the list, never a bare path. The screens ask first
+code that does it. One mod is removed another way ("Adding and removing a mod"). `Launcher.delete` takes
+an installation of the list, never a bare path. The screens ask first
 (`src/screens/confirm.zig`): the question gives the folder's full path, and says that the saved games go
 with it.
 
