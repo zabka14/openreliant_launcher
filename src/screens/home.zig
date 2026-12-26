@@ -107,9 +107,11 @@ pub const Home = struct {
         const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
         for (actions, 0..) |action, index| {
             if (action == .change_settings and launcher.game.settings == null) continue;
+            if (action == .change_mods and launcher.game.mods == null) continue;
             const words = switch (action) {
                 .play => strings.common.play,
                 .change_settings => strings.actions.change_settings,
+                .change_mods => strings.actions.change_mods,
                 .locate => strings.actions.locate,
                 .copy => strings.actions.copy,
                 .download_engine => gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name }),
@@ -120,7 +122,7 @@ pub const Home = struct {
             const enabled = switch (action) {
                 .play => launcher.canPlay(),
                 .download_engine => launcher.canDownload(),
-                .open_folder, .change_settings => true,
+                .open_folder, .change_settings, .change_mods => true,
                 .locate, .copy, .choose_engine, .remove => launcher.canPick(),
             };
             // An incomplete installation has nothing better to offer yet than its folder.
@@ -130,6 +132,7 @@ pub const Home = struct {
             switch (action) {
                 .play => view.play = true,
                 .change_settings => view.go = .settings,
+                .change_mods => view.go = .mods,
                 .locate => view.pick = .{ .what = .moved_folder, .kind = .folder, .start = if (folder) |path| std.fs.path.dirname(path) else null },
                 .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
                 .download_engine => view.download = true,
@@ -186,6 +189,7 @@ pub const Home = struct {
         const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = launcher.game.name });
         const state = launcher.state() orelse return strings.home.checking;
         if (state == .no_engine and launcher.getting != null) return strings.home.getting;
+        if (state == .ready) if (launcher.mods()) |list| if (list.hasChanges()) return strings.home.mods_waiting;
         return state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory");
     }
 };

@@ -149,7 +149,7 @@ pub const File = struct {
 
 /// The name of the file called `name` in `folder` as the disk spells it, which the game finds in any
 /// case. Null when there is none.
-fn spelled(arena: Allocator, io: Io, folder: Io.Dir, name: []const u8) !?[]const u8 {
+pub fn spelled(arena: Allocator, io: Io, folder: Io.Dir, name: []const u8) !?[]const u8 {
     var entries = folder.iterate();
     while (try entries.next(io)) |entry| {
         if (std.ascii.eqlIgnoreCase(entry.name, name)) return try arena.dupe(u8, entry.name);

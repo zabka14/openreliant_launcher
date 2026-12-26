@@ -116,8 +116,8 @@ pub fn main(init: std.process.Init) !u8 {
         window.beginFrame();
         try app.frame();
         frame += 1;
-        // The picture waits for what the launcher knows of its installations.
-        if (options.screenshot) |path| if (frame > frames_before_picture and launcher.surveying == null) {
+        // The picture waits for what the launcher reads.
+        if (options.screenshot) |path| if (frame > frames_before_picture and app.isSettled()) {
             try window.save(background, path);
             break;
         };

@@ -16,6 +16,7 @@ pub const game: Game = .{
     .inspect = inspect,
     .arguments = arguments,
     .settings = .{ .file = "starlancer.ini", .settings = &settings },
+    .mods = &openreliant.mods,
 };
 
 const settings = [_]Setting{

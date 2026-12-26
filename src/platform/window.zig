@@ -48,6 +48,8 @@ pub const Window = struct {
     fixed_scale: bool,
     /// Whether the system asked the window to close.
     close_asked: bool = false,
+    /// Whether the player came back to the window since `takeReturn`.
+    returned: bool = false,
     /// Whether it was minimized by `stepAside`.
     aside: bool = false,
     /// Frames left to draw before the window waits for the next event.
@@ -109,12 +111,20 @@ pub const Window = struct {
         window.busy_frames = settle_frames;
         switch (event.type) {
             c.SDL_EVENT_QUIT, c.SDL_EVENT_WINDOW_CLOSE_REQUESTED => window.close_asked = true,
+            c.SDL_EVENT_WINDOW_FOCUS_GAINED => window.returned = true,
             c.SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED => if (!window.fixed_scale) {
                 window.scale = displayScale(window.handle);
                 setMinimumSize(window.handle, window.scale);
             },
             else => {},
         }
+    }
+
+    /// Whether the window got the keyboard since the last call, such as when the player comes back
+    /// from another program.
+    pub fn takeReturn(window: *Window) bool {
+        defer window.returned = false;
+        return window.returned;
     }
 
     /// Minimizes the window, until `comeBack`.
@@ -138,6 +148,23 @@ pub const Window = struct {
 
     fn isMinimized(window: *const Window) bool {
         return c.SDL_GetWindowFlags(window.handle) & c.SDL_WINDOW_MINIMIZED != 0;
+    }
+
+    /// A picture of `width` by `height` for ImGui to draw, from its pixels: red, green, blue and alpha.
+    /// Null when the system can't, which is logged.
+    pub fn makeTexture(window: *Window, width: u32, height: u32, rgba: []const u8) ?*c.SDL_Texture {
+        std.debug.assert(rgba.len == @as(usize, width) * height * 4);
+        const texture = c.SDL_CreateTexture(window.renderer, c.SDL_PIXELFORMAT_RGBA32, c.SDL_TEXTUREACCESS_STATIC, @intCast(width), @intCast(height)) orelse {
+            logError("SDL_CreateTexture");
+            return null;
+        };
+        if (!c.SDL_UpdateTexture(texture, null, rgba.ptr, @intCast(width * 4))) logError("SDL_UpdateTexture");
+        _ = c.SDL_SetTextureBlendMode(texture, c.SDL_BLENDMODE_BLEND);
+        return texture;
+    }
+
+    pub fn dropTexture(_: *Window, texture: *c.SDL_Texture) void {
+        c.SDL_DestroyTexture(texture);
     }
 
     pub fn beginFrame(_: *Window) void {

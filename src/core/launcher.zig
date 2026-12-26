@@ -20,6 +20,7 @@ const crash = @import("crash.zig");
 const Entry = @import("data_folder.zig").Entry;
 const held = @import("held.zig");
 const launch = @import("launch.zig");
+const ModList = @import("mod_list.zig").ModList;
 const library = @import("library.zig");
 const Pace = @import("pace.zig").Pace;
 const Problem = @import("problem.zig").Problem;
@@ -75,6 +76,13 @@ pub const Launcher = struct {
     /// The settings file of the installation shown. Null without an installation, or when its game
     /// has none.
     game_settings: ?game_settings.File = null,
+    /// The mods of the installation shown, once a screen asked for them, and of the others where the
+    /// player has changes to apply.
+    mod_lists: std.ArrayList(*ModList) = .empty,
+    /// What waits for the player to say what becomes of those changes.
+    question: ?Question = null,
+    /// Whether the player said that the launcher can close.
+    close_agreed: bool = false,
     surveying: ?*Survey = null,
     checking: ?struct { job: *Check, path: []const u8, purpose: Purpose } = null,
     copying: ?Copying = null,
@@ -121,6 +129,18 @@ pub const Launcher = struct {
         progress: ?downloads.Progress = null,
     };
 
+    /// What the player asked for that would leave changes to the mods behind.
+    pub const Question = enum { play, close };
+
+    pub const Answer = enum {
+        /// Apply the changes, then do it.
+        apply,
+        /// Do it without them. They still wait while the launcher is open.
+        without,
+        /// Don't do it.
+        back,
+    };
+
     /// What the game just did, for the window to step aside and come back.
     pub const Turn = enum { started, ended };
 
@@ -157,6 +177,8 @@ pub const Launcher = struct {
         // A copy that isn't whole is removed.
         if (launcher.copying) |copying| copying.job.destroy();
         if (launcher.playing) |playing| playing.destroy();
+        for (launcher.mod_lists.items) |list| list.destroy();
+        launcher.mod_lists.deinit(launcher.gpa);
         if (launcher.game_settings) |*file| file.deinit();
         if (launcher.getting) |getting| getting.job.destroy();
         launcher.library.deinit();
@@ -236,6 +258,143 @@ pub const Launcher = struct {
             null else null;
         if (launcher.game_settings) |*file| file.deinit();
         launcher.game_settings = read;
+        try launcher.followMods();
+    }
+
+    /// The mods of the installation shown. Null until `readMods`, and for a game that has none.
+    pub fn mods(launcher: *const Launcher) ?*ModList {
+        const installed = launcher.installation() orelse return null;
+        return for (launcher.mod_lists.items) |list| {
+            if (std.mem.eql(u8, list.id, installed.id)) break list;
+        } else null;
+    }
+
+    /// Reads the mods of the installation shown again, and the file that says which are on.
+    pub fn readMods(launcher: *Launcher) Allocator.Error!void {
+        const installed = launcher.installation() orelse return;
+        const description = installed.game.mods orelse return;
+        try launcher.readGameSettings();
+        const list = launcher.mods() orelse list: {
+            try launcher.mod_lists.ensureUnusedCapacity(launcher.gpa, 1);
+            const list: *ModList = try .create(launcher.gpa, launcher.io, launcher.wake, description, installed.id);
+            launcher.mod_lists.appendAssumeCapacity(list);
+            break :list list;
+        };
+        list.refresh(installed.folder) catch |err| switch (err) {
+            error.OutOfMemory => |other| return other,
+            else => try launcher.report(.{ .no_thread = err }),
+        };
+    }
+
+    /// Puts the mods shown in the order the game's settings give now.
+    fn followMods(launcher: *Launcher) Allocator.Error!void {
+        const list = launcher.mods() orelse return;
+        const file = if (launcher.game_settings) |*file| file else return;
+        if (list.isRead()) try list.follow(&file.document, launcher.engineVersion(launcher.installation()));
+    }
+
+    fn engineVersion(launcher: *const Launcher, installed: ?library.Installation) ?engines.Version {
+        return if (launcher.engineOf(installed)) |known| known.version else null;
+    }
+
+    /// Lets go of the mods of the installations that aren't shown, but for the changes to apply.
+    fn forgetMods(launcher: *Launcher) void {
+        const shown = launcher.mods();
+        var at = launcher.mod_lists.items.len;
+        while (at > 0) {
+            at -= 1;
+            const list = launcher.mod_lists.items[at];
+            if (list == shown) continue;
+            if (launcher.library.find(list.id) != null and list.hasChanges()) {
+                list.rest();
+                continue;
+            }
+            list.destroy();
+            _ = launcher.mod_lists.orderedRemove(at);
+        }
+    }
+
+    /// Writes the changes to the mods of the installation shown in the game's settings, all at once.
+    pub fn applyMods(launcher: *Launcher) Allocator.Error!void {
+        if (launcher.mods()) |list| _ = try launcher.applyList(list);
+    }
+
+    /// Whether the changes of `list` can be written now.
+    fn canApply(launcher: *const Launcher, list: *const ModList) bool {
+        const installed = launcher.library.find(list.id) orelse return false;
+        const known = launcher.stateOf(installed) orelse return false;
+        return known.allows(.change_settings) and launcher.copying == null and !launcher.gameRuns();
+    }
+
+    /// Returns whether they were written. If not, the player is told why.
+    fn applyList(launcher: *Launcher, list: *ModList) Allocator.Error!bool {
+        if (!launcher.canApply(list)) return false;
+        const installed = launcher.library.find(list.id).?;
+        const name = installed.game.settings.?.file;
+        const shown = list == launcher.mods();
+        var other: ?game_settings.File = if (shown) null else try .open(launcher.gpa, launcher.io, installed.folder, name);
+        defer if (other) |*file| file.deinit();
+        const file = if (other) |*file| file else &launcher.game_settings.?;
+        // The game may have changed the order since: what the player changed goes on top of it.
+        try file.refresh(launcher.io);
+        try list.follow(&file.document, launcher.engineVersion(installed));
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        file.change(launcher.io, try list.plan(memory.allocator(), &file.document)) catch |err| {
+            try launcher.report(.{ .game_settings_not_kept = .{ .file = name, .err = err } });
+            return false;
+        };
+        try list.applied();
+        try list.follow(&file.document, launcher.engineVersion(installed));
+        if (launcher.notice) |notice| if (notice.kind == .game_settings_not_kept) {
+            launcher.notice = null;
+        };
+        return true;
+    }
+
+    /// The installations whose mods have changes that aren't applied, in `arena`.
+    pub fn unapplied(launcher: *const Launcher, arena: Allocator) Allocator.Error![]const library.Installation {
+        var found: std.ArrayList(library.Installation) = .empty;
+        for (launcher.mod_lists.items) |list| if (list.hasChanges()) {
+            if (launcher.library.find(list.id)) |installed| try found.append(arena, installed);
+        };
+        return found.items;
+    }
+
+    /// Whether the launcher can close now. When changes to the mods would be lost, the player is asked
+    /// first, and `close_agreed` tells when they agreed.
+    pub fn askClose(launcher: *Launcher) bool {
+        if (launcher.close_agreed) return true;
+        for (launcher.mod_lists.items) |list| if (list.hasChanges()) {
+            launcher.question = .close;
+            return false;
+        };
+        return true;
+    }
+
+    /// Whether `Answer.apply` can be given.
+    pub fn canAnswerApply(launcher: *const Launcher) bool {
+        for (launcher.mod_lists.items) |list| {
+            const asked = launcher.question == .close or list == launcher.mods();
+            if (asked and list.hasChanges() and !launcher.canApply(list)) return false;
+        }
+        return true;
+    }
+
+    /// Goes on with what waits in `question`, or not.
+    pub fn decide(launcher: *Launcher, given: Answer) Allocator.Error!void {
+        const question = launcher.question orelse return;
+        launcher.question = null;
+        if (given == .back) return;
+        if (given == .apply) for (launcher.mod_lists.items) |list| {
+            const asked = question == .close or list == launcher.mods();
+            // What couldn't be applied is told, and the player decides again.
+            if (asked and list.hasChanges() and !try launcher.applyList(list)) return;
+        };
+        switch (question) {
+            .play => try launcher.start(),
+            .close => launcher.close_agreed = true,
+        }
     }
 
     /// Whether the player can change the game's settings: the installation's state offers it, their
@@ -367,7 +526,9 @@ pub const Launcher = struct {
     /// what the launcher keeps about it.
     fn shownChanged(launcher: *Launcher) Allocator.Error!void {
         if (launcher.installation()) |shown| launcher.game = shown.game;
-        try launcher.readGameSettings();
+        launcher.forgetMods();
+        // Those the launcher has are read again: the folder may be another one.
+        if (launcher.mods() != null) try launcher.readMods() else try launcher.readGameSettings();
     }
 
     /// Takes the installation `id` off the list, and leaves its files alone.
@@ -448,8 +609,18 @@ pub const Launcher = struct {
         try job.send(.{ .engine = answer });
     }
 
-    /// Starts the game. Does nothing when it can't be played or runs already.
+    /// Starts the game, or asks the player first what becomes of changes to its mods. Does nothing
+    /// when it can't be played or runs already.
     pub fn play(launcher: *Launcher) Allocator.Error!void {
+        if (!launcher.canPlay()) return;
+        if (launcher.mods()) |list| if (list.hasChanges()) {
+            launcher.question = .play;
+            return;
+        };
+        try launcher.start();
+    }
+
+    fn start(launcher: *Launcher) Allocator.Error!void {
         if (!launcher.canPlay()) return;
         launcher.notice = null;
         const installed = launcher.installation().?;
@@ -503,6 +674,12 @@ pub const Launcher = struct {
                 surveying.destroy();
                 launcher.surveying = null;
             }
+        }
+        if (launcher.mods()) |list| {
+            // Another engine may refuse other mods.
+            const version = launcher.engineVersion(launcher.installation());
+            const same = if (version) |now| if (list.version) |then| now.order(then) == .eq else false else list.version == null;
+            if (try list.update() or !same) try launcher.followMods();
         }
         if (launcher.checking) |checking| {
             // The event is the last thing the job sends, and what it points at is the job's.
@@ -729,7 +906,8 @@ const Fixture = struct {
         for (0..2000) |_| {
             try fixture.launcher.update();
             const launcher = &fixture.launcher;
-            if (launcher.canPick() and launcher.surveying == null and launcher.getting == null) return;
+            const reading = if (launcher.mods()) |list| list.isBusy() else false;
+            if (launcher.canPick() and launcher.surveying == null and launcher.getting == null and !reading) return;
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
         return error.TestTimedOut;
@@ -1326,12 +1504,101 @@ test "the game's settings are read-only while it runs, and read again when it en
     try testing.expectEqual(5, stand_in.loud.read(&launcher.game_settings.?.document).range);
 
     // And so does the one that started it.
+    try fixture.settle();
     try fixture.program.reply("play", .{});
     try launcher.play();
     try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nLoud=7\r\n" });
     try fixture.settle();
     try testing.expectEqual(7, stand_in.loud.read(&launcher.game_settings.?.document).range);
     try testing.expect(launcher.canSetGame());
+}
+
+test "changes to the mods wait, and are written at once" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try fixture.pickBoth("first");
+    for ([_][]const u8{ "first/MODS/one", "first/MODS/two" }) |name| try files.createDirPath(testing.io, name);
+    try files.writeFile(testing.io, .{ .sub_path = "first/game.ini", .data = "[Sound]\r\nMusic=64\r\n" });
+    try testing.expectEqual(null, launcher.mods());
+    try launcher.readMods();
+    try fixture.settle();
+    try launcher.mods().?.toggle("one");
+    try launcher.mods().?.moveTo("two", "one");
+
+    // Another installation, and back.
+    try launcher.pickFolder(try fixture.makeGame("second"));
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.mods());
+    try testing.expectEqual(1, (try launcher.unapplied(fixture.program.arena())).len);
+    try launcher.select(launcher.library.items.items[0].id);
+    try fixture.settle();
+    try testing.expect(launcher.mods().?.hasChanges());
+    try testing.expectEqualStrings("[Sound]\r\nMusic=64\r\n", try files.readFileAlloc(testing.io, "first/game.ini", fixture.program.arena(), .unlimited));
+
+    // What the game or its own screen wrote meanwhile is kept.
+    try files.writeFile(testing.io, .{ .sub_path = "first/game.ini", .data = "[Sound]\r\nMusic=3\r\n" });
+    try launcher.applyMods();
+    try testing.expect(!launcher.mods().?.hasChanges());
+    try testing.expectEqualStrings("[Sound]\r\nMusic=3\r\n[Mods]\r\ntwo=1\r\none=0\r\n", try files.readFileAlloc(testing.io, "first/game.ini", fixture.program.arena(), .unlimited));
+    try testing.expect(launcher.askClose());
+
+    // Off the list, its changes go with it.
+    try launcher.mods().?.toggle("two");
+    try testing.expect(!launcher.askClose());
+    try launcher.remove(launcher.installation().?.id);
+    try testing.expect(launcher.askClose());
+}
+
+test "the player says what becomes of changes to the mods before playing or closing" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    try files.createDirPath(testing.io, "game/mods/one");
+    try launcher.readMods();
+    try fixture.settle();
+    try launcher.mods().?.toggle("one");
+    try fixture.program.reply("play", .{});
+
+    try launcher.play();
+    try testing.expectEqual(.play, launcher.question.?);
+    try testing.expect(!launcher.gameRuns());
+    try launcher.decide(.back);
+    try testing.expectEqual(null, launcher.question);
+    try testing.expect(!launcher.gameRuns());
+
+    try launcher.play();
+    try launcher.decide(.without);
+    try testing.expect(launcher.gameRuns());
+    // The game writes the file as it ends, so nothing is applied before that.
+    try testing.expect(!launcher.askClose());
+    try testing.expect(!launcher.canAnswerApply());
+    try launcher.decide(.back);
+    try launcher.applyMods();
+    try testing.expect(launcher.mods().?.hasChanges());
+    try fixture.settle();
+    try testing.expect(launcher.mods().?.hasChanges());
+
+    // It can't be written: the launcher doesn't go on.
+    try files.createDir(testing.io, "game/game.ini", .default_dir);
+    try testing.expect(!launcher.askClose());
+    try launcher.decide(.apply);
+    try testing.expect(!launcher.close_agreed);
+    try testing.expect(launcher.mods().?.hasChanges());
+    try files.deleteDir(testing.io, "game/game.ini");
+
+    try launcher.play();
+    try launcher.decide(.apply);
+    try testing.expect(launcher.gameRuns());
+    try testing.expectEqualStrings("[Mods]\r\none=0\r\n", try files.readFileAlloc(testing.io, "game/game.ini", fixture.program.arena(), .unlimited));
+    try fixture.settle();
+    try launcher.mods().?.toggle("one");
+    try testing.expect(!launcher.askClose());
+    try launcher.decide(.without);
+    try testing.expect(launcher.close_agreed);
 }
 
 test "a change of the game's settings that isn't saved is told" {
