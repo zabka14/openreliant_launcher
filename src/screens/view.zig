@@ -30,6 +30,16 @@ pub const View = struct {
     close_listing: bool = false,
     /// Set to download the engine.
     download: bool = false,
+    /// Set to install the newer engine that `Launcher.offer` gives, when `Launcher.canUpdate`.
+    update_engine: bool = false,
+    /// Set to have GitHub asked for a newer engine.
+    look_for_updates: bool = false,
+    /// Set to play with the engine that has this id.
+    use_engine: ?[]const u8 = null,
+    /// Set to play with the version before the one in use.
+    go_back: bool = false,
+    /// Set to remove an engine.
+    remove_engine: ?RemoveEngine = null,
     /// Set to stop the download.
     cancel_download: bool = false,
     /// Set to stop adding the archive that the player picked.
@@ -61,6 +71,12 @@ pub const View = struct {
     cancel_delete: bool = false,
     /// Set, when the player clicked for it alone, to open something outside the launcher.
     open: ?Open = null,
+};
+
+pub const RemoveEngine = struct {
+    id: []const u8,
+    /// Whether the player confirmed it, which one in use needs.
+    confirmed: bool,
 };
 
 pub const Drop = struct { x: f32, y: f32 };

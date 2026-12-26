@@ -24,8 +24,8 @@ pub const Installation = struct {
     name: []const u8,
     /// Whether the launcher made the folder. It never deletes one it didn't make.
     made: bool,
-    /// The id of the engine that plays it (`engines.Installed.id`), which may be gone. Null while
-    /// none was chosen for it.
+    /// The id of the external engine that was chosen for it (`engines.Installed.id`), which may be
+    /// gone. Null when it follows the version in use: `Launcher.engineOf` says which engine plays it.
     engine: ?[]const u8,
     /// Whether an install into the folder started and didn't end well. The settings keep it from
     /// before the install starts until it has succeeded, so that a launcher that stops in between
@@ -335,13 +335,22 @@ pub const Library = struct {
         installation.condition = try condition.dupe(library.memory.allocator());
     }
 
-    /// Gives the installation `id` the engine whose id is `engine`.
-    pub fn setEngine(library: *Library, id: []const u8, engine: []const u8) !void {
+    /// Gives the installation `id` the engine whose id is `engine`, or none of its own.
+    pub fn setEngine(library: *Library, id: []const u8, engine: ?[]const u8) !void {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         const arena = library.memory.allocator();
         const section = try Settings.sectionOf(arena, section_kind, installation.id);
-        try library.settings.file.set(section, key.engine, engine);
-        installation.engine = try arena.dupe(u8, engine);
+        if (engine) |given| try library.settings.file.set(section, key.engine, given) else try library.settings.file.remove(section, key.engine);
+        installation.engine = if (engine) |given| try arena.dupe(u8, given) else null;
+    }
+
+    /// Takes the engine `id` from every installation that has it.
+    pub fn forgetEngine(library: *Library, id: []const u8) Allocator.Error!void {
+        for (library.items.items) |*installation| {
+            if (!std.ascii.eqlIgnoreCase(installation.engine orelse continue, id)) continue;
+            try library.settings.file.remove(try Settings.sectionOf(library.memory.allocator(), section_kind, installation.id), key.engine);
+            installation.engine = null;
+        }
     }
 };
 
@@ -591,6 +600,28 @@ test "the engine is given to one installation alone" {
     try testing.expectEqual(null, library.items.items[0].engine);
     try testing.expectEqualStrings("engine-2", library.current().?.engine.?);
     try testing.expectEqualStrings("engine-2", settings.file.get("Installation stand-in-2", "Engine").?);
+    try library.setEngine("stand-in-2", null);
+    try testing.expectEqual(null, library.current().?.engine);
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Engine"));
+}
+
+test "an engine that is gone is taken from every installation that has it" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    for ([_][]const u8{ "/games/one", "/games/two", "/games/three" }, [_][]const u8{ "engine-1", "engine-2", "engine-1" }) |folder, engine| {
+        try library.add(newInstallation(folder));
+        try library.setEngine(library.current().?.id, engine);
+    }
+    try library.forgetEngine("engine-1");
+    var again: Library = try .load(testing.allocator, &settings, &test_games);
+    defer again.deinit();
+    for ([_]Library{ library, again }) |list| {
+        try testing.expectEqual(null, list.items.items[0].engine);
+        try testing.expectEqualStrings("engine-2", list.items.items[1].engine.?);
+        try testing.expectEqual(null, list.items.items[2].engine);
+    }
 }
 
 test "an installation of a game this version doesn't know stays in the settings" {
