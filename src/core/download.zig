@@ -15,6 +15,7 @@ const releases = @import("releases.zig");
 const stand_in = @import("stand_in.zig");
 const StandInNetwork = @import("stand_in_network.zig").Network;
 const store_file = @import("store.zig");
+const updates = @import("updates.zig");
 const Store = store_file.Store;
 
 /// An engine on its way. Only one job may use the store at a time.
@@ -23,6 +24,8 @@ pub const Download = jobs.Job(Event, void);
 pub const Event = union(enum) {
     step: Step,
     progress: Progress,
+    /// What GitHub answered, where it had to be asked. Null when no release is out.
+    found: ?releases.Release,
     /// The last event, unless the job is cancelled: how it went.
     added: store_file.Added,
     failed: Problem,
@@ -46,6 +49,10 @@ pub const Order = struct {
     store: Store,
     /// Whether a pre-release will do.
     prereleases: bool = false,
+    /// The release to get, when it is known: GitHub is asked otherwise.
+    release: ?releases.Release = null,
+    /// The file that keeps GitHub's answer.
+    kept: ?[]const u8 = null,
 };
 
 /// A line for each archive is all it holds.
@@ -64,17 +71,12 @@ fn get(job: *Download, order: Order) !Event {
     const arena = job.arena();
     const io = job.io;
     const engine = order.engine;
-    try job.send(.{ .step = .looking });
-    const answer = order.network.read(arena, .{
-        .url = try releases.address(arena, engine, order.prereleases),
-        .accept = releases.media_type,
-        .limit = releases.longest_answer,
-    }) catch |err| return switch (err) {
-        // GitHub's answer when no release is out.
-        error.NotFound => .{ .failed = .no_release },
-        else => |other| other,
+    const release = order.release orelse asked: {
+        try job.send(.{ .step = .looking });
+        const found = try updates.ask(arena, io, .{ .network = order.network, .engine = engine, .prereleases = order.prereleases, .kept = order.kept });
+        try job.send(.{ .found = found });
+        break :asked found orelse return .{ .failed = .no_release };
     };
-    const release = try releases.newest(arena, answer, order.prereleases) orelse return .{ .failed = .no_release };
     if (!engine.supports(release.version)) return .{ .failed = .{ .release_too_old = release.version } };
     const archive = try release.archive(arena, engine, order.target) orelse return .{ .failed = .{ .release_unready = release.version } };
     const checksums = try release.checksums(arena, engine) orelse return .{ .failed = .{ .release_unready = release.version } };
@@ -130,6 +132,7 @@ const Fixture = struct {
     store: Store,
     steps: std.ArrayList(std.meta.Tag(Step)) = .empty,
     progress: ?Progress = null,
+    asked: bool = false,
 
     fn create() !*Fixture {
         const fixture = try testing.allocator.create(Fixture);
@@ -170,6 +173,7 @@ const Fixture = struct {
                     try testing.expect(progress.total > 0);
                     fixture.progress = progress;
                 },
+                .found => fixture.asked = true,
                 .added, .failed => last = event,
             };
             if (fixture.job.isOver()) return last;
@@ -203,6 +207,20 @@ test "the latest release is fetched, checked and put in the store" {
     try testing.expectEqualStrings("https://api.github.com/repos/stand-in/engine/releases/latest", fixture.network.asked.items[0]);
     try testing.expectEqualStrings(files.checksums, fixture.network.asked.items[1]);
     try testing.expectEqualStrings(files.archive, fixture.network.asked.items[2]);
+}
+
+test "a release that is known is fetched without asking for it again" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    _ = try fixture.network.publish(.{});
+    const arena = fixture.network.arena();
+    const release = (try updates.ask(arena, testing.io, .{ .network = fixture.network.network(), .engine = &stand_in.engine, .prereleases = false, .kept = null })).?;
+    fixture.network.asked.clearRetainingCapacity();
+    try fixture.job.start(run, .{Order{ .network = fixture.network.network(), .engine = &stand_in.engine, .store = fixture.store, .release = release }});
+    try testing.expectFmt("1.1.0", "{f}", .{(try fixture.finish()).?.added.version});
+    try testing.expect(!fixture.asked);
+    try testing.expectEqualSlices(std.meta.Tag(Step), &.{ .downloading, .unpacking }, fixture.steps.items);
+    try testing.expectEqual(2, fixture.network.asked.items.len);
 }
 
 test "a pre-release is taken only when asked for" {

@@ -3,7 +3,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const downloads = @import("../core/download.zig");
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Action = @import("../core/state.zig").Action;
 const strings = @import("../core/strings.zig");
@@ -11,6 +10,7 @@ const gui = @import("../ui/gui.zig");
 const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const progress = @import("progress.zig");
 const view_file = @import("view.zig");
 const View = view_file.View;
 
@@ -41,6 +41,7 @@ pub const Home = struct {
             page.open(.content);
             defer page.close();
             drawChoices(view);
+            drawOffer(launcher);
             widgets.note(gui.fill(strings.launcher.about, .{ .version = view.version }));
         }
         // A copy is what the player asked for, so it comes before a download.
@@ -51,7 +52,7 @@ pub const Home = struct {
         } else if (launcher.getting) |getting| {
             page.open(.progress);
             defer page.close();
-            drawDownload(launcher.game.engine.name, getting);
+            progress.drawDownload(launcher.game.engine.name, getting);
         }
         {
             page.open(.buttons);
@@ -68,30 +69,12 @@ pub const Home = struct {
         }
     }
 
-    fn drawDownload(engine: []const u8, getting: Launcher.Getting) void {
-        if (getting.job.isCanceled()) return widgets.progress(0, strings.home.canceling);
-        switch (getting.step orelse .looking) {
-            .looking => widgets.progress(0, gui.fill(strings.home.looking, .{ .engine = engine })),
-            .downloading => |version| {
-                const progress = getting.progress orelse downloads.Progress{ .received = 0, .total = 0 };
-                const total: f32 = @floatFromInt(@max(1, progress.total));
-                widgets.progress(@as(f32, @floatFromInt(progress.received)) / total, gui.fill(strings.home.downloading, .{
-                    .engine = engine,
-                    .version = gui.print("{f}", .{version}),
-                    .done = gui.size(progress.received),
-                    .total = gui.size(progress.total),
-                }));
-            },
-            .unpacking => |version| widgets.progress(1, gui.fill(strings.home.unpacking, .{ .engine = engine, .version = gui.print("{f}", .{version}) })),
-        }
-    }
-
     fn drawProgress(copying: Launcher.Copying) void {
-        const progress = copying.progress orelse return widgets.progress(0, "");
-        const total: f32 = @floatFromInt(@max(1, progress.total));
-        widgets.progress(@as(f32, @floatFromInt(progress.done)) / total, gui.fill(strings.home.progress, .{
-            .done = gui.size(progress.done),
-            .total = gui.size(progress.total),
+        const copied = copying.progress orelse return widgets.progress(0, "");
+        const total: f32 = @floatFromInt(@max(1, copied.total));
+        widgets.progress(@as(f32, @floatFromInt(copied.done)) / total, gui.fill(strings.home.progress, .{
+            .done = gui.size(copied.done),
+            .total = gui.size(copied.total),
         }));
     }
 
@@ -120,6 +103,8 @@ pub const Home = struct {
                 .open_folder => true,
                 .locate, .copy, .choose_engine, .remove => launcher.canPick(),
             };
+            // An update stands next to Play.
+            defer if (action == .play) drawUpdate(view);
             // An incomplete installation has nothing better to offer yet than its folder.
             const main = index == 0 and action != .open_folder;
             if (!widgets.button(words, .{ .kind = if (main) .main else .other, .enabled = enabled })) continue;
@@ -136,9 +121,45 @@ pub const Home = struct {
                 },
             }
         }
+        if (widgets.button(strings.versions.open, .{})) view.go = .versions;
         if (launcher.getting) |getting| {
             if (widgets.button(strings.home.cancel_download, .{ .enabled = !getting.job.isCanceled() })) view.cancel_download = true;
         }
+    }
+
+    /// The button of a newer engine.
+    fn drawUpdate(view: *View) void {
+        const launcher = view.launcher;
+        const offer = launcher.offer() orelse return;
+        // The download has its own line.
+        if (launcher.getting != null) return;
+        const version = gui.print("{f}", .{offer.release.version});
+        switch (offer.kind) {
+            .update, .left => {
+                const words = if (offer.kind == .left) strings.update.install_left else strings.update.install;
+                if (widgets.button(gui.fill(words, .{ .version = version }), .{ .enabled = launcher.canUpdate() })) view.update_engine = true;
+            },
+            .external => {},
+        }
+        if (offer.release.pageOf(launcher.game.engine)) |page| {
+            if (widgets.button(strings.update.page, .{})) view.open = .{ .page = page };
+        }
+    }
+
+    /// A newer engine, and what it changes.
+    fn drawOffer(launcher: *const Launcher) void {
+        const offer = launcher.offer() orelse return;
+        widgets.heading(gui.fill(switch (offer.kind) {
+            .update => strings.update.available,
+            .left => strings.update.left,
+            .external => strings.update.external,
+        }, .{
+            .engine = launcher.game.engine.name,
+            .version = gui.print("{f}", .{offer.release.version}),
+            .current = gui.print("{f}", .{launcher.engine().?.version}),
+        }));
+        // The player knows what is in the one they left.
+        if (offer.kind != .left) widgets.text(offer.release.notes);
     }
 
     fn enginePick(launcher: *const Launcher) view_file.Pick {
@@ -169,7 +190,8 @@ pub const Home = struct {
             .label = launcher.game.engine.name,
             .value = if (engine) |installed| gui.fill(strings.common.version, .{ .version = gui.print("{f}", .{installed.version}) }) else null,
             .none = strings.home.none,
-            .detail = if (engine) |installed| installed.program else null,
+            // Where the launcher keeps its own is of no use to the player.
+            .detail = if (engine) |installed| if (installed.kind == .external) installed.program else null else null,
             .button = if (engine == null) strings.common.choose else strings.common.change,
             .enabled = launcher.canPick(),
         })) view.pick = enginePick(launcher);
@@ -186,7 +208,7 @@ pub const Home = struct {
         if (launcher.checking != null) return strings.home.checking;
         const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = game });
         const state = launcher.state() orelse return strings.home.checking;
-        if (state == .no_engine and launcher.getting != null) return strings.home.getting;
+        if ((state == .no_engine or state == .ready) and launcher.getting != null) return strings.home.getting;
         return state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory");
     }
 };

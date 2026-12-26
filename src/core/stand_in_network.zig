@@ -70,6 +70,8 @@ pub const Network = struct {
     pub const Release = struct {
         version: []const u8 = "1.1.0",
         prerelease: bool = false,
+        /// As they are between the quotes of GitHub's answer.
+        notes: []const u8 = "",
         has_archive: bool = true,
         has_checksums: bool = true,
         /// Gives a digest that isn't the archive's.
@@ -105,7 +107,7 @@ pub const Network = struct {
             if (files.items.len > 0) try files.append(memory, ',');
             try files.print(memory, "{{\"name\":\"{s}\",\"size\":{d},\"state\":\"uploaded\",\"browser_download_url\":\"{s}\"}}", .{ file_name, size, url });
         }
-        const listed = try std.fmt.allocPrint(memory, "{{\"tag_name\":\"v{s}\",\"prerelease\":{},\"assets\":[{s}]}}", .{ release.version, release.prerelease, files.items });
+        const listed = try std.fmt.allocPrint(memory, "{{\"tag_name\":\"v{s}\",\"prerelease\":{},\"body\":\"{s}\",\"assets\":[{s}]}}", .{ release.version, release.prerelease, release.notes, files.items });
         try self.put(try releases.address(memory, engine, true), .{ .bytes = try std.fmt.allocPrint(memory, "[{s}]", .{listed}) });
         // GitHub's latest release is never a pre-release.
         if (!release.prerelease) try self.put(try releases.address(memory, engine, false), .{ .bytes = listed });

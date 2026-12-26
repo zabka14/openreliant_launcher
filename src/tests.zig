@@ -29,6 +29,8 @@ test {
     _ = @import("core/pace.zig");
     _ = @import("core/job.zig");
     _ = @import("core/settings.zig");
+    _ = @import("core/preferences.zig");
+    _ = @import("core/updates.zig");
     _ = @import("core/library.zig");
     _ = @import("core/launch.zig");
     _ = @import("core/problem.zig");
@@ -49,6 +51,8 @@ test {
     _ = @import("screens/home.zig");
     _ = @import("screens/screens.zig");
     _ = @import("screens/view.zig");
+    _ = @import("screens/progress.zig");
+    _ = @import("screens/versions.zig");
     _ = @import("ui/fonts.zig");
     _ = @import("ui/gui.zig");
     _ = @import("ui/layout.zig");

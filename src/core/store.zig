@@ -3,6 +3,7 @@
 //! or a file of the player's.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
@@ -13,6 +14,8 @@ const engines = @import("engines.zig");
 const Engine = engines.Engine;
 const releases = @import("releases.zig");
 const Target = releases.Target;
+const jobs = @import("job.zig");
+const paths = @import("paths.zig");
 const stand_in = @import("stand_in.zig");
 const stand_in_archive = @import("stand_in_archive.zig");
 
@@ -95,6 +98,60 @@ pub fn add(arena: Allocator, io: Io, store: Store, engine: *const Engine, target
     try replace(io, folder, place, try std.fs.path.join(arena, &.{ work.path, "replaced" }));
     const real = try Io.Dir.cwd().realPathFileAlloc(io, place, arena);
     return .{ .added = .{ .program = try std.fs.path.join(arena, &.{ real, program_file }), .version = name.version } };
+}
+
+/// What became of the files of a version that is removed.
+pub const Removed = enum {
+    deleted,
+    /// There were none any more.
+    gone,
+    /// They aren't in the store, so they were left alone.
+    elsewhere,
+};
+
+/// Deletes the folder of the version `installed`, which must be managed. It is moved out of the store
+/// first, so that a version there is always whole. A folder that isn't the one `add` makes for that
+/// version, or that is a link to another, is left alone.
+pub fn remove(arena: Allocator, io: Io, store: Store, installed: engines.Installed) !Removed {
+    std.debug.assert(installed.kind == .managed);
+    const folder = std.fs.path.dirname(installed.program) orelse return .elsewhere;
+    const real = Io.Dir.cwd().realPathFileAlloc(io, folder, arena) catch |err| return switch (err) {
+        error.FileNotFound, error.NotDir => .gone,
+        else => |other| other,
+    };
+    const shelves = Io.Dir.cwd().realPathFileAlloc(io, store.engines, arena) catch |err| return switch (err) {
+        error.FileNotFound, error.NotDir => .elsewhere,
+        else => |other| other,
+    };
+    const place = try std.fs.path.join(arena, &.{ shelves, installed.engine.id, try std.fmt.allocPrint(arena, "{f}", .{installed.version}) });
+    if (!try paths.same(arena, real, place)) return .elsewhere;
+    var work: Workspace = try .open(arena, io, store);
+    defer work.delete(io);
+    disk.move(io, place, try std.fs.path.join(arena, &.{ work.path, "removed" })) catch |err| return switch (err) {
+        error.FileNotFound => .gone,
+        else => |other| other,
+    };
+    return .deleted;
+}
+
+/// Removing versions, apart from the interface: an antivirus may hold their files for a while. Only
+/// one job may use the store at a time.
+pub const Removal = jobs.Job(union(enum) {
+    /// The engine with this id has no files in the store any more.
+    removed: struct { id: []const u8, how: Removed },
+    /// It stays, for this reason.
+    failed: struct { id: []const u8, err: anyerror },
+}, void);
+
+/// The work of a `Removal`.
+pub fn removeAll(job: *Removal, store: Store, versions: []const engines.Installed) Io.Cancelable!void {
+    for (versions) |installed| {
+        // Noted even when the job is cancelled, since the files are gone.
+        if (remove(job.arena(), job.io, store, installed)) |how| job.sendLast(.{ .removed = .{ .id = installed.id, .how = how } }) else |err| switch (err) {
+            error.Canceled => return error.Canceled,
+            else => |other| try job.send(.{ .failed = .{ .id = installed.id, .err = other } }),
+        }
+    }
 }
 
 /// The name of the one folder that `dir` holds, or null when it holds anything else.
@@ -283,6 +340,55 @@ test "an archive that isn't the engine for this system is refused, and the store
     try testing.expectEqual(Refusal.not_engine, (try fixture.addEngine(.{ .version = "1.2.0", .answer = "engine 1.1.0\n" })).refused);
     try testing.expectEqual(Refusal.not_engine, (try fixture.addEngine(.{ .version = "1.2.0", .answer = "something\n" })).refused);
     try fixture.expectVersions(&.{"1.1.0"});
+}
+
+test "a version is removed from the store, and nothing outside it" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const arena = fixture.memory.allocator();
+    const io = testing.io;
+    const kept = (try fixture.addEngine(.{ .version = "1.2.0" })).added;
+    const added = (try fixture.addEngine(.{})).added;
+    var installed: engines.Installed = .{ .id = "a", .engine = &stand_in.engine, .kind = .managed, .program = added.program, .version = added.version };
+
+    // Settings that name a folder of the player's, or another version than the folder's.
+    try fixture.tmp.dir.createDirPath(io, "mine/1.1.0");
+    const root = try fixture.tmp.dir.realPathFileAlloc(io, ".", arena);
+    for ([_][]const u8{
+        try std.fs.path.join(arena, &.{ root, "mine", "1.1.0", "engine" }),
+        try std.fs.path.join(arena, &.{ root, "data", "engines", "engine" }),
+        try std.fs.path.join(arena, &.{ std.fs.path.dirname(added.program).?, "..", "..", "..", "engine" }),
+        kept.program,
+    }) |program| {
+        installed.program = program;
+        try testing.expectEqual(Removed.elsewhere, try remove(arena, io, fixture.store, installed));
+    }
+    try fixture.tmp.dir.access(io, "mine/1.1.0", .{});
+    installed.program = added.program;
+    try testing.expectEqual(Removed.deleted, try remove(arena, io, fixture.store, installed));
+    try fixture.expectVersions(&.{"1.2.0"});
+    try testing.expectEqual(Removed.gone, try remove(arena, io, fixture.store, installed));
+}
+
+test "a link in the place of a version is left alone, with what it leads to" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const arena = fixture.memory.allocator();
+    const io = testing.io;
+    try fixture.tmp.dir.createDirPath(io, "data/engines/stand-in-engine");
+    try fixture.tmp.dir.createDirPath(io, "mine");
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = "mine/engine", .data = "" });
+    const root = try fixture.tmp.dir.realPathFileAlloc(io, ".", arena);
+    const place = try std.fs.path.join(arena, &.{ root, "data", "engines", "stand-in-engine", "1.1.0" });
+    const mine = try std.fs.path.join(arena, &.{ root, "mine" });
+    if (builtin.os.tag == .windows) {
+        // Windows lets only some users make a link, and all of them make a junction.
+        const made = try std.process.run(arena, io, .{ .argv = &.{ "cmd.exe", "/c", "mklink", "/J", place, mine } });
+        try testing.expect(made.term.success());
+    } else try Io.Dir.cwd().symLink(io, mine, place, .{ .is_directory = true });
+    const program = try std.fs.path.join(arena, &.{ place, "engine" });
+    try testing.expectEqual(Removed.elsewhere, try remove(arena, io, fixture.store, .{ .id = "a", .engine = &stand_in.engine, .kind = .managed, .program = program, .version = try .parse("1.1.0") }));
+    try fixture.tmp.dir.access(io, "mine/engine", .{});
 }
 
 test "what stopped work left is deleted, and nothing else" {

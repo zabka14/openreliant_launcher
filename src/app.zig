@@ -67,6 +67,11 @@ pub const App = struct {
         if (view.go) |screen| app.screen = screen;
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
+        if (view.update_engine) try app.launcher.updateEngine();
+        if (view.look_for_updates) try app.launcher.lookForUpdates();
+        if (view.use_engine) |id| try app.launcher.useVersion(id);
+        if (view.go_back) try app.launcher.goBack();
+        if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.cancel_copy) app.launcher.cancelCopy();

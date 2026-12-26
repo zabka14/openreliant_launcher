@@ -117,6 +117,11 @@ pub const Window = struct {
         }
     }
 
+    /// Takes the window away for good, while the program ends what it was doing.
+    pub fn hide(window: *Window) void {
+        if (!c.SDL_HideWindow(window.handle)) logError("SDL_HideWindow");
+    }
+
     /// Minimizes the window, until `comeBack`.
     pub fn stepAside(window: *Window) void {
         window.aside = c.SDL_MinimizeWindow(window.handle);
