@@ -140,7 +140,8 @@ pub const engine: Engine = .{
 };
 
 /// A game made of one file, `game.dat`, which comes on two discs. A file whose text is a key of
-/// `disc_texts` is an image of one, once there is an engine to read it.
+/// `disc_texts` is an image of one, once there is an engine to read it, and one that starts with
+/// `describes` is for the image beside it that it names.
 pub const game: Game = .{
     .id = "stand-in",
     .name = "Stand-in Game",
@@ -175,6 +176,8 @@ const disc_texts = std.StaticStringMap(contract.Medium.Found).initComptime(.{
     .{ "disc 2", contract.Medium.Found{ .medium = 1, .edition = .untold } },
 });
 
+const describes = "describes ";
+
 fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) contract.InspectError!contract.Inspection {
     if (program == null) return .{ .nothing = .no_engine };
     for (0..2000) |_| {
@@ -182,6 +185,11 @@ fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8)
             error.Canceled => |canceled| canceled,
             else => .{ .unreadable = err },
         };
+        if (std.mem.cutPrefix(u8, text, describes)) |name| {
+            const image = try std.fs.path.join(arena, &.{ std.fs.path.dirname(path).?, name });
+            const there = if (Io.Dir.cwd().access(io, image, .{})) |_| true else |_| false;
+            return .{ .nothing = .{ .description = if (there) .{ .image = image } else .{ .missing = name } } };
+        }
         // An empty file is one that the test writes again at this moment.
         if (text.len > 0 and !std.mem.eql(u8, text, disc_waits)) return if (disc_texts.get(text)) |found| .{ .medium = found } else .{ .nothing = .not_image };
         try io.sleep(.fromMilliseconds(5), .awake);

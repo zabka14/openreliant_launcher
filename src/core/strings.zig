@@ -124,6 +124,7 @@ pub const install = struct {
     pub const no_tool = "The launcher reads discs with {program}, which can't be started: {reason}. Choose {engine} again.";
     pub const not_image = "This file isn't a disc image. Choose the .bin, .img, .iso or .nrg file of the disc.";
     pub const description = "This file only describes the disc. Choose the data file beside it, such as a .bin or .img file.";
+    pub const no_data = "This file only describes the disc, and the data file it needs isn't beside it: {file}. Put it there, or choose the disc image itself.";
     pub const other_disc = "This isn't a {game} disc. Choose another image.";
     pub const damaged = "This disc image is damaged or incomplete: {reason}. Copy it or make it again.";
 };
