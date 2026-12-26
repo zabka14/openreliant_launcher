@@ -34,7 +34,8 @@ the network through the `std.Io` it is given.
   it asks for. Every screen that offers the ways has its button then.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
 - **A setting of a game** is a line in the list its description gives, with the section and the key the
-  game's file has it under. The settings screen draws it as it is.
+  game's file has it under. The settings screen draws it as it is. For StarLancer the list is in
+  `src/games/starlancer_settings.zig`, to be read again at each release of OpenReliant.
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **An option of an install** is a line in the list the game's description gives, with what it asks for
   (`Option.What` in `src/core/options.zig`). The options' screen draws it as it is.
@@ -61,6 +62,7 @@ player can change. `src/games/` answers for each game.
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
+| `src/core/sheet.zig` | What the settings are, from that file and the game's description, and what each choice of the player changes in it |
 | `src/core/field.zig` | Something the player can set, as data |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
@@ -71,7 +73,9 @@ player can change. `src/games/` answers for each game.
 | `src/core/flow.zig` | The course of an install, made from those events alone |
 | `src/core/kept.zig` | The files kept in the folder of logs: their names, and how many stay |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
-| `src/core/disk.zig` | The room left on a disk, and moving a folder that another program looks at |
+| `src/core/leftovers.zig` | The folders of copies that aren't whole yet, named in the settings |
+| `src/core/delete.zig` | Deleting a folder the launcher made |
+| `src/core/disk.zig` | The room left on a disk, where another disk starts, and moving a folder that another program looks at |
 | `src/core/launch.zig` | Starting the game, and how it ended |
 | `src/core/download.zig` | Getting an engine: the job that looks for the latest release, fetches it, checks it and gives it to the store |
 | `src/core/releases.zig` | What GitHub says of an engine's releases, and the names of its archives |
@@ -108,7 +112,8 @@ Before any was played, or once that one is off the list, it shows the one shown 
 
 The home screen shows the installation and its Play button. "Change" opens the list
 (`src/screens/library.zig`), which gives each installation's name, folder and state. Under the one
-selected are its buttons: rename it, open its folder, and take it off the list. What its state asks for,
+selected are its buttons: rename it, duplicate it, open its folder, take it off the list, and delete its
+files where the launcher made the folder. What its state asks for,
 such as finding a folder again, is on the home screen.
 
 A new installation is named after its game, with a number where that name is taken. The player can give
@@ -232,12 +237,13 @@ holds, and writes each change there as the player makes it.
   opens the settings screen, when the game ends, and before each change, so that a change made
   elsewhere in the meantime stays.
 - A change writes the lines of the keys that changed, and nothing at all when the setting has that
-  value already. The rest of the file stays byte for byte.
+  value already. Some choices change several lines, as below. The rest of the file stays byte for byte.
 - It is written whole to a temporary file beside it, which then takes its place. A file that isn't
   there is made at the first change. A file that is there but can't be read is never written.
 - Settings are offered for an installation that is ready to play, so that no file is made in a folder
   that doesn't hold the game any more.
-- Nothing is written while the game runs, since the game writes the whole file as it ends. The screen
+- Nothing is written while the game is installed, copied or deleted, nor while it runs, since the
+  game writes the whole file as it ends. The screen
   then shows the settings without letting the player change them. The launcher doesn't know of a game
   started without it, as said above, and a change made during that game is lost when it ends.
 
@@ -247,11 +253,63 @@ only the first section of a name and the first line of a key count, a value can 
 and a new file has Windows' line endings. A key the launcher writes looks as if the game had written
 it.
 
-A setting is a `Field` (`src/core/field.zig`) with its place in the file. A field has an id, a group, a
-label, an explanation, and a kind: a switch, a choice, a range, a text or a path. `Form`
-(`src/ui/form.zig`) draws any list of fields and tells what the player did. A path takes a file, a folder
-or either, and can be cleared. A slider or a text counts as one change, once the player lets go of it.
-The form knows nothing of a file or a game, so that the options of an install use it too.
+### What a setting is
+
+A `Setting` (`src/core/game_settings.zig`) is a `Field` with its place in the file, the page of the
+screen it is on, how the game reads its value, the first version of the engine that knows it, and what
+the looks do to it. `Sheet` (`src/core/sheet.zig`) answers for all of them on a file:
+
+- A value that the setting doesn't offer is shown in the colour of problems, with what the game does
+  with it: most are left out, and a few of the game's own count all the same. It stays in the file
+  until the player changes that setting.
+- A setting that the engine of the installation is too old for isn't offered, and its line is left
+  alone. The last page names those settings.
+- What a setting needs, such as shadows needing per-pixel lighting, is said under it, and its control
+  is off until then.
+- The keys of the engine's section that the description doesn't have are on the last page, as text. The
+  ones that the game writes for itself aren't.
+
+What the machine can do comes from the platform as a plain value, `Machine`: the sizes that the display
+offers, whether it is in HDR, and the system. The sizes are among the choices for the resolution. HDR on
+a display that isn't in HDR stays offered, with a line that says it does nothing there, since it is on
+by default and the display can change. The brightnesses in HDR aren't offered on macOS, where they do
+nothing.
+
+### The looks
+
+OpenReliant has two looks, original and modern. The original one is a line of its own, `Original=1`,
+under which most settings are something else as long as they have no line. The launcher follows what the
+game's own screen does (`src/openreliant/settings.zig` and `options.zig` in OpenReliant):
+
+- Choosing the original look writes `Original=1`, and takes out the lines of the settings that the look
+  sets. Choosing the modern one takes `Original` out as well: it is the file without them.
+- The interface's size, the brightnesses in HDR and the effects of mods go with the graphics, but a
+  look leaves them as they are.
+- The texture detail, the graphic detail and the light maps are the original game's settings. A look
+  writes them at their highest, where they aren't.
+- A setting changed afterwards has a line only while it differs from the look under it. When all are
+  as the look has them again, the file is that look alone, as if it had been chosen.
+- The original look has the original's mixer, with neither 3D sound nor reverb. A valid line of either
+  brings OpenReliant's own back, even one that says off. Choosing the original look writes what the
+  sound is, so that it doesn't change with the picture. Under that look, a reset of one of the two
+  takes out both lines, which gives the original's mixer.
+- The settings that no look sets are written when they change, even to their default. The frame rate
+  limit and the field of view lose their line then, as in the game.
+
+A reset takes a setting's line out, which gives what the look under it has. "Reset all" does it for each
+setting the launcher offers, and for the look. Keys the launcher doesn't know stay, and so do the
+controls and the mods.
+
+The launcher differs from the game's screen in one thing: that screen also takes out a line it leaves
+out when another change makes the settings a look, and the launcher keeps it. The game plays the same.
+
+### Fields
+
+A `Field` (`src/core/field.zig`) has an id, a group, a label, an explanation, and a kind: a switch, a
+choice, a range, a text or a path. `Form` (`src/ui/form.zig`) draws any list of fields and tells what
+the player did. It marks a field that can be put back, and gives it a button. A path takes a file, a
+folder or either, and can be cleared. A slider or a text counts as one change, once the player lets go
+of it. The form knows nothing of a file or a game, so that the options of an install use it too.
 
 ## One launcher at a time
 
@@ -271,7 +329,7 @@ line that fits:
 | State | When | What it offers |
 |---|---|---|
 | Not found | The folder is gone, or the game isn't directly in it any more | Find it, remove from the list, and open the folder where there is one |
-| Incomplete | An install into the folder didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
+| Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
 | Ready | | Play, change the settings, open the folder |
@@ -285,7 +343,7 @@ folder of an install that stopped lacks files, the installation is incomplete, n
 - **An external engine** is asked for its version again, since the player may have replaced its program.
   A new version is kept in the settings. A managed engine only has to be there.
 - **`Incomplete`** is for the install to set before it starts (`Library.New.incomplete` or
-  `Library.setIncomplete`), and to take off once it has succeeded.
+  `Library.setIncomplete`), and to take off once it has succeeded. Deleting the files sets it too.
 - **Finding it** gives the installation another folder and keeps the rest. It then counts as a folder
   the launcher didn't make.
 - **Removing** takes the entry out of the settings and leaves the files alone.
@@ -312,7 +370,22 @@ waits as well while an archive of the engine is added, since that may replace th
 A folder that holds a disc's files is recognised as well, by the launcher itself.
 
 The extension counts for one thing: when the tool finds no image in a `.cue`, a `.ccd`, a `.sub` or a
-`.mds`, the launcher asks for the data file beside it. This is in `readImage` alone.
+`.mds`, the file only describes a disc, and `src/games/description.zig` looks for the image:
+
+| File | Its image |
+|---|---|
+| `.cue` | The first data file that it names. Files of sound, and those whose tracks are all music, are skipped |
+| `.ccd`, `.sub` | The `.img` of the same name, or else the `.bin`, then the `.iso` |
+| `.mds` | The `.mdf` of the same name, when the tool can read it. Otherwise the launcher asks for another file |
+
+The image is only looked for in the description's own folder. Where a `.cue` gives a folder, be it on
+another machine or beside its own, only the file's name counts, so a `.cue` never leads elsewhere. A name
+matches in any case on every system. A `.cue` in an old encoding, which it doesn't name, matches a file
+with some letter outside ASCII at each place where it has one, unless two files do.
+Encodings where a letter takes several bytes, such as Shift JIS, aren't matched.
+
+`Nothing.description` holds the answer, and `Discs` goes to the image from there, once. The field then
+holds the image, and shows its path. When the image isn't there, the field says which file it needs.
 
 `Discs` (`src/core/discs.zig`) holds the fields:
 
@@ -423,8 +496,8 @@ disk, the Russian release and real discs weren't tried.
 
 ## Closing the launcher
 
-When the window is asked to close during an install, a copy or a download, the launcher asks first
-(`src/screens/closing.zig`). `Launcher.unfinished` says what would stop halfway. The question goes away
+When the window is asked to close during an install, a copy, a deletion, a download, or while an archive
+of the engine is added, the launcher asks first (`src/screens/confirm.zig`). `Launcher.unfinished` says what would stop halfway. The question goes away
 when that is over. The game isn't in it, since it goes on without the launcher.
 
 ## Copying a game
@@ -436,12 +509,54 @@ when that is over. The game isn't in it, since it goes on without the launcher.
 - The copy never goes over a folder that is there: it takes the next free name, such as `Game 2`.
 - The files go two folders down in `<name>.partial`, where looking for a game doesn't find them. The
   copy gets its own name in one step, once it is whole. When it fails or is cancelled, the job removes
-  what it made. A launcher that is killed leaves the `.partial` folder, which the player can delete.
+  what it made.
+- The settings name the `.partial` folder from before it is made until it is gone. The next start of a
+  launcher that was killed deletes it, and so does the one after a copy that couldn't remove it. When
+  the folder holds something else too, the launcher leaves it, says so once, and forgets it.
 - The copies get the rights of new files, so that a game copied from a disc can be written to.
-- A link to a file is copied as the file. A link to a folder stops the copy, since it may lead
-  anywhere.
+- A link to a file is copied as the file. A link to a folder, such as a `mods` folder that several
+  installations share, stops the copy and is named. Copying the link would make both installations write
+  to the same files, and copying what it leads to could copy anything.
 
-After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was.
+After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was. After
+"Duplicate", the copy is an installation of its own, with the same engine, and is the one shown. An
+incomplete installation can't be duplicated.
+
+## Deleting an installation's files
+
+`Launcher.delete` is the only way to delete an installation's files, and `src/core/delete.zig` the only
+code that does it. It takes an installation of the list, never a bare path. The screens ask first
+(`src/screens/confirm.zig`): the question gives the folder's full path, and says that the saved games go
+with it.
+
+The job looks at the folder itself before anything is deleted, and refuses when:
+
+- the entry doesn't say that the launcher made the folder (`Made`), whatever its state;
+- the path isn't a full one, or the folder is the root of a disk, on Linux and macOS also a folder where
+  another disk is mounted;
+- the folder itself is a link to another one;
+- the folder is, or holds, a place that has to stay: a folder of the user's (home, documents, desktop and
+  the others the system names), the launcher's program or data folder, the folder of another
+  installation, even one of a game this version doesn't know, or an engine's program. The paths are
+  compared as they are written, then once their links are followed;
+- the game isn't in the folder any more, unless the installation is incomplete;
+- one of these can't be told.
+
+An install, a copy, a deletion and adding an archive of the engine never run together (`Launcher.canPick`),
+and no install starts while what a copy left is deleted. The folder of an install that runs has to stay too.
+A download can end meanwhile: its engine goes in the data folder, which has to stay.
+
+It then asks the launcher a last time, which answers no while the game runs, and which saves the mark
+`Incomplete` first. Nothing is deleted when the settings can't be saved. A launcher that stops halfway
+leaves the installation in the list as incomplete.
+
+A link in the folder is deleted, and what it leads to stays, on Windows junctions included. A disk mounted
+in the folder stops the deletion. So does the first file that can't be deleted: on Windows it is tried
+again for 2 seconds, since an antivirus may hold it. The installation then stays in the list, with the
+name of that file. It is incomplete when something was deleted, and as it was otherwise.
+
+Limits: the launcher doesn't know of a game started without it, and a folder that the player removed from
+the list then added again counts as theirs. **Unverified:** all of this on macOS.
 
 ## Slots
 
@@ -503,6 +618,7 @@ The settings have these sections:
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets |
 | `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
+| `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 
 An entry that this version doesn't understand stays in the file, and its id isn't given again.

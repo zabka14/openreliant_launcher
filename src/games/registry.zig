@@ -29,7 +29,14 @@ pub fn find(id: []const u8) ?*const Game {
 
 test "each setting of a game has an id of its own, and makes sense" {
     for (all) |game| if (game.settings) |described| for (described.settings, 0..) |setting, index| {
-        try std.testing.expect(setting.field.isValid());
+        try std.testing.expect(setting.isValid());
+        // What it needs, and the keys that wake it, are there.
+        for (setting.needs) |need| try std.testing.expect(for (described.settings) |other| {
+            if (std.mem.eql(u8, other.field.id, need.id)) break std.meta.activeTag(need.not) == other.field.kind;
+        } else false);
+        for (setting.original_until) |key| try std.testing.expect(for (described.settings) |other| {
+            if (std.mem.eql(u8, other.key, key) and std.mem.eql(u8, other.section, setting.section)) break true;
+        } else false);
         for (described.settings[0..index]) |before| try std.testing.expect(!std.mem.eql(u8, before.field.id, setting.field.id));
     };
 }

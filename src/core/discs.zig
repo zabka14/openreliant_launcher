@@ -15,7 +15,13 @@ const stand_in = @import("stand_in.zig");
 const strings = @import("strings.zig");
 const Value = @import("field.zig").Value;
 
-const Look = jobs.Job(union(enum) { found: contract.Inspection, failed: anyerror }, void);
+const Look = jobs.Job(union(enum) { found: Found, failed: anyerror }, void);
+
+const Found = struct {
+    what: contract.Inspection,
+    /// What `what` is about: the path that was given, or the image that the file there describes.
+    path: []const u8,
+};
 
 /// What the player gave.
 const Given = struct {
@@ -137,11 +143,27 @@ pub const Discs = struct {
     }
 
     fn look(job: *Look, game: *const Game, path: []const u8, engine: ?[]const u8) Io.Cancelable!void {
-        const found = game.inspect(job.arena(), job.io, path, engine) catch |err| switch (err) {
+        const found = follow(job, game, path, engine) catch |err| switch (err) {
             error.Canceled => |canceled| return canceled,
             error.OutOfMemory => return job.send(.{ .failed = err }),
         };
         try job.send(.{ .found = found });
+    }
+
+    /// Goes from a file that describes a disc to its image, and no further.
+    fn follow(job: *Look, game: *const Game, path: []const u8, engine: ?[]const u8) contract.InspectError!Found {
+        const what = try game.inspect(job.arena(), job.io, path, engine);
+        switch (what) {
+            .nothing => |why| switch (why) {
+                .description => |description| switch (description) {
+                    .image => |image| return .{ .what = try game.inspect(job.arena(), job.io, image, engine), .path = image },
+                    .missing, .none => {},
+                },
+                else => {},
+            },
+            else => {},
+        }
+        return .{ .what = what, .path = path };
     }
 
     /// Takes in what was found since the last call. `engine` is as for `pick`: what waited for one is
@@ -166,10 +188,13 @@ pub const Discs = struct {
                 continue;
             };
             if (given.found == null) if (given.job.next()) |event| {
-                given.found = switch (event) {
-                    .found => |found| found,
-                    .failed => |err| .{ .unreadable = err },
-                };
+                switch (event) {
+                    .found => |found| {
+                        given.found = found.what;
+                        given.path = found.path;
+                    },
+                    .failed => |err| given.found = .{ .unreadable = err },
+                }
                 // What was in the other field may have been found too.
                 if (discs.place(index)) {
                     index = 0;
@@ -197,7 +222,8 @@ pub const Discs = struct {
         return true;
     }
 
-    /// The path that the field `index` holds.
+    /// The path that the field `index` holds: what was given, or the image that it describes, once the
+    /// launcher has found it.
     pub fn pathOf(discs: *const Discs, index: usize) ?[]const u8 {
         return if (discs.fields[index]) |given| given.path else null;
     }
@@ -303,7 +329,10 @@ pub const Discs = struct {
                         .engine = game.engine.name,
                     }),
                     .not_image => texts.not_image,
-                    .description => texts.description,
+                    .description => |description| switch (description) {
+                        .missing => |file| try strings.fill(arena, texts.no_data, .{ .file = file }),
+                        .image, .none => texts.description,
+                    },
                     .other_disc => try strings.fill(arena, texts.other_disc, .{ .game = game.name }),
                     .damaged => |reason| try strings.fill(arena, texts.damaged, .{ .reason = reason }),
                 },
@@ -388,6 +417,43 @@ test "a disc given in each field is recognised, and makes a request" {
         try testing.expectEqual(medium, source.medium);
         try testing.expectEqualStrings(name, std.fs.path.basename(source.path));
     }
+}
+
+test "a file that describes a disc gives its image" {
+    var fixture: Fixture = try .init();
+    defer fixture.deinit();
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "a.img", .data = "disc 1" });
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "b.img", .data = "disc 2" });
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "c.img", .data = "something else" });
+    // It goes to the field of the disc it describes.
+    try fixture.give(1, "a.desc", "describes a.img");
+    try fixture.give(0, "b.desc", "describes b.img");
+    try fixture.settle();
+    try fixture.expect(.{ .{ "a.img", "Disc 1, First release" }, .{ "b.img", "Disc 2" } });
+    const request = (try fixture.request()).?;
+    for (request.sources, [_][]const u8{ "a.img", "b.img" }) |source, name| {
+        try testing.expectEqualStrings(name, std.fs.path.basename(source.path));
+    }
+
+    // What is wrong is said of the image.
+    try fixture.give(1, "c.desc", "describes c.img");
+    try fixture.settle();
+    try testing.expectEqualStrings("c.img", std.fs.path.basename(fixture.discs.pathOf(1).?));
+    try testing.expectEqual(.not_image, std.meta.activeTag(fixture.discs.status(1).found.nothing));
+    try fixture.give(1, "d.desc", "describes gone.img");
+    try fixture.settle();
+    try fixture.expect(.{ .{ "a.img", "Disc 1, First release" }, .{
+        "d.desc",
+        "This file only describes the disc, and the data file it needs isn't beside it: gone.img. Put it there, or choose the disc image itself.",
+    } });
+    // One that describes another, or itself, isn't followed for ever.
+    try fixture.give(1, "e.desc", "describes e.desc");
+    try fixture.settle();
+    try fixture.expect(.{ .{ "a.img", "Disc 1, First release" }, .{
+        "e.desc",
+        "This file only describes the disc. Choose the data file beside it, such as a .bin or .img file.",
+    } });
+    try testing.expect(fixture.discs.isWrong(1));
 }
 
 test "a disc in the wrong field moves to its own" {

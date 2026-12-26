@@ -11,10 +11,10 @@ const Discs = @import("discs.zig").Discs;
 const downloads = @import("download.zig");
 const condition = @import("condition.zig");
 const copy = @import("copy.zig");
+const deletion = @import("delete.zig");
 const destinations = @import("destination.zig");
 const engines = @import("engines.zig");
 const fetch = @import("fetch.zig");
-const fields = @import("field.zig");
 const game_settings = @import("game_settings.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
@@ -26,11 +26,14 @@ const Flow = @import("flow.zig").Flow;
 const held = @import("held.zig");
 const installs = @import("install.zig");
 const launch = @import("launch.zig");
+const leftovers = @import("leftovers.zig");
 const library = @import("library.zig");
 const Pace = @import("pace.zig").Pace;
 const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
+const Sheet = @import("sheet.zig").Sheet;
 const Target = @import("releases.zig").Target;
+const Value = @import("field.zig").Value;
 const stand_in = @import("stand_in.zig");
 const StandInNetwork = @import("stand_in_network.zig").Network;
 const stand_in_archive = @import("stand_in_archive.zig");
@@ -97,6 +100,12 @@ pub const Launcher = struct {
     surveying: ?*Survey = null,
     checking: ?Checking = null,
     copying: ?Copying = null,
+    deleting: ?Deleting = null,
+    /// What copies that were stopped with the launcher left, while it is deleted.
+    cleaning: std.ArrayList(Cleaning) = .empty,
+    /// Files and folders that the launcher must never delete, whatever its settings say: the program
+    /// gives those of the user and its own. The launcher adds the ones it knows (`keptPlaces`).
+    guarded: []const []const u8 = &.{},
     /// The game that Play started. `gameRuns` says whether one runs.
     playing: ?*launch.Launch = null,
     /// Where engines are downloaded from. The program sets it; without it nothing is downloaded.
@@ -138,7 +147,7 @@ pub const Launcher = struct {
     };
 
     /// What stops, unfinished, when the launcher closes.
-    pub const Unfinished = enum { install, copy, download };
+    pub const Unfinished = enum { install, copy, delete, archive, download };
 
     /// What the player picked, while the launcher looks at it.
     pub const Checking = struct {
@@ -152,13 +161,36 @@ pub const Launcher = struct {
     /// The game of an installation while it is copied.
     pub const Copying = struct {
         job: *copy.Copy,
-        /// The installation, which takes the copy.
+        /// The installation that is copied.
         id: []const u8,
+        purpose: CopyPurpose,
         /// The folder the copy goes in.
         parent: []const u8,
         /// Null until the files are counted.
         progress: ?copy.Progress = null,
+        /// The id under which the settings name the copy's folder until it is whole or removed.
+        noted: ?[]const u8 = null,
+        /// Whether that folder couldn't be removed.
+        left: bool = false,
     };
+
+    pub const CopyPurpose = enum {
+        /// The installation is in the copy from then on.
+        move,
+        /// The copy is another installation.
+        duplicate,
+    };
+
+    /// The files of an installation while they are deleted.
+    pub const Deleting = struct {
+        job: *deletion.Delete,
+        id: []const u8,
+        folder: []const u8,
+        /// Whether the installation was incomplete before.
+        incomplete: bool,
+    };
+
+    const Cleaning = struct { job: *deletion.Delete, left: leftovers.Leftover };
 
     /// The last thing that went wrong.
     pub const Notice = struct {
@@ -223,6 +255,10 @@ pub const Launcher = struct {
         launcher.forgetInstall();
         // A copy that isn't whole is removed.
         if (launcher.copying) |copying| copying.job.destroy();
+        // One that isn't over leaves the installation incomplete.
+        if (launcher.deleting) |deleting| deleting.job.destroy();
+        for (launcher.cleaning.items) |cleaning| cleaning.job.destroy();
+        launcher.cleaning.deinit(launcher.gpa);
         if (launcher.playing) |playing| playing.destroy();
         if (launcher.game_settings) |*file| file.deinit();
         if (launcher.getting) |getting| getting.job.destroy();
@@ -234,8 +270,10 @@ pub const Launcher = struct {
         launcher.* = undefined;
     }
 
-    /// What the launcher does by itself when it opens: it gets the engine when it has none.
+    /// What the launcher does by itself when it opens: it deletes what copies left, and gets the engine
+    /// when it has none.
     pub fn begin(launcher: *Launcher) Allocator.Error!void {
+        try launcher.cleanLeftovers();
         if (launcher.engine() == null) try launcher.download();
     }
 
@@ -286,7 +324,7 @@ pub const Launcher = struct {
 
     /// Whether the player can pick a folder or an engine, or change the list.
     pub fn canPick(launcher: *const Launcher) bool {
-        return launcher.checking == null and launcher.copying == null and !launcher.installRuns() and !launcher.gameRuns();
+        return launcher.checking == null and launcher.copying == null and launcher.deleting == null and !launcher.installRuns() and !launcher.gameRuns();
     }
 
     /// Whether an install runs, or is being stopped. It uses the engine, and writes in the folder of the
@@ -299,6 +337,8 @@ pub const Launcher = struct {
     pub fn unfinished(launcher: *const Launcher) ?Unfinished {
         if (launcher.installRuns() and !launcher.installing.?.job.isCanceled()) return .install;
         if (launcher.copying) |copying| if (!copying.job.isCanceled()) return .copy;
+        if (launcher.deleting) |deleting| if (!deleting.job.isCanceled()) return .delete;
+        if (launcher.checking) |checking| if (checking.unpacking and !checking.job.isCanceled()) return .archive;
         if (launcher.getting) |getting| if (!getting.job.isCanceled()) return .download;
         return null;
     }
@@ -330,18 +370,32 @@ pub const Launcher = struct {
     }
 
     /// Whether the player can change the game's settings: the installation's state offers it, their
-    /// file could be read, and the game, which writes the whole file as it ends, doesn't run.
+    /// file could be read, nothing works on its folder, and the game, which writes the whole file as
+    /// it ends, doesn't run.
     pub fn canSetGame(launcher: *const Launcher) bool {
         const file = launcher.game_settings orelse return false;
         const known = launcher.state() orelse return false;
-        return known.allows(.change_settings) and file.unread == null and launcher.copying == null and !launcher.gameRuns();
+        return known.allows(.change_settings) and file.unread == null and launcher.copying == null and launcher.deleting == null and !launcher.installRuns() and !launcher.gameRuns();
     }
 
-    /// Changes one of the game's settings in its file. Does nothing while they can't be changed.
-    pub fn setGame(launcher: *Launcher, setting: game_settings.Setting, value: fields.Value) Allocator.Error!void {
+    /// The settings of the installation shown, for the engine that plays it.
+    pub fn sheet(launcher: *const Launcher) ?Sheet {
+        const file = if (launcher.game_settings) |*file| file else return null;
+        const shown = launcher.installation() orelse return null;
+        return .{
+            .description = if (shown.game.settings) |*described| described else return null,
+            .document = &file.document,
+            .version = if (launcher.engine()) |installed| installed.version else null,
+        };
+    }
+
+    /// Does what the player asked of the game's settings, in their file. Does nothing while they
+    /// can't be changed.
+    pub fn setGame(launcher: *Launcher, wish: Sheet.Wish) Allocator.Error!void {
         if (!launcher.canSetGame()) return;
+        const shown = launcher.sheet().?;
         const file = &launcher.game_settings.?;
-        file.set(launcher.io, setting, value) catch |err| return launcher.report(.{ .game_settings_not_kept = .{ .file = file.name, .err = err } });
+        file.apply(launcher.io, shown.description, shown.version, wish) catch |err| return launcher.report(.{ .game_settings_not_kept = .{ .file = file.name, .err = err } });
         if (launcher.notice) |notice| if (notice.kind == .game_settings_not_kept) {
             launcher.notice = null;
         };
@@ -472,8 +526,18 @@ pub const Launcher = struct {
     /// Copies the game of the installation shown into a new folder in `parent`. The installation is
     /// in that folder from then on, and its old folder stays as it was.
     pub fn copyTo(launcher: *Launcher, parent: []const u8) Allocator.Error!void {
+        try launcher.startCopy(parent, .move);
+    }
+
+    /// Copies the game of the installation shown into a new folder in `parent`, as an installation of
+    /// its own, which is then shown.
+    pub fn duplicate(launcher: *Launcher, parent: []const u8) Allocator.Error!void {
+        try launcher.startCopy(parent, .duplicate);
+    }
+
+    fn startCopy(launcher: *Launcher, parent: []const u8, purpose: CopyPurpose) Allocator.Error!void {
         const installed = launcher.installation() orelse return;
-        if (!launcher.canPick()) return;
+        if (!launcher.canPick() or !installed.isWhole()) return;
         launcher.notice = null;
         const job: *copy.Copy = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
@@ -488,12 +552,134 @@ pub const Launcher = struct {
             try launcher.report(.{ .no_thread = err });
             return job.destroy();
         };
-        launcher.copying = .{ .job = job, .id = installed.id, .parent = command.parent };
+        launcher.copying = .{ .job = job, .id = installed.id, .purpose = purpose, .parent = command.parent };
     }
 
     /// Asks the copy to stop. It is over once what it had made is removed.
     pub fn cancelCopy(launcher: *Launcher) void {
         if (launcher.copying) |copying| copying.job.cancel();
+    }
+
+    /// Deletes the folder of the installation `id` with all it holds, and takes it off the list. Only a
+    /// folder the launcher made, and never while the game runs. The screens ask the player first. An
+    /// installation whose folder can't be deleted whole stays in the list, as incomplete.
+    pub fn delete(launcher: *Launcher, id: []const u8) Allocator.Error!void {
+        const installed = launcher.library.find(id) orelse return;
+        if (!launcher.canPick() or !installed.isDeletable()) return;
+        launcher.notice = null;
+        const job: *deletion.Delete = try .create(launcher.gpa, launcher.io, launcher.wake);
+        errdefer job.destroy();
+        job.start(deletion.run, .{deletion.Order{
+            .what = .{ .installation = installed },
+            .kept = try launcher.keptPlaces(job.arena(), installed.id),
+        }}) catch |err| {
+            try launcher.report(.{ .no_thread = err });
+            return job.destroy();
+        };
+        launcher.deleting = .{ .job = job, .id = installed.id, .folder = installed.folder, .incomplete = installed.incomplete };
+    }
+
+    /// Asks the deletion to stop. What was deleted by then is gone.
+    pub fn cancelDelete(launcher: *Launcher) void {
+        if (launcher.deleting) |deleting| deleting.job.cancel();
+    }
+
+    /// Every place that a folder to delete may not hold, but the folder of the installation `id`.
+    fn keptPlaces(launcher: *const Launcher, arena: Allocator, id: ?[]const u8) Allocator.Error![]const []const u8 {
+        var kept: std.ArrayList([]const u8) = .empty;
+        try kept.appendSlice(arena, launcher.guarded);
+        if (launcher.settings.folder) |data| try kept.append(arena, data.path);
+        try kept.appendSlice(arena, try launcher.library.foldersBut(arena, id));
+        if (launcher.installRuns()) try kept.append(arena, try arena.dupe(u8, launcher.installing.?.folder));
+        // The player may keep an engine in the game's folder.
+        for (launcher.engines.items.items) |known| try kept.append(arena, try arena.dupe(u8, known.program));
+        return kept.items;
+    }
+
+    /// The last word before files are deleted: whether they may be. From then on the settings say that
+    /// the installation is incomplete, so that a launcher that stops halfway leaves it so.
+    fn allowDelete(launcher: *Launcher, deleting: Deleting) Allocator.Error!bool {
+        const installed = launcher.library.find(deleting.id) orelse return false;
+        if (launcher.gameRuns() or !installed.made or !std.mem.eql(u8, installed.folder, deleting.folder)) return false;
+        launcher.markForDelete(deleting.id) catch |err| {
+            launcher.library.setIncomplete(deleting.id, deleting.incomplete) catch {};
+            try launcher.report(.{ .delete_unkept = err });
+            return false;
+        };
+        return true;
+    }
+
+    fn markForDelete(launcher: *Launcher, id: []const u8) !void {
+        try launcher.library.setIncomplete(id, true);
+        try launcher.settings.save(launcher.io);
+    }
+
+    fn cleanLeftovers(launcher: *Launcher) Allocator.Error!void {
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        for (try leftovers.all(launcher.settings, memory.allocator())) |found| {
+            const job: *deletion.Delete = try .create(launcher.gpa, launcher.io, launcher.wake);
+            errdefer job.destroy();
+            const arena = job.arena();
+            const left: leftovers.Leftover = .{ .id = try arena.dupe(u8, found.id), .folder = try arena.dupe(u8, found.folder) };
+            const order: deletion.Order = .{ .what = .{ .copy = left.folder }, .kept = try launcher.keptPlaces(arena, null) };
+            try launcher.cleaning.ensureUnusedCapacity(launcher.gpa, 1);
+            // The next start tries again.
+            job.start(deletion.run, .{order}) catch {
+                job.destroy();
+                continue;
+            };
+            launcher.cleaning.appendAssumeCapacity(.{ .job = job, .left = left });
+        }
+    }
+
+    fn forgetLeftover(launcher: *Launcher, id: []const u8) Allocator.Error!void {
+        try leftovers.forget(launcher.settings, id);
+        try launcher.keep();
+    }
+
+    /// Takes in what came of deleting what a copy left.
+    fn tookCleaning(launcher: *Launcher, cleaning: Cleaning, event: deletion.Event) Allocator.Error!void {
+        switch (event) {
+            .ready => cleaning.job.answer(true),
+            .done => try launcher.forgetLeftover(cleaning.left.id),
+            .refused => |why| switch (why) {
+                .gone => try launcher.forgetLeftover(cleaning.left.id),
+                // Its disk may be away: the next start tries again.
+                .unreadable => {},
+                // It isn't only what the copy left any more, so it is the player's.
+                .not_made, .root, .link, .keeps, .other => {
+                    try launcher.forgetLeftover(cleaning.left.id);
+                    try launcher.report(.{ .copy_left = cleaning.left.folder });
+                },
+            },
+            .stopped => |stopped| if (stopped.err != error.Canceled) try launcher.report(.{ .copy_left = cleaning.left.folder }),
+        }
+    }
+
+    /// Takes in what came of deleting the files of an installation.
+    fn tookDelete(launcher: *Launcher, deleting: Deleting, event: deletion.Event) Allocator.Error!void {
+        switch (event) {
+            .ready => deleting.job.answer(try launcher.allowDelete(deleting)),
+            .done => {
+                launcher.library.remove(deleting.id) catch |err| return launcher.report(.{ .not_kept = err });
+                try launcher.shownChanged();
+                try launcher.keep();
+            },
+            .refused => |why| try launcher.report(.{ .delete_refused = .{ .folder = deleting.folder, .why = why } }),
+            .stopped => |stopped| {
+                if (!stopped.touched) {
+                    launcher.library.setIncomplete(deleting.id, deleting.incomplete) catch |err| return launcher.report(.{ .not_kept = err });
+                    try launcher.keep();
+                }
+                if (stopped.err != error.Canceled) try launcher.report(.{ .delete_failed = .{
+                    .folder = deleting.folder,
+                    .path = stopped.path,
+                    .err = stopped.err,
+                    .touched = stopped.touched,
+                } });
+            },
+        }
     }
 
     /// The engine's program, when it can be used. Not while an archive is added: its engine may take
@@ -511,7 +697,7 @@ pub const Launcher = struct {
     }
 
     /// Sets the option at `index` of the game's install options, for the next install.
-    pub fn setOption(launcher: *Launcher, index: usize, value: fields.Value) Allocator.Error!void {
+    pub fn setOption(launcher: *Launcher, index: usize, value: Value) Allocator.Error!void {
         try launcher.discs.setOption(index, value);
     }
 
@@ -560,6 +746,8 @@ pub const Launcher = struct {
     pub fn canInstall(launcher: *const Launcher) Allocator.Error!bool {
         // A download may be about to put another engine in the place of this one.
         if (!launcher.canPick() or launcher.mayGet() or launcher.usableProgram() == null) return false;
+        // What a copy left may be in the folder to install in, until it is deleted.
+        if (launcher.cleaning.items.len > 0) return false;
         const destination = launcher.destination orelse return false;
         // What was wrong may be right by now: the folder is looked at again.
         if (destination.found == .game) return false;
@@ -806,15 +994,45 @@ pub const Launcher = struct {
         if (launcher.copying) |*copying| {
             while (copying.job.next()) |event| switch (event) {
                 .progress => |progress| copying.progress = progress,
-                .done => |folder| try launcher.tookCopy(copying.id, folder),
+                .making => |folder| {
+                    // The work waits for the answer, so its memory is free to use.
+                    copying.noted = leftovers.note(launcher.settings, copying.job.arena(), folder) catch |err| noted: {
+                        if (err == error.OutOfMemory) return error.OutOfMemory;
+                        break :noted null;
+                    };
+                    try launcher.keep();
+                    copying.job.answer({});
+                },
+                .done => |folder| try launcher.tookCopy(copying.*, folder),
                 .no_room => |room| try launcher.report(.{ .no_room = .{ .folder = copying.parent, .needed = room.needed, .free = room.free } }),
                 .failed => |failed| try launcher.report(.{ .copy_failed = .{ .path = failed.path, .err = failed.err } }),
-                .left => |folder| try launcher.report(.{ .copy_left = folder }),
+                .left => |folder| {
+                    copying.left = true;
+                    try launcher.report(.{ .copy_left = folder });
+                },
             };
             if (copying.job.isOver()) {
+                // One that is left is tried again at the next start.
+                if (copying.noted) |id| if (!copying.left) try launcher.forgetLeftover(id);
                 copying.job.destroy();
                 launcher.copying = null;
             }
+        }
+        if (launcher.deleting) |deleting| {
+            while (deleting.job.next()) |event| try launcher.tookDelete(deleting, event);
+            if (deleting.job.isOver()) {
+                deleting.job.destroy();
+                launcher.deleting = null;
+            }
+        }
+        var index: usize = 0;
+        while (index < launcher.cleaning.items.len) {
+            const cleaning = launcher.cleaning.items[index];
+            while (cleaning.job.next()) |event| try launcher.tookCleaning(cleaning, event);
+            if (cleaning.job.isOver()) {
+                cleaning.job.destroy();
+                _ = launcher.cleaning.swapRemove(index);
+            } else index += 1;
         }
         try launcher.discs.update(launcher.usableProgram());
         if (launcher.playing) |playing| {
@@ -975,11 +1193,23 @@ pub const Launcher = struct {
         try launcher.keep();
     }
 
-    /// The installation `id` was copied to `folder`, which the launcher made.
-    fn tookCopy(launcher: *Launcher, id: []const u8, folder: []const u8) Allocator.Error!void {
-        launcher.library.relocate(id, folder, true) catch |err| return launcher.report(.{ .not_kept = err });
+    /// An installation was copied to `folder`, which the launcher made.
+    fn tookCopy(launcher: *Launcher, copying: Copying, folder: []const u8) Allocator.Error!void {
+        switch (copying.purpose) {
+            .move => launcher.library.relocate(copying.id, folder, true) catch |err| return launcher.report(.{ .not_kept = err }),
+            .duplicate => {
+                const original = launcher.library.find(copying.id) orelse return;
+                launcher.library.add(.{
+                    .game = original.game,
+                    .name = original.name,
+                    .folder = folder,
+                    .made = true,
+                    .engine = original.engine,
+                }) catch |err| return launcher.report(.{ .not_kept = err });
+            },
+        }
         try launcher.shownChanged();
-        try launcher.library.setCondition(id, .writable);
+        try launcher.library.setCondition(launcher.installation().?.id, .writable);
         try launcher.keep();
     }
 
@@ -1124,7 +1354,7 @@ const Fixture = struct {
         for (0..2000) |_| {
             try fixture.launcher.update();
             const launcher = &fixture.launcher;
-            if (launcher.canPick() and !launcher.discs.isLooking() and launcher.surveying == null and launcher.getting == null) return;
+            if (launcher.canPick() and !launcher.discs.isLooking() and launcher.surveying == null and launcher.getting == null and launcher.cleaning.items.len == 0) return;
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
         return error.TestTimedOut;
@@ -1853,30 +2083,30 @@ test "the game's settings are changed in the folder of the installation shown" {
     const files = fixture.program.tmp.dir;
     try testing.expect(!launcher.canSetGame());
     try fixture.pickBoth("first");
-    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 64 } } });
     try testing.expectEqual(null, launcher.notice);
     try testing.expectEqualStrings("[Sound]\r\nMusic=64\r\n", try files.readFileAlloc(testing.io, "first/game.ini", fixture.program.arena(), .unlimited));
 
     try launcher.pickFolder(try fixture.makeGame("second"));
     try fixture.settle();
-    try testing.expectEqual(80, stand_in.music.read(&launcher.game_settings.?.document).range);
-    try launcher.setGame(stand_in.music, .{ .range = 0 });
+    try testing.expectEqual(80, launcher.sheet().?.read(&stand_in.music).value.range);
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 0 } } });
     try testing.expectEqualStrings("[Sound]\r\nMusic=64\r\n", try files.readFileAlloc(testing.io, "first/game.ini", fixture.program.arena(), .unlimited));
     fixture.close();
     try fixture.open();
     try testing.expect(!launcher.canSetGame());
-    try testing.expectEqual(0, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(0, launcher.sheet().?.read(&stand_in.music).value.range);
     try fixture.settle();
     try testing.expect(launcher.canSetGame());
     // Another one picked in the list.
     const second = launcher.installation().?.id;
     try launcher.select(launcher.library.items.items[0].id);
-    try testing.expectEqual(64, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(64, launcher.sheet().?.read(&stand_in.music).value.range);
     try launcher.select(second);
-    try testing.expectEqual(0, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(0, launcher.sheet().?.read(&stand_in.music).value.range);
     // Off the list, it leaves the other one shown, then none.
     try launcher.remove(launcher.installation().?.id);
-    try testing.expectEqual(64, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(64, launcher.sheet().?.read(&stand_in.music).value.range);
     try launcher.remove(launcher.installation().?.id);
     try testing.expectEqual(null, launcher.game_settings);
 }
@@ -1889,7 +2119,7 @@ test "no settings file is made in a folder that doesn't hold the game any more" 
     try fixture.restart();
     try fixture.expectState(.not_found);
     try testing.expect(!fixture.launcher.canSetGame());
-    try fixture.launcher.setGame(stand_in.music, .{ .range = 1 });
+    try fixture.launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 1 } } });
     try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, "game/game.ini", .{}));
 }
 
@@ -1899,12 +2129,12 @@ test "the game's settings are read-only while it runs, and read again when it en
     const launcher = &fixture.launcher;
     const files = fixture.program.tmp.dir;
     try fixture.pickBoth("game");
-    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 64 } } });
     try fixture.program.hold();
     try launcher.play();
     // From the moment it is asked to start.
     try testing.expect(!launcher.canSetGame());
-    try launcher.setGame(stand_in.music, .{ .range = 1 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 1 } } });
     try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
     // The game changes one itself.
     try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nMusic=64\r\nLoud=3\r\n" });
@@ -1915,14 +2145,14 @@ test "the game's settings are read-only while it runs, and read again when it en
     try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nMusic=64\r\nLoud=5\r\n" });
     try fixture.program.release();
     try testing.expectEqual(Launcher.Turn.ended, try fixture.waitTurn());
-    try testing.expectEqual(5, stand_in.loud.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(5, launcher.sheet().?.read(&stand_in.loud).value.range);
 
     // And so does the one that started it.
     try fixture.program.reply("play", .{});
     try launcher.play();
     try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nLoud=7\r\n" });
     try fixture.settle();
-    try testing.expectEqual(7, stand_in.loud.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(7, launcher.sheet().?.read(&stand_in.loud).value.range);
     try testing.expect(launcher.canSetGame());
 }
 
@@ -1934,12 +2164,12 @@ test "a change of the game's settings that isn't saved is told" {
     try fixture.pickBoth("game");
     // A folder takes the file's place after the file was read.
     try files.createDir(testing.io, "game/game.ini", .default_dir);
-    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 64 } } });
     try fixture.expectNotice(.game_settings_not_kept);
     try testing.expect(!launcher.canSetGame());
     try files.deleteDir(testing.io, "game/game.ini");
     try launcher.readGameSettings();
-    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 64 } } });
     try testing.expectEqual(null, launcher.notice);
 }
 
@@ -1952,6 +2182,318 @@ test "choices that can't be saved hold until the launcher closes, and the player
     try fixture.settle();
     try fixture.expectNotice(.not_kept);
     try testing.expect(fixture.launcher.installation() != null);
+}
+
+test "an installation is duplicated, and the original stays as it was" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    const dir = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    try dir.writeFile(testing.io, .{ .sub_path = "game/save", .data = "progress" });
+    const original = try arena.dupe(u8, launcher.installation().?.id);
+    try launcher.rename(original, "Mine");
+    try launcher.duplicate(fixture.program.folder);
+    try testing.expect(!launcher.canPick());
+    // The settings name the copy's folder before it is there.
+    while (launcher.copying.?.noted == null) try launcher.update();
+    try testing.expectEqualStrings(try fixture.path("game 2.partial"), launcher.settings.file.get("Copy copy-1", "Folder").?);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(null, launcher.settings.file.get("Copy copy-1", "Folder"));
+
+    try fixture.restart();
+    try testing.expectEqual(2, launcher.library.items.items.len);
+    const shown = launcher.installation().?;
+    try testing.expectEqualStrings(try fixture.path("game 2"), shown.folder);
+    try testing.expectEqualStrings("Mine 2", shown.name);
+    try testing.expect(shown.made);
+    try testing.expect(launcher.canPlay());
+    try dir.access(testing.io, "game 2/save", .{});
+    const kept = launcher.library.find(original).?;
+    try testing.expectEqualStrings(try fixture.path("game"), kept.folder);
+    try testing.expect(!kept.made);
+    try testing.expectEqualStrings(kept.engine.?, shown.engine.?);
+    try dir.access(testing.io, "game/save", .{});
+}
+
+test "a duplicate that is cancelled, or has no room, adds nothing" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const dir = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    {
+        const large = try dir.createFile(testing.io, "game/large", .{});
+        defer large.close(testing.io);
+        try large.setLength(testing.io, 1 << 30);
+    }
+    try launcher.duplicate(try fixture.path("copies"));
+    while (if (launcher.copying.?.progress) |progress| progress.done == 0 else true) try launcher.update();
+    launcher.cancelCopy();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(1, launcher.library.items.items.len);
+    try testing.expectEqualStrings("", std.mem.trim(u8, launcher.settings.file.get("Copy copy-1", "Folder") orelse "", " "));
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "copies/game.partial", .{}));
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "copies/game", .{}));
+}
+
+test "what a copy left when the launcher was stopped is deleted at the next start" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    const dir = fixture.program.tmp.dir;
+    // One left halfway, one the player has put a file in, one that is gone, and one whose disk is away.
+    try dir.createDirPath(testing.io, "one.partial/unfinished/copy/mods");
+    try dir.writeFile(testing.io, .{ .sub_path = "one.partial/unfinished/copy/half", .data = "half" });
+    try dir.createDirPath(testing.io, "two.partial/unfinished/copy");
+    try dir.writeFile(testing.io, .{ .sub_path = "two.partial/note", .data = "mine" });
+    // The launcher doesn't tidy up what it wasn't told of.
+    try dir.createDirPath(testing.io, "other.partial/unfinished/copy");
+    for ([_][]const u8{ "one.partial", "two.partial", "gone.partial", "away/three.partial" }) |folder|
+        _ = try leftovers.note(launcher.settings, arena, try fixture.path(folder));
+    try launcher.settings.save(testing.io);
+    try fixture.restart();
+    try launcher.begin();
+    try fixture.settle();
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "one.partial", .{}));
+    try dir.access(testing.io, "two.partial/note", .{});
+    try dir.access(testing.io, "other.partial/unfinished/copy", .{});
+    try fixture.expectNotice(.copy_left);
+    try testing.expect(std.mem.find(u8, launcher.notice.?.text, try fixture.path("two.partial")) != null);
+    const left = try leftovers.all(launcher.settings, arena);
+    try testing.expectEqual(1, left.len);
+    try testing.expectEqualStrings(try fixture.path("away/three.partial"), left[0].folder);
+}
+
+/// Makes the installation shown one whose folder the launcher made.
+fn makeOwn(launcher: *Launcher) !void {
+    const installed = launcher.installation().?;
+    try launcher.library.relocate(installed.id, installed.folder, true);
+    try launcher.library.setCondition(installed.id, .writable);
+    try launcher.settings.save(testing.io);
+}
+
+test "the files of a folder the launcher made are deleted, with the installation" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const dir = fixture.program.tmp.dir;
+    try fixture.pickBoth("other");
+    try fixture.pickBoth("game");
+    const id = try fixture.program.arena().dupe(u8, launcher.installation().?.id);
+    // The player's own folder.
+    try launcher.delete(id);
+    try testing.expectEqual(null, launcher.deleting);
+    try dir.access(testing.io, "game/game.dat", .{});
+
+    try makeOwn(launcher);
+    try launcher.delete(id);
+    try testing.expect(!launcher.canPick() and !launcher.canPlay());
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "game", .{}));
+    try fixture.restart();
+    try testing.expectEqual(1, launcher.library.items.items.len);
+    try testing.expectEqualStrings(try fixture.path("other"), launcher.installation().?.folder);
+    try dir.access(testing.io, "other/game.dat", .{});
+}
+
+test "a folder that holds the engine, another installation, the launcher's files or the user's isn't deleted" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const dir = fixture.program.tmp.dir;
+    const Inside = enum { program, installation, data, guarded };
+    for (std.enums.values(Inside)) |inside| {
+        // The fixture's own folder holds the engine's program and the launcher's data.
+        const name = @tagName(inside);
+        try fixture.pickBoth(name);
+        const folder = launcher.installation().?.folder;
+        const kept = switch (inside) {
+            .program => kept: {
+                const program = try std.fs.path.join(fixture.program.arena(), &.{ folder, std.fs.path.basename(fixture.program.path) });
+                try Io.Dir.cwd().copyFile(fixture.program.path, Io.Dir.cwd(), program, testing.io, .{});
+                try dir.writeFile(testing.io, .{ .sub_path = "program/version.stdout.txt", .data = "engine 1.1.0-rc.9\n" });
+                try launcher.pickEngine(program);
+                try fixture.settle();
+                break :kept program;
+            },
+            .installation => kept: {
+                const id = launcher.installation().?.id;
+                try fixture.pickBoth("installation/second");
+                try launcher.select(id);
+                break :kept try fixture.path("installation/second");
+            },
+            .data => kept: {
+                try dir.writeFile(testing.io, .{ .sub_path = "game.dat", .data = "" });
+                try launcher.library.relocate(launcher.installation().?.id, fixture.program.folder, true);
+                break :kept try fixture.path("data");
+            },
+            .guarded => kept: {
+                try dir.createDirPath(testing.io, "guarded/home");
+                launcher.guarded = try fixture.program.arena().dupe([]const u8, &.{try fixture.path("guarded/home")});
+                break :kept launcher.guarded[0];
+            },
+        };
+        try makeOwn(launcher);
+        const id = launcher.installation().?.id;
+        try launcher.delete(id);
+        try testing.expect(launcher.deleting != null);
+        try fixture.settle();
+        try fixture.expectNotice(.delete_refused);
+        try testing.expect(std.mem.find(u8, launcher.notice.?.text, kept) != null);
+        const installed = launcher.library.find(id).?;
+        try testing.expect(installed.made and !installed.incomplete);
+        try fixture.expectState(.ready);
+        const file = try std.fs.path.join(fixture.program.arena(), &.{ installed.folder, "game.dat" });
+        try Io.Dir.cwd().access(testing.io, file, .{});
+        if (inside == .data) try launcher.remove(id);
+    }
+    launcher.guarded = &.{};
+}
+
+test "a folder that holds an engine which an archive just brought isn't deleted" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try launcher.pickEngine(try fixture.makeArchive("given.zip", .{}));
+    try fixture.settle();
+    const program = launcher.engine().?.program;
+    // The game is in the engine's own folder, which holds no other place that has to stay.
+    const folder = std.fs.path.dirname(program).?;
+    const file = try std.fs.path.join(fixture.program.arena(), &.{ folder, "game.dat" });
+    try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = "" });
+    const id = launcher.installation().?.id;
+    try launcher.library.relocate(id, folder, true);
+    try makeOwn(launcher);
+    try launcher.delete(id);
+    try testing.expect(launcher.deleting != null);
+    try fixture.settle();
+    try fixture.expectNotice(.delete_refused);
+    try testing.expect(std.mem.find(u8, launcher.notice.?.text, program) != null);
+    for ([_][]const u8{ program, file }) |path| try Io.Dir.cwd().access(testing.io, path, .{});
+    try testing.expect(!launcher.library.find(id).?.incomplete);
+}
+
+test "an archive is never added while an installation is copied or deleted, nor the other way round" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const dir = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    try makeOwn(launcher);
+    const id = launcher.installation().?.id;
+    // Its program never answers.
+    const archive = try fixture.makeArchive("given.zip", .{ .holds = true });
+    try launcher.pickEngine(archive);
+    try launcher.delete(id);
+    try launcher.duplicate(fixture.program.folder);
+    try testing.expect(launcher.deleting == null and launcher.copying == null);
+    launcher.checking.?.job.cancel();
+    // Until it has stopped, too.
+    try launcher.delete(id);
+    try testing.expectEqual(null, launcher.deleting);
+    try fixture.settle();
+    try dir.access(testing.io, "game/game.dat", .{});
+
+    try launcher.duplicate(fixture.program.folder);
+    try launcher.pickEngine(archive);
+    try testing.expect(launcher.copying != null and launcher.checking == null);
+    try fixture.settle();
+    try launcher.delete(id);
+    try launcher.pickEngine(archive);
+    try testing.expect(launcher.deleting != null and launcher.checking == null);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "game", .{}));
+    try dir.access(testing.io, "game 2/game.dat", .{});
+}
+
+test "an engine that is downloaded stays when the installation it is for is deleted meanwhile" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    _ = try network.publish(.{});
+    const launcher = &fixture.launcher;
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try makeOwn(launcher);
+    launcher.network = network.network();
+    try launcher.download();
+    try launcher.delete(launcher.installation().?.id);
+    try testing.expect(launcher.getting != null and launcher.deleting != null);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(null, launcher.installation());
+    try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, "game", .{}));
+    try Io.Dir.cwd().access(testing.io, launcher.engine().?.program, .{});
+    try testing.expect(launcher.engine().?.isUsable());
+}
+
+test "nothing is deleted while the game runs, nor when the settings can't tell" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const dir = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    try makeOwn(launcher);
+    const id = launcher.installation().?.id;
+    try fixture.program.hold();
+    try launcher.play();
+    try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
+    try launcher.delete(id);
+    try testing.expectEqual(null, launcher.deleting);
+    try fixture.program.release();
+    try fixture.settle();
+    try dir.access(testing.io, "game/game.dat", .{});
+
+    launcher.settings.unread = error.AccessDenied;
+    try launcher.delete(id);
+    try fixture.settle();
+    try fixture.expectNotice(.delete_unkept);
+    try fixture.expectState(.ready);
+    try dir.access(testing.io, "game/game.dat", .{});
+}
+
+test "an installation that can't be deleted whole stays in the list, and can be deleted later" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const dir = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    try makeOwn(launcher);
+    const id = launcher.installation().?.id;
+    try dir.createDirPath(testing.io, "game/saves");
+    try dir.writeFile(testing.io, .{ .sub_path = "game/saves/save", .data = "" });
+    const saves = try fixture.path("game/saves");
+    const windows = @import("builtin").os.tag == .windows;
+    var held_file: ?Io.File = null;
+    if (windows) {
+        held_file = try stand_in.holdFile(try fixture.path("game/saves/save"));
+    } else if (!try stand_in.setWritable(testing.io, saves, false)) return error.SkipZigTest;
+
+    try launcher.delete(id);
+    try fixture.settle();
+    try fixture.expectNotice(.delete_failed);
+    try testing.expect(std.mem.find(u8, launcher.notice.?.text, "save") != null);
+    try dir.access(testing.io, "game/saves/save", .{});
+    // The game's own file may have gone before or not, and the state tells the truth of it.
+    const whole = if (dir.access(testing.io, "game/game.dat", .{})) |_| true else |_| false;
+    try fixture.restart();
+    try fixture.expectState(if (whole) .ready else .incomplete);
+
+    if (held_file) |file| file.close(testing.io) else _ = try stand_in.setWritable(testing.io, saves, true);
+    try launcher.delete(launcher.installation().?.id);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(null, launcher.installation());
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "game", .{}));
 }
 
 /// Gives the launcher a data folder, an engine and the discs whose texts are `discs`, and waits for the
@@ -2186,4 +2728,123 @@ test "an install that asks for a disc goes on with the answer" {
     try fixture.settle();
     try testing.expectEqualStrings("/discs/two", launcher.installing.?.flow.lines.items[1]);
     try fixture.expectState(.ready);
+}
+
+test "an install, a copy and a deletion never run together" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .make_game, .{ .say = "  game.dat" }, .stay } };
+    try fixture.pickBoth("game");
+    try makeOwn(launcher);
+    const other = try arena.dupe(u8, launcher.installation().?.id);
+    try prepareInstall(fixture, &.{"whole"});
+    try testing.expect(try launcher.canInstall());
+
+    // An install waits for a copy, then for a deletion, and so do the game's settings.
+    const wish: Sheet.Wish = .{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 1 } } };
+    try testing.expect(launcher.canSetGame());
+    try launcher.duplicate(fixture.program.folder);
+    try testing.expect(!launcher.canSetGame());
+    try launcher.setGame(wish);
+    const copied = try arena.dupe(u8, launcher.copying.?.id);
+    try launcher.install();
+    try testing.expect(launcher.copying != null and launcher.checking == null);
+    try fixture.settle();
+    try testing.expectEqualStrings(other, copied);
+    const second = try arena.dupe(u8, launcher.installation().?.id);
+    try launcher.delete(second);
+    try testing.expect(!launcher.canSetGame());
+    try launcher.setGame(wish);
+    try launcher.install();
+    try testing.expect(launcher.deleting != null and launcher.checking == null);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.library.find(second));
+
+    // They wait for an install, from its first look at the folder until it has stopped.
+    try launcher.install();
+    try testing.expect(launcher.checking != null);
+    try launcher.delete(other);
+    try testing.expectEqual(null, launcher.deleting);
+    try waitInstall(fixture);
+    const installed = try arena.dupe(u8, launcher.installation().?.id);
+    const folder = launcher.installing.?.folder;
+    for ([_]bool{ false, true }) |cancels| {
+        if (cancels) launcher.cancelInstall();
+        for ([_][]const u8{ installed, other }) |id| try launcher.delete(id);
+        try launcher.duplicate(fixture.program.folder);
+        try launcher.copyTo(fixture.program.folder);
+        try testing.expect(!launcher.canSetGame());
+        try launcher.setGame(wish);
+        try testing.expect(launcher.deleting == null and launcher.copying == null);
+        // Even for the installation in it, the folder has to stay.
+        const kept = try launcher.keptPlaces(arena, installed);
+        for (kept) |place| {
+            if (std.mem.eql(u8, place, folder)) break;
+        } else return error.TestExpectedKept;
+    }
+    try fixture.settle();
+    try fixture.expectState(.incomplete);
+    try Io.Dir.cwd().access(testing.io, folder, .{});
+    try testing.expectError(error.FileNotFound, Io.Dir.cwd().access(testing.io, try std.fs.path.join(arena, &.{ folder, "game.ini" }), .{}));
+    try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, "game/game.ini", .{}));
+
+    // Once it is over, what it left can go.
+    try launcher.delete(installed);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectError(error.FileNotFound, Io.Dir.cwd().access(testing.io, folder, .{}));
+    try fixture.program.tmp.dir.access(testing.io, "game/game.dat", .{});
+}
+
+test "nothing is installed until what a copy left is deleted" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const dir = fixture.program.tmp.dir;
+    try prepareInstall(fixture, &.{"whole"});
+    try dir.createDirPath(testing.io, "one.partial/unfinished/copy");
+    _ = try leftovers.note(launcher.settings, fixture.program.arena(), try fixture.path("one.partial"));
+    try testing.expect(try launcher.canInstall());
+    try launcher.begin();
+    try testing.expect(launcher.cleaning.items.len > 0);
+    try testing.expect(!try launcher.canInstall());
+    try fixture.settle();
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "one.partial", .{}));
+    try testing.expect(try launcher.canInstall());
+}
+
+test "closing asks first while the files of an installation are deleted" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try makeOwn(launcher);
+    try testing.expectEqual(null, launcher.unfinished());
+    try launcher.delete(launcher.installation().?.id);
+    try testing.expectEqual(.delete, launcher.unfinished().?);
+    launcher.cancelDelete();
+    try testing.expectEqual(null, launcher.unfinished());
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.unfinished());
+}
+
+test "closing asks first while an archive is added" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    // Its program never answers.
+    try launcher.pickEngine(try fixture.makeArchive("given.zip", .{ .holds = true }));
+    for (0..2000) |_| {
+        try launcher.update();
+        if (launcher.checking.?.unpacking) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    } else return error.TestTimedOut;
+    try testing.expectEqual(.archive, launcher.unfinished().?);
+    launcher.cancelImport();
+    try testing.expectEqual(null, launcher.unfinished());
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.unfinished());
 }

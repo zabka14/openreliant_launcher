@@ -32,6 +32,22 @@ pub const Installation = struct {
     /// What the folder was like when the launcher last looked, which the settings don't keep. Null
     /// until it has looked.
     condition: ?Condition = null,
+
+    /// Whether there is a whole game in the folder to copy.
+    pub fn isWhole(installation: Installation) bool {
+        const found = installation.condition orelse return false;
+        return found != .absent and !installation.incomplete;
+    }
+
+    /// Whether the launcher may delete the folder, as far as the list tells: `delete.zig` looks at the
+    /// folder itself. What an install or a delete that stopped left can be any part of the game.
+    pub fn isDeletable(installation: Installation) bool {
+        if (!installation.made) return false;
+        return switch (installation.condition orelse return false) {
+            .writable, .read_only => true,
+            .absent => |found| installation.incomplete and found != .no_folder,
+        };
+    }
 };
 
 /// Every installation. Each is a section of the settings, `[Installation <id>]`. The changes made
@@ -127,8 +143,23 @@ pub const Library = struct {
         return null;
     }
 
+    /// The folders of all the installations but `id`, in `arena`: also those of the entries this version
+    /// doesn't understand.
+    pub fn foldersBut(library: *const Library, arena: Allocator, id: ?[]const u8) Allocator.Error![]const []const u8 {
+        var folders: std.ArrayList([]const u8) = .empty;
+        var ids = library.settings.list(section_kind);
+        while (ids.next()) |other| {
+            if (id) |own| if (std.ascii.eqlIgnoreCase(own, other)) continue;
+            const folder = library.settings.file.get(try Settings.sectionOf(arena, section_kind, other), key.folder) orelse continue;
+            try folders.append(arena, try arena.dupe(u8, folder));
+        }
+        return folders.items;
+    }
+
     pub const New = struct {
         game: *const Game,
+        /// The game's by default. It gets a number where it is taken.
+        name: ?[]const u8 = null,
         folder: []const u8,
         made: bool,
         engine: ?[]const u8,
@@ -142,7 +173,7 @@ pub const Library = struct {
         const file = &library.settings.file;
         if (try library.at(new.game, new.folder)) |there| return library.select(there.id);
         const id = try library.settings.newId(arena, section_kind, new.game.id);
-        const name = try library.newName(new.game.name);
+        const name = try library.newName(new.name orelse new.game.name);
         const section = try Settings.sectionOf(arena, section_kind, id);
         // The folder first: a path the file can't hold then leaves nothing behind.
         try file.set(section, key.folder, new.folder);
@@ -386,6 +417,43 @@ test "an installation has the name the player gives it, and a new one a name of 
     try testing.expectEqualStrings("With mods", again.find("stand-in-1").?.name);
     try testing.expectEqualStrings("Stand-in Game 2", again.find("stand-in-2").?.name);
     try testing.expectEqualStrings("/games/one", again.find("stand-in-1").?.folder);
+}
+
+test "only a folder the launcher made, with something in it, can be deleted" {
+    var installation: Installation = .{ .id = "one", .game = &stand_in.game, .folder = "/games/one", .name = "One", .made = true, .engine = null };
+    // Before the launcher has looked.
+    try testing.expect(!installation.isDeletable() and !installation.isWhole());
+    for ([_]struct { Condition, bool, bool, bool }{
+        .{ .writable, false, true, true },
+        .{ .{ .read_only = error.AccessDenied }, false, true, true },
+        .{ .{ .absent = .{ .missing = "game.dat" } }, false, false, false },
+        .{ .{ .absent = .{ .missing = "game.dat" } }, true, true, false },
+        .{ .{ .absent = .no_folder }, true, false, false },
+        .{ .writable, true, true, false },
+    }) |example| {
+        const condition, const incomplete, const deletable, const whole = example;
+        installation.condition = condition;
+        installation.incomplete = incomplete;
+        installation.made = true;
+        try testing.expectEqual(deletable, installation.isDeletable());
+        try testing.expectEqual(whole, installation.isWhole());
+        installation.made = false;
+        try testing.expect(!installation.isDeletable());
+    }
+}
+
+test "the folders of the other installations are known, even of a game this version doesn't know" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    settings.file.deinit();
+    settings.file = try .parse(testing.allocator, "[Installation other-1]\nGame=other\nFolder=/other\n");
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    for ([_][]const u8{ "/games/one", "/games/two" }) |folder| try library.add(newInstallation(folder));
+    try testing.expectEqualDeep(@as([]const []const u8, &.{ "/other", "/games/two" }), try library.foldersBut(memory.allocator(), "stand-in-1"));
+    try testing.expectEqual(3, (try library.foldersBut(memory.allocator(), null)).len);
 }
 
 test "an installation that moved keeps all but its folder" {

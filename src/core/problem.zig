@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const Refusal = @import("delete.zig").Refusal;
 const engines = @import("engines.zig");
 const Game = @import("game.zig").Game;
 const Failure = @import("install.zig").Failure;
@@ -38,6 +39,12 @@ pub const Problem = union(enum) {
     copy_failed: struct { path: []const u8, err: anyerror },
     /// The folder of a copy that stopped couldn't be removed.
     copy_left: []const u8,
+    /// The folder wasn't deleted, since it isn't one to delete.
+    delete_refused: struct { folder: []const u8, why: Refusal },
+    /// The folder wasn't deleted, or not whole when `touched`, because of this file or folder in it.
+    delete_failed: struct { folder: []const u8, path: []const u8, err: anyerror, touched: bool },
+    /// Nothing was deleted, since the settings can't tell that it started.
+    delete_unkept: anyerror,
     install_failed: Failure,
     /// Nothing was installed, since the settings can't tell that it started.
     install_unkept: anyerror,
@@ -89,6 +96,9 @@ pub const Problem = union(enum) {
             }),
             .copy_failed => |what| strings.fill(arena, texts.copy_failed, .{ .game = game.name, .path = what.path, .reason = strings.reason(what.err) }),
             .copy_left => |folder| strings.fill(arena, texts.copy_left, .{ .game = game.name, .folder = folder }),
+            .delete_refused => |what| strings.fill(arena, texts.delete_refused, .{ .folder = what.folder, .reason = try refusal(arena, game, what.why) }),
+            .delete_failed => |what| strings.fill(arena, if (what.touched) texts.delete_stopped else texts.delete_failed, .{ .folder = what.folder, .path = what.path, .reason = strings.reason(what.err) }),
+            .delete_unkept => |err| strings.fill(arena, texts.delete_unkept, .{ .reason = strings.reason(err) }),
             .install_failed => |failure| installWords(arena, game, failure.why),
             .install_unkept => |err| strings.fill(arena, texts.install_unkept, .{ .reason = strings.reason(err) }),
             .not_opened => |what| strings.fill(arena, texts.not_opened, .{ .what = what.what, .reason = what.why }),
@@ -111,6 +121,19 @@ pub const Problem = union(enum) {
                 .too_old => |version| tooOld(arena, texts.engine_too_old, engine, version),
                 .unstartable => |err| strings.fill(arena, texts.engine_unstartable, .{ .file = engine.name, .reason = strings.reason(err) }),
             },
+        };
+    }
+
+    fn refusal(arena: Allocator, game: *const Game, why: Refusal) Allocator.Error![]const u8 {
+        const texts = strings.refusals;
+        return switch (why) {
+            .not_made => texts.not_made,
+            .root => texts.root,
+            .link => texts.link,
+            .keeps => |place| strings.fill(arena, texts.keeps, .{ .place = place }),
+            .gone => texts.gone,
+            .other => strings.fill(arena, texts.other, .{ .game = game.name }),
+            .unreadable => |err| strings.fill(arena, texts.unreadable, .{ .reason = strings.reason(err) }),
         };
     }
 
@@ -178,6 +201,11 @@ test "a problem says what happened, why, and what to do" {
     try std.testing.expectEqualStrings(
         "Stand-in Engine can't be downloaded: there is no connection to the server. Try again, or choose a copy of Stand-in Engine already on this computer.",
         try offline.words(arena, &stand_in.game),
+    );
+    const kept: Problem = .{ .delete_refused = .{ .folder = "/games", .why = .{ .keeps = "/games/one" } } };
+    try std.testing.expectEqualStrings(
+        "/games wasn't deleted, because it holds /games/one, which has to stay. You can still remove it from the list, which leaves its files alone.",
+        try kept.words(arena, &stand_in.game),
     );
     const cut: Problem = .{ .install_failed = .{ .why = .{ .damaged = .{ .medium = 1, .after = "game.dat" } }, .said = "EndOfImage" } };
     try std.testing.expectEqualStrings(

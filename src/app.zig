@@ -10,7 +10,7 @@ const Launcher = @import("core/launcher.zig").Launcher;
 const dialogs = @import("platform/dialog.zig");
 const open = @import("platform/open.zig");
 const Window = @import("platform/window.zig").Window;
-const closing = @import("screens/closing.zig");
+const confirm = @import("screens/confirm.zig");
 const screens = @import("screens/screens.zig");
 const Screen = screens.Screen;
 const views = @import("screens/view.zig");
@@ -67,9 +67,10 @@ pub const App = struct {
         switch (app.picking) {
             .game_folder => try app.launcher.pickFolder(path),
             .engine_file => try app.launcher.pickEngine(path),
-            .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
+            .game_setting => |setting| try app.launcher.setGame(.{ .set = .{ .setting = setting, .value = .{ .path = path } } }),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
+            .duplicate_folder => try app.launcher.duplicate(path),
             .install_folder => try app.launcher.pickDestination(path),
             .disc => |index| try app.launcher.pickDisc(index, path),
             .install_option => |index| try app.launcher.setOption(index, .{ .path = path }),
@@ -79,9 +80,9 @@ pub const App = struct {
     /// Draws the current screen, then does what it asked for.
     pub fn frame(app: *App) Allocator.Error!void {
         if (app.closing) if (app.launcher.unfinished()) |unfinished| {
-            const answer = closing.draw(app.launcher, unfinished) orelse return;
+            const answer = confirm.closing(app.launcher, unfinished) orelse return;
             app.closing = false;
-            if (answer == .close) app.window.close_asked = true;
+            if (answer == .confirm) app.window.close_asked = true;
             return;
         };
         if (app.screen == .install) try app.launcher.proposeDestination();
@@ -90,6 +91,7 @@ pub const App = struct {
             .launcher = app.launcher,
             .version = app.version,
             .drop = if (dropped) |drop| .{ .x = drop.x, .y = drop.y } else null,
+            .machine = .{ .sizes = app.window.display().sizes, .hdr = app.window.display().hdr },
         };
         app.screens.draw(app.screen, &view);
         if (view.go) |screen| {
@@ -98,7 +100,7 @@ pub const App = struct {
             if (screen == .install) try app.launcher.refreshDestination();
             app.screen = screen;
         }
-        if (view.set) |change| try app.launcher.setGame(change.setting.*, change.value);
+        if (view.set) |wish| try app.launcher.setGame(wish);
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
         if (view.cancel_download) app.launcher.cancelDownload();
@@ -113,10 +115,12 @@ pub const App = struct {
         if (view.install) try app.launcher.install();
         if (view.add_from_destination) try app.launcher.addFromDestination();
         if (view.cancel_copy) app.launcher.cancelCopy();
+        if (view.cancel_delete) app.launcher.cancelDelete();
         // An open dialog may be for the installation shown, so that one stays.
         if (!app.dialog.isOpen()) {
             if (view.select) |id| try app.launcher.select(id);
             if (view.remove) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
+            if (view.delete) if (app.launcher.installation()) |installation| try app.launcher.delete(installation.id);
         }
         if (view.rename) |name| if (app.launcher.installation()) |installation| try app.launcher.rename(installation.id, name);
         if (view.open) |what| {
