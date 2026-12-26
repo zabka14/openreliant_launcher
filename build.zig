@@ -17,16 +17,17 @@ pub fn build(b: *std.Build) void {
         std.mem.trimEnd(u8, b.run(&.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" }), "\n")
     else
         null;
+    // SDL's own code isn't checked for undefined behaviour, and neither is Dear ImGui's. The check
+    // would stop the launcher on a display without fullscreen sizes, where SDL copies 0 bytes from null.
     const sdl_dependency = if (macos_sdk) |sdk| b.dependency("sdl", .{
         .target = target,
         .optimize = optimize,
+        .sanitize_c = .off,
         .system_include_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/include" })),
         .system_framework_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "System/Library/Frameworks" })),
         .library_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/lib" })),
-    }) else b.dependency("sdl", .{ .target = target, .optimize = optimize });
+    }) else b.dependency("sdl", .{ .target = target, .optimize = optimize, .sanitize_c = .off });
     const sdl_library = sdl_dependency.artifact("SDL3");
-    // It gives the licences of all the code in SDL.
-    installNotice(b, sdl_dependency.path("LICENSE.txt"), "LICENSE-sdl.txt");
 
     // Dear ImGui draws the whole interface.
     const interface = interfaceLibrary(b, target, sdl_library);
@@ -57,7 +58,8 @@ pub fn build(b: *std.Build) void {
     launcher.addOptions("build_options", build_options);
     if (macos_sdk) |sdk| addMacosSdk(b, launcher, sdk);
     addFonts(b, launcher);
-    installNotice(b, b.dependency("plex_sans", .{}).path("LICENSE.txt"), "LICENSE-ibm-plex.txt");
+    const notices = addNotices(b, target, sdl_dependency);
+    launcher.addImport("notices", notices);
 
     const exe = b.addExecutable(.{ .name = program, .root_module = launcher });
     if (target.result.os.tag == .windows) {
@@ -91,6 +93,7 @@ pub fn build(b: *std.Build) void {
     tested.addOptions("stand_in_program", test_options);
     if (macos_sdk) |sdk| addMacosSdk(b, tested, sdk);
     addFonts(b, tested);
+    tested.addImport("notices", notices);
 
     const tests = b.addTest(.{ .root_module = tested });
     const run_tests = b.addRunArtifact(tests);
@@ -175,8 +178,6 @@ fn interfaceLibrary(b: *std.Build, target: std.Build.ResolvedTarget, sdl_library
         .files = &.{ "dcimgui.cpp", "backends/dcimgui_impl_sdl3.cpp", "backends/dcimgui_impl_sdlrenderer3.cpp" },
         .flags = flags,
     });
-    installNotice(b, imgui.path("LICENSE.txt"), "LICENSE-imgui.txt");
-    installNotice(b, bindings.path("LICENSE.txt"), "LICENSE-dear-bindings.txt");
     return library;
 }
 
@@ -195,7 +196,33 @@ fn addFonts(b: *std.Build, module: *std.Build.Module) void {
     }
 }
 
-/// Puts a library's licence beside the program, which it has to go with.
-fn installNotice(b: *std.Build, file: std.Build.LazyPath, name: []const u8) void {
-    b.getInstallStep().dependOn(&b.addInstallFile(file, name).step);
+/// The licence of each library and font in the program, and of the launcher itself. A library that is
+/// added has a line here: its licence then goes beside the program, which it has to go with, and in
+/// it, for the screen about the launcher.
+fn addNotices(b: *std.Build, target: std.Build.ResolvedTarget, sdl: *std.Build.Dependency) *std.Build.Module {
+    const zig_lib: std.Build.LazyPath = .zig_lib;
+    const all = [_]struct { name: []const u8, id: ?[]const u8, file: std.Build.LazyPath, used: bool = true }{
+        // Its file goes beside the program already.
+        .{ .name = "OpenReliant Launcher", .id = null, .file = b.path("LICENSE") },
+        // It gives the licences of all the code in SDL.
+        .{ .name = "SDL", .id = "sdl", .file = sdl.path("LICENSE.txt") },
+        .{ .name = "Dear ImGui", .id = "imgui", .file = b.dependency("imgui", .{}).path("LICENSE.txt") },
+        .{ .name = "Dear Bindings", .id = "dear-bindings", .file = b.dependency("dear_bindings", .{}).path("LICENSE.txt") },
+        .{ .name = "IBM Plex Sans", .id = "ibm-plex", .file = b.dependency("plex_sans", .{}).path("LICENSE.txt") },
+        // Zig's own is beside its folder of sources, and some systems package it without.
+        .{ .name = "Zig", .id = "zig", .file = b.path("src/notices/zig.txt") },
+        // What Zig links in for Dear ImGui, and in each program for Windows.
+        .{ .name = "LLVM's C++ library", .id = "libcxx", .file = zig_lib.path(b, "libcxx/LICENSE.TXT") },
+        .{ .name = "MinGW-w64", .id = "mingw-w64", .file = zig_lib.path(b, "libc/mingw/COPYING"), .used = target.result.os.tag == .windows },
+    };
+    const files = b.addWriteFiles();
+    var list: []const u8 = "pub const Notice = struct { name: []const u8, text: []const u8 };\npub const all = [_]Notice{\n";
+    for (all) |notice| {
+        if (!notice.used) continue;
+        const copy = b.fmt("{s}.txt", .{notice.id orelse "launcher"});
+        _ = files.addCopyFile(notice.file, copy);
+        list = b.fmt("{s}    .{{ .name = \"{s}\", .text = @embedFile(\"{s}\") }},\n", .{ list, notice.name, copy });
+        if (notice.id) |id| b.getInstallStep().dependOn(&b.addInstallFile(notice.file, b.fmt("LICENSE-{s}.txt", .{id})).step);
+    }
+    return b.createModule(.{ .root_source_file = files.add("notices.zig", b.fmt("{s}}};\n", .{list})) });
 }

@@ -17,16 +17,12 @@ const Screen = screens.Screen;
 const views = @import("screens/view.zig");
 const gui = @import("ui/gui.zig");
 
-/// What the window does when the game starts.
-pub const WhilePlaying = enum { stay, minimize, close };
-
 pub const App = struct {
     launcher: *Launcher,
     window: *Window,
     /// Null when the launcher has no data folder to itself.
     instance: ?*Instance = null,
     version: []const u8,
-    while_playing: WhilePlaying = .minimize,
     dialog: dialogs.Dialog,
     /// What the open dialog is for.
     picking: views.Pick.What = .game_folder,
@@ -55,15 +51,15 @@ pub const App = struct {
         }
         app.asked = asks;
         if (app.launcher.takeTurn()) |turn| switch (turn) {
-            .started => switch (app.while_playing) {
+            .started => switch (app.launcher.preferences().while_playing) {
                 .stay => {},
                 .minimize => app.window.stepAside(),
-                // Changes to the mods wait for an answer when the player is back.
-                .close => if (app.launcher.askClose()) {
-                    app.window.close_asked = true;
-                } else app.window.stepAside(),
+                .close => app.window.goAway(),
             },
-            .ended => app.window.comeBack(),
+            // The player who opened the launcher again meanwhile has its window back, and keeps it.
+            .ended => if (app.window.away and app.launcher.notice == null) {
+                app.window.close_asked = true;
+            } else app.window.comeBack(),
         };
         if (app.instance) |instance| if (instance.called()) app.window.show();
         // Mods come and go in the system's own windows.
@@ -125,7 +121,7 @@ pub const App = struct {
             .machine = .{ .sizes = app.window.display().sizes, .hdr = app.window.display().hdr },
         };
         if (app.screen == .mods) view.picture = app.modPicture();
-        app.screens.draw(app.screen, &view);
+        app.screens.draw(if (app.launcher.starting != null) .starting else app.screen, &view);
         if (view.go) |screen| {
             // The file may have changed since the launcher read it.
             if (screen == .settings) try app.launcher.readGameSettings();
@@ -139,7 +135,11 @@ pub const App = struct {
             if (app.launcher.close_agreed) app.window.close_asked = true;
         }
         if (view.set) |wish| try app.launcher.setGame(wish);
+        if (view.set_preference) |change| try app.launcher.setPreference(change.name, change.value);
         if (view.play) try app.launcher.play();
+        if (view.start_now) try app.launcher.startNow();
+        if (view.cancel_start) app.launcher.cancelStart();
+        if (view.look_for_launcher) try app.launcher.lookForLauncher();
         if (view.download) try app.launcher.download();
         if (view.update_engine) try app.launcher.updateEngine();
         if (view.look_for_updates) try app.launcher.lookForUpdates();

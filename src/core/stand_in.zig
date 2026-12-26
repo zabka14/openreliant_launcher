@@ -103,6 +103,13 @@ pub const Program = struct {
     }
 };
 
+/// Puts a file that holds `text` in the place of `name`, which a job may be reading. It is written under
+/// another name first, so that the job never reads a part of each.
+pub fn replaceFile(folder: Io.Dir, name: []const u8, text: []const u8) !void {
+    try folder.writeFile(testing.io, .{ .sub_path = "next", .data = text });
+    try folder.rename("next", folder, name, testing.io);
+}
+
 /// Drives to put the stand-in game's discs in, each a folder of a temporary one.
 pub const Drives = struct {
     memory: std.heap.ArenaAllocator,
@@ -128,10 +135,8 @@ pub const Drives = struct {
     /// Puts in the drive `name` a disc whose text is `text`, a key of `disc_texts`, in place of the one
     /// it holds.
     pub fn insert(all: *Drives, name: []const u8, text: []const u8) !void {
-        try all.tmp.dir.writeFile(testing.io, .{ .sub_path = "next", .data = text });
         try all.tmp.dir.createDirPath(testing.io, name);
-        const file = try std.fs.path.join(all.memory.allocator(), &.{ name, disc_file });
-        try all.tmp.dir.rename("next", all.tmp.dir, file, testing.io);
+        try replaceFile(all.tmp.dir, try std.fs.path.join(all.memory.allocator(), &.{ name, disc_file }), text);
     }
 
     pub fn eject(all: *Drives, name: []const u8) !void {
