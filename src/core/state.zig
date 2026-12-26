@@ -45,7 +45,7 @@ pub const State = union(enum) {
     /// What the player can do, the first being what the state asks for.
     pub fn actions(state: State) []const Action {
         return switch (state) {
-            .ready => &.{ .play, .open_folder },
+            .ready => &.{ .play, .change_settings, .open_folder },
             // Installing again and deleting come with issues #6 and #7.
             .incomplete => &.{ .open_folder, .remove },
             .not_found => |found| switch (found) {
@@ -59,6 +59,13 @@ pub const State = union(enum) {
 
     pub fn allows(state: State, action: Action) bool {
         return std.mem.findScalar(Action, state.actions(), action) != null;
+    }
+
+    /// The state in a word or two, for a list.
+    pub fn label(state: State) []const u8 {
+        return switch (state) {
+            inline else => |_, which| @field(strings.state_labels, @tagName(which)),
+        };
     }
 
     /// The state in words, for the player: why the installation is in it, and what to do.
@@ -92,6 +99,8 @@ pub const State = union(enum) {
 /// What the player can do with an installation.
 pub const Action = enum {
     play,
+    /// Change the game's own settings.
+    change_settings,
     /// Say which folder the game is in now.
     locate,
     /// Copy the game into a folder that can be written to.
@@ -147,7 +156,7 @@ test "the state follows from the folder, the mark and the engine" {
 
 test "each state offers what fits it" {
     for ([_]struct { State, []const Action }{
-        .{ .ready, &.{ .play, .open_folder } },
+        .{ .ready, &.{ .play, .change_settings, .open_folder } },
         .{ .incomplete, &.{ .open_folder, .remove } },
         .{ .{ .not_found = .no_folder }, &.{ .locate, .remove } },
         .{ .{ .not_writable = error.AccessDenied }, &.{ .copy, .play, .open_folder } },

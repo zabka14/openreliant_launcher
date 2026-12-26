@@ -120,7 +120,7 @@ pub const Versions = struct {
 
     fn drawActions(view: *View) void {
         const launcher = view.launcher;
-        if (widgets.button(strings.versions.back, .{})) view.go = .home;
+        if (widgets.button(strings.common.back, .{})) view.go = .home;
         if (launcher.versionBefore()) |before| {
             const words = gui.fill(strings.versions.go_back, .{ .version = gui.print("{f}", .{before.version}) });
             if (widgets.button(words, .{ .enabled = launcher.canChangeEngines() })) view.go_back = true;
@@ -134,6 +134,9 @@ pub const Versions = struct {
                 if (widgets.button(gui.fill(words, .{ .version = version }), .{ .enabled = launcher.canUpdate() })) view.update_engine = true;
             }
         }
+        if (launcher.offer()) |offer| if (offer.release.pageOf(launcher.game.engine)) |page| {
+            if (widgets.button(strings.update.page, .{})) view.open = .{ .page = page };
+        };
         if (launcher.canLook()) {
             if (widgets.button(strings.versions.check, .{})) view.look_for_updates = true;
         }

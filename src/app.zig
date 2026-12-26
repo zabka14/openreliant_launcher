@@ -55,6 +55,7 @@ pub const App = struct {
         switch (app.picking) {
             .game_folder => try app.launcher.pickFolder(path),
             .engine_program => try app.launcher.pickEngine(path),
+            .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
         }
@@ -64,7 +65,12 @@ pub const App = struct {
     pub fn frame(app: *App) Allocator.Error!void {
         var view: views.View = .{ .launcher = app.launcher, .version = app.version };
         app.screens.draw(app.screen, &view);
-        if (view.go) |screen| app.screen = screen;
+        if (view.go) |screen| {
+            // The file may have changed since the launcher read it.
+            if (screen == .settings) try app.launcher.readGameSettings();
+            app.screen = screen;
+        }
+        if (view.set) |change| try app.launcher.setGame(change.setting.*, change.value);
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
         if (view.update_engine) try app.launcher.updateEngine();
@@ -76,7 +82,11 @@ pub const App = struct {
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.cancel_copy) app.launcher.cancelCopy();
         // An open dialog may be for the installation shown, so that one stays.
-        if (view.remove and !app.dialog.isOpen()) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
+        if (!app.dialog.isOpen()) {
+            if (view.select) |id| try app.launcher.select(id);
+            if (view.remove) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
+        }
+        if (view.rename) |name| if (app.launcher.installation()) |installation| try app.launcher.rename(installation.id, name);
         if (view.open) |what| {
             const arena = gui.frameArena();
             // A copy, since it may be the notice's, which the report takes the place of.

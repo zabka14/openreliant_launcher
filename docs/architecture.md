@@ -30,7 +30,11 @@ the network through the `std.Io` it is given.
 - **A screen** is a file in `src/screens/` and a line in `Screens` (`src/screens/screens.zig`). It is
   a struct that keeps its state between frames, with a `draw` that takes a `View`: what the program
   gives a screen, and where a screen asks for what it can't do itself, such as opening another one.
+- **A way to add an installation** is a field of `Add` (`src/screens/add.zig`), with its words and what
+  it asks for. Every screen that offers the ways has its button then.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
+- **A setting of a game** is a line in the list its description gives, with the section and the key the
+  game's file has it under. The settings screen draws it as it is.
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
@@ -46,12 +50,16 @@ game while it runs, and the last problem. The screens show it. `App.update` lets
 jobs sent at each frame, and while the window is minimised.
 
 `src/core/game.zig` says what the launcher asks of a game: its name, its engine, whether a folder
-holds it, and what the engine is given to play it. `src/games/` answers for each game.
+holds it, what the engine is given to play it, and the settings the player can change. `src/games/`
+answers for each game.
 
 | File | Holds |
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
+| `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
+| `src/core/profile.zig` | The form of that file, with the game's own rules |
+| `src/core/field.zig` | Something the player can set, as data |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
@@ -77,10 +85,32 @@ answers anything else, or a version older than the oldest the launcher drives.
 Nothing is changed in the folder the player picks. When it doesn't hold the game and a folder
 directly in it does, the launcher takes that one.
 
+## The installation shown
+
+`Launcher.installation` is the one place that says which installation is selected. Play, and each
+screen about an installation, asks it at every frame. `Launcher.select` makes it another one, and
+`Launcher.shownChanged` runs each time it is another one or in another folder: what the launcher keeps
+about the installation shown is read again there.
+
+The selection stays while the game runs, and while a folder, an engine or a copy is worked on, since
+those are about the installation shown. A download lets the player go on: its engine goes to the
+installation that was shown when it started.
+
+At the start, the launcher shows the installation played last: the last one whose game Play started.
+Before any was played, or once that one is off the list, it shows the one shown last.
+
+The home screen shows the installation and its Play button. "Change" opens the list
+(`src/screens/library.zig`), which gives each installation's name, folder and state. Under the one
+selected are its buttons: rename it, open its folder, and take it off the list. What its state asks for,
+such as finding a folder again, is on the home screen.
+
+A new installation is named after its game, with a number where that name is taken. The player can give
+two installations the same name: the folder tells them apart.
+
 ## Downloading the engine
 
-When it opens without an engine, and the player lets it go on the network, the launcher downloads the latest release for its system and
-architecture. The player can go on meanwhile, cancel it, or pick a program that is already on the
+When it opens without an engine, and the player lets it go on the network, the launcher downloads the
+latest release for its system and architecture. The player can go on meanwhile, cancel it, or pick a program that is already on the
 machine, which stops the download. Without a network the launcher says so, and that choice stays.
 
 An engine's description names its repository on GitHub, and the launcher takes no file from
@@ -165,8 +195,8 @@ has no files for this computer yet, the player can have it asked again.
 A release that has no files for this computer yet isn't offered for a managed engine.
 
 The notes come from the network. `releases.readable` makes plain text of them, of 4000 bytes at most,
-without links, and the button to the release's page opens it only in the repository declared for the
-engine.
+without links. The versions screen has a button to the release's page, which opens it only in the
+repository declared for the engine.
 
 ### Installing it
 
@@ -218,6 +248,37 @@ A log older than the run is left out. The home screen then has a button that ope
 that opens the page to report a problem, both from the engine's description. Nothing outside the
 launcher opens without a click.
 
+## The game's settings
+
+A game keeps its settings in a file of its folder, which its description names together with the
+settings to offer. The launcher has no copy of them: it shows what the file of the installation
+holds, and writes each change there as the player makes it.
+
+- The file is read again when another installation is shown or the one shown moves, when the player
+  opens the settings screen, when the game ends, and before each change, so that a change made
+  elsewhere in the meantime stays.
+- A change writes the lines of the keys that changed, and nothing at all when the setting has that
+  value already. The rest of the file stays byte for byte.
+- It is written whole to a temporary file beside it, which then takes its place. A file that isn't
+  there is made at the first change. A file that is there but can't be read is never written.
+- Settings are offered for an installation that is ready to play, so that no file is made in a folder
+  that doesn't hold the game any more.
+- Nothing is written while the game runs, since the game writes the whole file as it ends. The screen
+  then shows the settings without letting the player change them. The launcher doesn't know of a game
+  started without it, as said above, and a change made during that game is lost when it ends.
+
+`src/core/profile.zig` follows OpenReliant's reader of such files, whose rules differ from those of
+`launcher.ini` (`src/core/ini.zig`): there are no comments, a byte order mark hides the first section,
+only the first section of a name and the first line of a key count, a value can stand between quotes,
+and a new file has Windows' line endings. A key the launcher writes looks as if the game had written
+it.
+
+A setting is a `Field` (`src/core/field.zig`) with its place in the file. A field has an id, a group, a
+label, an explanation, and a kind: a switch, a choice, a range, a text or a path. `Form`
+(`src/ui/form.zig`) draws any list of fields and tells what the player did. A slider or a text counts as
+one change, once the player lets go of it. The form knows nothing of a file or a game, so that other
+options can use it.
+
 ## One launcher at a time
 
 The launcher holds `launcher.lock` in its data folder while it runs. Launchers with different data
@@ -239,7 +300,7 @@ line that fits:
 | Incomplete | An install into the folder didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
-| Ready | | Play, open the folder |
+| Ready | | Play, change the settings, open the folder |
 
 `Launcher.state` is null until the job has looked at what decides it, and Play waits for that. When the
 folder of an install that stopped lacks files, the installation is incomplete, not lost.
@@ -317,6 +378,8 @@ the user (`src/platform/user_folder.zig`).
 | `cache/<engine>-releases.json` | GitHub's last answer about the engine's latest release. With pre-releases, `cache/<engine>-prereleases.json` |
 | `games/` | Named for later, and not made yet |
 
+The launcher also writes the game's settings file, in the game's folder.
+
 `src/core/settings.zig` reads `launcher.ini` and writes it, through a temporary file that then takes
 its place. `src/core/ini.zig` changes the lines of the keys that change and leaves the others as they
 are, so that a version of the launcher keeps the keys it doesn't know. A file that is there but can't
@@ -326,7 +389,7 @@ The settings have these sections:
 
 | Section | Keys |
 |---|---|
-| `[Launcher]` | `Installation`: the id of the installation shown. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
+| `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
 | `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |

@@ -11,6 +11,7 @@ const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const progress = @import("progress.zig");
+const Add = @import("add.zig").Add;
 const view_file = @import("view.zig");
 const View = view_file.View;
 
@@ -88,8 +89,10 @@ pub const Home = struct {
         // Without an installation, or before the launcher has looked at it, Play waits.
         const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
         for (actions, 0..) |action, index| {
+            if (action == .change_settings and launcher.game.settings == null) continue;
             const words = switch (action) {
                 .play => strings.common.play,
+                .change_settings => strings.actions.change_settings,
                 .locate => strings.actions.locate,
                 .copy => strings.actions.copy,
                 .download_engine => gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name }),
@@ -100,7 +103,7 @@ pub const Home = struct {
             const enabled = switch (action) {
                 .play => launcher.canPlay(),
                 .download_engine => launcher.canDownload(),
-                .open_folder => true,
+                .open_folder, .change_settings => true,
                 .locate, .copy, .choose_engine, .remove => launcher.canPick(),
             };
             // An update stands next to Play.
@@ -111,6 +114,7 @@ pub const Home = struct {
             const folder = if (launcher.installation()) |installed| installed.folder else null;
             switch (action) {
                 .play => view.play = true,
+                .change_settings => view.go = .settings,
                 .locate => view.pick = .{ .what = .moved_folder, .kind = .folder, .start = if (folder) |path| std.fs.path.dirname(path) else null },
                 .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
                 .download_engine => view.download = true,
@@ -133,17 +137,13 @@ pub const Home = struct {
         const offer = launcher.offer() orelse return;
         // The download has its own line.
         if (launcher.getting != null) return;
+        const words = switch (offer.kind) {
+            .update => strings.update.install,
+            .left => strings.update.install_left,
+            .external => return,
+        };
         const version = gui.print("{f}", .{offer.release.version});
-        switch (offer.kind) {
-            .update, .left => {
-                const words = if (offer.kind == .left) strings.update.install_left else strings.update.install;
-                if (widgets.button(gui.fill(words, .{ .version = version }), .{ .enabled = launcher.canUpdate() })) view.update_engine = true;
-            },
-            .external => {},
-        }
-        if (offer.release.pageOf(launcher.game.engine)) |page| {
-            if (widgets.button(strings.update.page, .{})) view.open = .{ .page = page };
-        }
+        if (widgets.button(gui.fill(words, .{ .version = version }), .{ .enabled = launcher.canUpdate() })) view.update_engine = true;
     }
 
     /// A newer engine, and what it changes.
@@ -174,17 +174,18 @@ pub const Home = struct {
     fn drawChoices(view: *View) void {
         const launcher = view.launcher;
         const installation = launcher.installation();
+        // A name tells something once there are several, or once the player gave one.
+        const named = if (installation) |installed| launcher.library.items.items.len > 1 or !std.mem.eql(u8, installed.name, launcher.game.name) else false;
         if (widgets.choice(.{
-            .label = strings.home.folder,
-            .value = if (installation) |installed| installed.folder else null,
+            .label = if (named) strings.home.installation else strings.home.folder,
+            .value = if (installation) |installed| if (named) installed.name else installed.folder else null,
             .none = strings.home.none,
+            .detail = if (named) installation.?.folder else null,
             .button = if (installation == null) strings.common.choose else strings.common.change,
-            .enabled = launcher.canPick(),
-        })) view.pick = .{
-            .what = .game_folder,
-            .kind = .folder,
-            .start = if (installation) |installed| installed.folder else null,
-        };
+            .enabled = installation != null or launcher.canPick(),
+        })) {
+            if (installation == null) Add.folder.ask(view) else view.go = .library;
+        }
         const engine = launcher.engine();
         if (widgets.choice(.{
             .label = launcher.game.engine.name,
@@ -199,16 +200,22 @@ pub const Home = struct {
 
     /// Where the player is, when nothing went wrong.
     fn situation(launcher: *const Launcher) []const u8 {
-        const game = launcher.game.name;
-        if (launcher.gameRuns()) return gui.fill(strings.home.playing, .{ .game = game });
-        if (launcher.copying) |copying| {
-            if (copying.job.isCanceled()) return strings.home.stopping;
-            return gui.fill(strings.home.copying, .{ .game = game, .folder = copying.parent });
-        }
-        if (launcher.checking != null) return strings.home.checking;
-        const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = game });
+        if (busy(launcher)) |words| return words;
+        const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = launcher.game.name });
         const state = launcher.state() orelse return strings.home.checking;
         if ((state == .no_engine or state == .ready) and launcher.getting != null) return strings.home.getting;
         return state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory");
     }
 };
+
+/// What the launcher waits for the end of, which holds back most of what the player can do. Null when
+/// it waits for nothing.
+pub fn busy(launcher: *const Launcher) ?[]const u8 {
+    const game = launcher.game.name;
+    if (launcher.gameRuns()) return gui.fill(strings.home.playing, .{ .game = game });
+    if (launcher.copying) |copying| {
+        if (copying.job.isCanceled()) return strings.home.stopping;
+        return gui.fill(strings.home.copying, .{ .game = game, .folder = copying.parent });
+    }
+    return if (launcher.checking != null) strings.home.checking else null;
+}

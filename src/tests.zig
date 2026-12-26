@@ -17,6 +17,9 @@ test {
     _ = @import("core/data_folder.zig");
     _ = @import("core/disk.zig");
     _ = @import("core/engines.zig");
+    _ = @import("core/field.zig");
+    _ = @import("core/game.zig");
+    _ = @import("core/game_settings.zig");
     _ = @import("core/download.zig");
     _ = @import("core/fetch.zig");
     _ = @import("core/stand_in_network.zig");
@@ -37,6 +40,7 @@ test {
     _ = @import("core/launcher.zig");
     _ = @import("core/paths.zig");
     _ = @import("core/process.zig");
+    _ = @import("core/profile.zig");
     _ = @import("core/stand_in.zig");
     _ = @import("core/state.zig");
     _ = @import("core/stand_in_program.zig");
@@ -48,14 +52,19 @@ test {
     _ = @import("platform/open.zig");
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
+    _ = @import("screens/add.zig");
     _ = @import("screens/home.zig");
+    _ = @import("screens/library.zig");
     _ = @import("screens/screens.zig");
+    _ = @import("screens/settings.zig");
     _ = @import("screens/view.zig");
     _ = @import("screens/progress.zig");
     _ = @import("screens/versions.zig");
     _ = @import("ui/fonts.zig");
+    _ = @import("ui/form.zig");
     _ = @import("ui/gui.zig");
     _ = @import("ui/layout.zig");
+    _ = @import("ui/list.zig");
     _ = @import("ui/page.zig");
     _ = @import("ui/theme.zig");
     _ = @import("ui/widgets.zig");

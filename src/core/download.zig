@@ -140,7 +140,8 @@ const Fixture = struct {
         fixture.* = .{ .tmp = testing.tmpDir(.{}), .network = .init(), .job = undefined, .store = undefined };
         errdefer fixture.tmp.cleanup();
         errdefer fixture.network.deinit();
-        const data = try std.fs.path.join(fixture.network.arena(), &.{ ".zig-cache", "tmp", &fixture.tmp.sub_path });
+        // A full path, as the program gives: an engine is started from its own folder.
+        const data = try fixture.tmp.dir.realPathFileAlloc(testing.io, ".", fixture.network.arena());
         fixture.store = try .in(.{ .path = data }, fixture.network.arena());
         fixture.job = try .create(testing.allocator, testing.io, null);
         return fixture;

@@ -8,6 +8,8 @@ const View = @import("view.zig").View;
 pub const Screens = struct {
     home: @import("home.zig").Home = .{},
     versions: @import("versions.zig").Versions = .{},
+    settings: @import("settings.zig").Settings = .{},
+    library: @import("library.zig").Library = .{},
 
     pub fn draw(screens: *Screens, screen: Screen, view: *View) void {
         switch (screen) {

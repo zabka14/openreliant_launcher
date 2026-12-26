@@ -37,7 +37,10 @@ pub const common = struct {
     pub const choose = "Choose";
     pub const change = "Change";
     pub const cancel = "Cancel";
+    pub const save = "Save";
+    pub const back = "Back";
     pub const version = "Version {version}";
+    pub const none = "None";
 };
 
 /// The home screen, `src/screens/home.zig`.
@@ -46,6 +49,7 @@ pub const home = struct {
     pub const checking = "Checking...";
     pub const playing = "{game} is running.";
     pub const folder = "Game folder";
+    pub const installation = "Installation";
     pub const none = "None yet";
     pub const getting = "You can play as soon as the download is over.";
     pub const cancel_download = "Cancel download";
@@ -90,12 +94,36 @@ pub const versions = struct {
     pub const checking = "Looking for a newer version...";
     pub const check_failed = "Newer versions can't be looked for: {reason}.";
     pub const latest = "No newer version is out.";
-    pub const back = "Back";
     pub const removing = "Removing...";
     pub const confirm = "{engine} {version} is in use. Without it, {game} is played with version {next}.";
     pub const confirm_last = "{engine} {version} is in use. Without it, {game} can't be played until you get another version.";
     pub const remove_anyway = "Remove anyway";
     pub const keep = "Keep it";
+};
+
+/// The screen of the game's settings, `src/screens/settings.zig`.
+pub const settings = struct {
+    pub const title = "Settings";
+    pub const about = "Saved as you change them, for {game} in {folder}.";
+    pub const playing = "{game} is running, and saves its settings as it ends. Change them after that.";
+    pub const no_game = "Choose the folder {game} is installed in first.";
+};
+
+/// The screen of the installations, `src/screens/library.zig`.
+pub const library = struct {
+    pub const title = "Installations";
+    pub const about = "Play and the other screens use the one you pick.";
+    pub const add_folder = "Add installed game";
+    pub const rename = "Rename";
+};
+
+/// The states of an installation in a word or two, for a list of them.
+pub const state_labels = struct {
+    pub const ready = "Ready";
+    pub const incomplete = "Incomplete";
+    pub const not_found = "Not found";
+    pub const not_writable = "Not writable";
+    pub const no_engine = "No engine";
 };
 
 /// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
@@ -113,6 +141,7 @@ pub const states = struct {
 
 /// What the player can do with an installation, on buttons.
 pub const actions = struct {
+    pub const change_settings = "Settings";
     pub const locate = "Find it";
     pub const copy = "Copy elsewhere";
     pub const download_engine = "Download {engine}";
@@ -140,6 +169,8 @@ pub const problems = struct {
     pub const game_failed_why = "{game} stopped with an error: {reason}";
     pub const not_opened = "{what} can't be opened: {reason}.";
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
+    pub const game_settings_unread = "{file} can't be read: {reason}. The settings can't be changed.";
+    pub const game_settings_not_kept = "The change wasn't saved, because {file} can't be written: {reason}.";
     pub const already_listed = "{folder} is another installation in the list. Choose the folder this one is in now, or remove it from the list.";
     pub const no_room = "The disk of {folder} doesn't have enough room: the copy needs {needed}, and {free} is free. Choose a folder on another disk.";
     pub const copy_failed = "{game} wasn't copied, because of {path}: {reason}.";
