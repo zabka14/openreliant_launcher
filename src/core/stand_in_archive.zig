@@ -82,6 +82,13 @@ fn zip(arena: Allocator, entries: []const Entry) ![]u8 {
 fn compress(arena: Allocator, container: flate.Container, data: []const u8) ![]u8 {
     var out: std.Io.Writer.Allocating = try .initCapacity(arena, 64);
     const window = try arena.alloc(u8, flate.max_window_len);
+    // Compressing the stand-in's program takes seconds, so one that large is only stored.
+    if (data.len > 1024 * 1024) {
+        var storer: flate.Compress.Raw = try .init(&out.writer, window, container);
+        try storer.writer.writeAll(data);
+        try storer.finish();
+        return out.written();
+    }
     var compressor: flate.Compress = try .init(&out.writer, window, container, .fastest);
     try compressor.writer.writeAll(data);
     try compressor.finish();
