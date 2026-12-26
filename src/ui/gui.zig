@@ -45,6 +45,11 @@ pub fn z(value: []const u8) [:0]const u8 {
     return frameArena().dupeSentinel(u8, value, 0) catch @panic("out of memory");
 }
 
+/// Puts `text` on the system's clipboard.
+pub fn copy(text: [:0]const u8) void {
+    c.ImGui_SetClipboardText(text);
+}
+
 test z {
     defer newFrame();
     try std.testing.expectEqualStrings("Play", std.mem.span(z("Play").ptr));

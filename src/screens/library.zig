@@ -7,6 +7,7 @@ const c = @import("c");
 const Installation = @import("../core/library.zig").Installation;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
+const form = @import("../ui/form.zig");
 const list = @import("../ui/list.zig");
 const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
@@ -14,11 +15,13 @@ const widgets = @import("../ui/widgets.zig");
 const add = @import("add.zig");
 const confirm = @import("confirm.zig");
 const home = @import("home.zig");
+const pin = @import("pin.zig");
 const View = @import("view.zig").View;
 
 pub const Library = struct {
     /// The name being changed, of the installation shown.
     renaming: ?list.NameField = null,
+    version: form.Form = .{},
     /// Whether the player is asked to confirm that the files of the installation shown are deleted.
     confirming: bool = false,
     /// Whether that question was drawn at the last frame.
@@ -100,6 +103,16 @@ pub const Library = struct {
         }
     }
 
+    /// Whether the installation shown follows updates or stays on a version.
+    fn drawVersion(screen: *Library, view: *View) void {
+        const row = pin.row(view.launcher, .shown, "") orelse return;
+        const event = screen.version.draw(&.{row}) orelse return;
+        switch (pin.chosen(event.what.changed.choice)) {
+            .follow => view.manage_engine = true,
+            .stay => |version| view.stay_on = version,
+        }
+    }
+
     /// What the player can do with the installation shown, under its row. What its state asks for is
     /// on the home screen.
     fn drawActions(screen: *Library, view: *View, installation: Installation) void {
@@ -107,6 +120,7 @@ pub const Library = struct {
         c.ImGui_Dummy(.{ .x = 0, .y = 0 });
         c.ImGui_IndentEx(gui.px(14));
         defer c.ImGui_UnindentEx(gui.px(14));
+        if (screen.renaming == null and !screen.confirming) screen.drawVersion(view);
         // Ends the buttons' line.
         defer c.ImGui_NewLine();
         if (screen.renaming) |*field| {
@@ -122,7 +136,6 @@ pub const Library = struct {
             screen.confirming = false;
             return;
         }
-        // Its engine's version (issue #29) goes here too.
         if (widgets.button(strings.library.rename, .{})) screen.renaming = .init(installation.name);
         if (installation.isWhole()) if (widgets.button(strings.library.duplicate, .{ .enabled = launcher.canPick() })) {
             view.pick = .{ .what = .duplicate_folder, .kind = .folder, .start = std.fs.path.dirname(installation.folder) };

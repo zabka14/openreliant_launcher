@@ -5,12 +5,15 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const Condition = @import("condition.zig").Condition;
+const Version = @import("engines.zig").Version;
 const Game = @import("game.zig").Game;
+const launch_options = @import("launch_options.zig");
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
 const Settings = settings_file.Settings;
 const stand_in = @import("stand_in.zig");
 const testing = std.testing;
+const Value = @import("field.zig").Value;
 
 pub const Installation = struct {
     /// What the settings call it.
@@ -25,6 +28,9 @@ pub const Installation = struct {
     /// The id of the external engine that was chosen for it (`engines.Installed.id`), which may be
     /// gone. Null when it follows the version in use: `Launcher.engineOf` says which engine plays it.
     engine: ?[]const u8,
+    /// The managed version that the player had it stay on, which may be gone. Null when it follows the
+    /// version in use, or has an external engine.
+    pinned: ?Version = null,
     /// Whether an install into the folder started and didn't end well. The settings keep it from
     /// before the install starts until it has succeeded, so that a launcher that stops in between
     /// leaves it.
@@ -32,6 +38,9 @@ pub const Installation = struct {
     /// What the folder was like when the launcher last looked, which the settings don't keep. Null
     /// until it has looked.
     condition: ?Condition = null,
+    /// What it is started with, for the options that aren't at their default. The settings keep those
+    /// that last as long as the installation.
+    options: []const launch_options.Chosen = &.{},
 
     /// Whether there is a whole game in the folder to copy.
     pub fn isWhole(installation: Installation) bool {
@@ -65,7 +74,10 @@ pub const Library = struct {
         const name = "Name";
         const made = "Made";
         const engine = "Engine";
+        const version = "Version";
         const incomplete = "Incomplete";
+        /// Before the id of a launch option.
+        const option = "Option ";
     };
     /// In the launcher's own section: the installation shown, and the one played last.
     const selected_key = "Installation";
@@ -113,8 +125,26 @@ pub const Library = struct {
             .name = try arena.dupe(u8, file.get(section, key.name) orelse game.name),
             .made = std.ascii.eqlIgnoreCase(file.get(section, key.made) orelse no, yes),
             .engine = if (file.get(section, key.engine)) |engine| try arena.dupe(u8, engine) else null,
+            .pinned = if (file.get(section, key.version)) |version| Version.parse(try arena.dupe(u8, version)) catch null else null,
             .incomplete = std.ascii.eqlIgnoreCase(file.get(section, key.incomplete) orelse no, yes),
+            .options = try library.readOptions(section, game),
         };
+    }
+
+    /// The launch options that the settings keep in `section`. One that can't be used stays there.
+    fn readOptions(library: *Library, section: []const u8, game: *const Game) Allocator.Error![]const launch_options.Chosen {
+        const arena = library.memory.allocator();
+        var chosen: []const launch_options.Chosen = &.{};
+        for (game.launch_options) |option| {
+            if (option.lasts != .installation) continue;
+            const text = library.settings.file.get(section, try optionKey(arena, option)) orelse continue;
+            chosen = try launch_options.with(arena, game.launch_options, chosen, option, option.read(text) orelse continue);
+        }
+        return chosen;
+    }
+
+    fn optionKey(arena: Allocator, option: *const launch_options.Option) Allocator.Error![]const u8 {
+        return std.mem.concat(arena, u8, &.{ key.option, option.field.id });
     }
 
     fn indexOf(library: *const Library, id: []const u8) ?usize {
@@ -163,7 +193,11 @@ pub const Library = struct {
         folder: []const u8,
         made: bool,
         engine: ?[]const u8,
+        /// The version it stays on, in place of an engine of its own.
+        pinned: ?Version = null,
         incomplete: bool = false,
+        /// Another installation's launch options, of which it gets those that last.
+        options: []const launch_options.Chosen = &.{},
     };
 
     /// Adds an installation and selects it. When its folder is already in the list, the
@@ -191,6 +225,8 @@ pub const Library = struct {
             .engine = if (new.engine) |engine| try arena.dupe(u8, engine) else null,
             .incomplete = new.incomplete,
         });
+        for (try launch_options.only(arena, new.options, .installation)) |one| try library.setOption(id, one.option, one.value);
+        if (new.pinned) |version| try library.pin(id, version);
         try library.show(library.items.items.len - 1);
     }
 
@@ -281,19 +317,54 @@ pub const Library = struct {
         installation.incomplete = incomplete;
     }
 
+    /// Sets a launch option of the installation `id`, which must take the value.
+    pub fn setOption(library: *Library, id: []const u8, option: *const launch_options.Option, value: Value) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const file = &library.settings.file;
+        const changed = try launch_options.with(arena, installation.game.launch_options, installation.options, option, value);
+        if (option.lasts == .installation) {
+            const section = try Settings.sectionOf(arena, section_kind, installation.id);
+            const name = try optionKey(arena, option);
+            const kept = launch_options.valueOf(changed, option);
+            if (kept.eql(option.field.default())) try file.remove(section, name) else try file.set(section, name, try launch_options.Option.write(arena, kept));
+        }
+        installation.options = changed;
+    }
+
+    /// Forgets the launch options that were for one start of the installation `id`.
+    pub fn forgetStart(library: *Library, id: []const u8) Allocator.Error!void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        installation.options = try launch_options.only(library.memory.allocator(), installation.options, .installation);
+    }
+
     /// Notes what the folder of the installation `id` was found to be like.
     pub fn setCondition(library: *Library, id: []const u8, condition: Condition) Allocator.Error!void {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         installation.condition = try condition.dupe(library.memory.allocator());
     }
 
-    /// Gives the installation `id` the engine whose id is `engine`, or none of its own.
+    /// Gives the installation `id` the engine whose id is `engine`, or none of its own. It doesn't stay
+    /// on a version any more.
     pub fn setEngine(library: *Library, id: []const u8, engine: ?[]const u8) !void {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         const arena = library.memory.allocator();
         const section = try Settings.sectionOf(arena, section_kind, installation.id);
         if (engine) |given| try library.settings.file.set(section, key.engine, given) else try library.settings.file.remove(section, key.engine);
         installation.engine = if (engine) |given| try arena.dupe(u8, given) else null;
+        try library.settings.file.remove(section, key.version);
+        installation.pinned = null;
+    }
+
+    /// Has the installation `id` stay on the managed version `version`, in place of an engine of its own.
+    /// The version is kept and not the engine's id, so that it is known once that engine is gone.
+    pub fn pin(library: *Library, id: []const u8, version: Version) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const text = try std.fmt.allocPrint(arena, "{f}", .{version});
+        try library.setEngine(id, null);
+        try library.settings.file.set(try Settings.sectionOf(arena, section_kind, installation.id), key.version, text);
+        installation.pinned = Version.parse(text) catch unreachable;
     }
 
     /// Takes the engine `id` from every installation that has it.
@@ -465,6 +536,38 @@ test "the folders of the other installations are known, even of a game this vers
     try testing.expectEqual(3, (try library.foldersBut(memory.allocator(), null)).len);
 }
 
+test "the launch options that last are found again, each with its installation" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    {
+        var library: Library = try .load(testing.allocator, &settings, &test_games);
+        defer library.deinit();
+        try library.add(newInstallation("/games/one"));
+        try library.add(newInstallation("/games/two"));
+        try library.setOption("stand-in-1", &stand_in.quick, .{ .toggle = true });
+        try library.setOption("stand-in-1", &stand_in.level, .{ .text = "3" });
+        try library.setOption("stand-in-2", &stand_in.more, .{ .text = "\"C:\\My Mods\\\" ; # = [x]" });
+        try library.setOption("stand-in-2", &stand_in.quick, .{ .toggle = true });
+        try library.setOption("stand-in-2", &stand_in.quick, .{ .toggle = false });
+        try testing.expectEqual(2, library.find("stand-in-1").?.options.len);
+        try testing.expectError(error.Unwritable, library.setOption("stand-in-1", &stand_in.more, .{ .text = "a\nb" }));
+        try testing.expectEqual(2, library.find("stand-in-1").?.options.len);
+    }
+    // One written by a later version, and one for a single start, which the settings can't bring back.
+    try settings.file.set("Installation stand-in-1", "Option later", "yes");
+    try settings.file.set("Installation stand-in-1", "Option level", "4");
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    try testing.expectEqualDeep(@as([]const launch_options.Chosen, &.{
+        .{ .option = &stand_in.quick, .value = .{ .toggle = true } },
+    }), library.find("stand-in-1").?.options);
+    try testing.expectEqualDeep(@as([]const launch_options.Chosen, &.{
+        .{ .option = &stand_in.more, .value = .{ .text = "\"C:\\My Mods\\\" ; # = [x]" } },
+    }), library.find("stand-in-2").?.options);
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Option quick"));
+    try testing.expectEqualStrings("yes", settings.file.get("Installation stand-in-1", "Option later").?);
+}
+
 test "an installation that moved keeps all but its folder" {
     var settings: Settings = try .load(testing.allocator, testing.io, null);
     defer settings.deinit();
@@ -523,6 +626,34 @@ test "the engine is given to one installation alone" {
     try library.setEngine("stand-in-2", null);
     try testing.expectEqual(null, library.current().?.engine);
     try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Engine"));
+}
+
+test "an installation stays on a version, or has an engine of its own" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    try library.add(.{ .game = &stand_in.game, .folder = "/games/one", .made = false, .engine = "engine-1" });
+    try library.pin("stand-in-1", try .parse("1.1.0-rc.9"));
+    try library.add(.{ .game = &stand_in.game, .folder = "/games/two", .made = false, .engine = null, .pinned = try .parse("1.2.0") });
+    // Written by hand.
+    try library.add(newInstallation("/games/three"));
+    try settings.file.set("Installation stand-in-3", "Version", "latest");
+    {
+        var again: Library = try .load(testing.allocator, &settings, &test_games);
+        defer again.deinit();
+        for ([_]Library{ library, again }) |list| {
+            try testing.expectEqual(null, list.items.items[0].engine);
+            try testing.expectFmt("1.1.0-rc.9", "{f}", .{list.items.items[0].pinned.?});
+            try testing.expectFmt("1.2.0", "{f}", .{list.items.items[1].pinned.?});
+            try testing.expectEqual(null, list.items.items[2].pinned);
+        }
+    }
+    try library.setEngine("stand-in-1", "engine-1");
+    try library.setEngine("stand-in-2", null);
+    for (library.items.items) |installation| try testing.expectEqual(null, installation.pinned);
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-1", "Version"));
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Version"));
 }
 
 test "an engine that is gone is taken from every installation that has it" {

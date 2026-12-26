@@ -2,11 +2,15 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const Version = @import("../core/engines.zig").Version;
 const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Preferences = @import("../core/preferences.zig").Preferences;
+const Listing = @import("../core/listing.zig").Description;
+const LaunchOption = @import("../core/launch_options.zig").Option;
 const sheets = @import("../core/sheet.zig");
+const pin = @import("pin.zig");
 const Screen = @import("screens.zig").Screen;
 
 pub const View = struct {
@@ -30,6 +34,11 @@ pub const View = struct {
     cancel_start: bool = false,
     /// Set to have GitHub asked for a newer launcher.
     look_for_launcher: bool = false,
+    /// Set to change what the installation shown is started with, to a value the option takes.
+    set_launch_option: ?struct { option: *const LaunchOption, value: Value } = null,
+    /// Set to have the engine list something, and to stop showing it.
+    list: ?*const Listing = null,
+    close_listing: bool = false,
     /// Set to download the engine.
     download: bool = false,
     /// Set to install the newer engine that `Launcher.offer` gives, when `Launcher.canUpdate`.
@@ -38,8 +47,13 @@ pub const View = struct {
     look_for_updates: bool = false,
     /// Set to play with the engine that has this id.
     use_engine: ?[]const u8 = null,
-    /// Set to have the launcher look after the engine of the installation shown.
+    /// Set to have the launcher look after the engine of the installation shown, which then follows
+    /// updates.
     manage_engine: bool = false,
+    /// Set to have the installation shown stay on this version of the engine.
+    stay_on: ?Version = null,
+    /// Set to choose the version that the next install uses and stays on, or none.
+    install_with: ?pin.Choice = null,
     /// Set to play with the version before the one in use.
     go_back: bool = false,
     /// Set to remove an engine.

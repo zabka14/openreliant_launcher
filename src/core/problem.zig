@@ -57,6 +57,8 @@ pub const Problem = union(enum) {
     download_failed: anyerror,
     /// The engine has no release out.
     no_release,
+    /// This version of the engine, which was asked for, isn't among its releases.
+    release_gone: engines.Version,
     /// The latest release of the engine is this one, which the launcher can't drive.
     release_too_old: engines.Version,
     /// The release is out, and its files aren't all there yet.
@@ -110,6 +112,7 @@ pub const Problem = union(enum) {
             .no_thread => |err| strings.fill(arena, texts.no_thread, .{ .reason = strings.reason(err) }),
             .download_failed => |err| strings.fill(arena, texts.download_failed, .{ .engine = engine.name, .reason = strings.reason(err) }),
             .no_release => strings.fill(arena, texts.no_release, .{ .engine = engine.name }),
+            .release_gone => |version| strings.fill(arena, texts.release_gone, .{ .engine = engine.name, .version = try print(arena, version) }),
             .release_too_old => |version| tooOld(arena, texts.release_too_old, engine, version),
             .release_unready => |version| strings.fill(arena, texts.release_unready, .{ .engine = engine.name, .version = try print(arena, version) }),
             .digest_wrong => |file| strings.fill(arena, texts.digest_wrong, .{ .file = file }),

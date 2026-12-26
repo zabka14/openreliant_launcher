@@ -22,6 +22,8 @@ pub const State = union(enum) {
     not_writable: anyerror,
     /// No engine was chosen, or the one that was gave this answer.
     no_engine: ?engines.Answer,
+    /// It stays on this version of the engine, which isn't there.
+    no_version: engines.Version,
 
     /// The state of `installation`, played by `engine`. Null until the launcher has looked at what
     /// decides it.
@@ -35,9 +37,10 @@ pub const State = union(enum) {
             .read_only => |why| return if (installation.incomplete) .incomplete else .{ .not_writable = why },
             .writable => if (installation.incomplete) return .incomplete,
         }
-        const installed = engine orelse return .{ .no_engine = null };
+        const installed = engine orelse return if (installation.pinned) |version| .{ .no_version = version } else .{ .no_engine = null };
         return switch (installed.answer orelse return null) {
             .version => .ready,
+            .unstartable => |err| if (installation.pinned) |version| .{ .no_version = version } else .{ .no_engine = .{ .unstartable = err } },
             else => |answer| .{ .no_engine = answer },
         };
     }
@@ -54,6 +57,7 @@ pub const State = union(enum) {
             },
             .not_writable => &.{ .copy, .play, .open_folder },
             .no_engine => &.{ .download_engine, .choose_engine, .open_folder },
+            .no_version => &.{ .download_engine, .follow_updates, .choose_engine, .open_folder },
         };
     }
 
@@ -84,6 +88,10 @@ pub const State = union(enum) {
                 .unreadable => |err| strings.fill(arena, texts.unreadable, .{ .game = game.name, .reason = strings.reason(err) }),
             },
             .not_writable => |err| strings.fill(arena, texts.not_writable, .{ .game = game.name, .reason = strings.reason(err) }),
+            .no_version => |version| strings.fill(arena, texts.no_version, .{
+                .engine = game.engine.name,
+                .version = try std.fmt.allocPrint(arena, "{f}", .{version}),
+            }),
             .no_engine => |answer| {
                 const none = strings.fill(arena, texts.no_engine, .{ .engine = game.engine.name, .game = game.name });
                 const program = (engine orelse return none).program;
@@ -109,7 +117,10 @@ pub const Action = enum {
     locate,
     /// Copy the game into a folder that can be written to.
     copy,
+    /// Download the latest engine, or the version the installation stays on.
     download_engine,
+    /// End the stay on a version.
+    follow_updates,
     choose_engine,
     /// Take the installation off the list. Its files stay.
     remove,
@@ -158,6 +169,24 @@ test "the state follows from the folder, the mark and the engine" {
     try expectState(.not_found, .{ .absent = .no_folder }, false, test_engine);
 }
 
+test "an installation whose version is gone has no engine" {
+    var installation = test_installation;
+    installation.condition = .writable;
+    installation.pinned = .{ .major = 1, .minor = 1, .patch = 0 };
+    var installed = test_engine;
+    installed.answer = .{ .unstartable = error.FileNotFound };
+    for ([_]?engines.Installed{ null, installed }) |engine| {
+        const state = State.of(installation, engine).?;
+        try testing.expectFmt("1.1.0", "{f}", .{state.no_version});
+        try testing.expectEqualStrings((State{ .no_engine = null }).label(), state.label());
+    }
+    installed.answer = .{ .version = installed.version };
+    try testing.expectEqual(State.ready, State.of(installation, installed).?);
+    // Getting it again wouldn't help.
+    installed.answer = .{ .too_old = installed.version };
+    try testing.expect(State.of(installation, installed).?.no_engine.? == .too_old);
+}
+
 test "each state offers what fits it" {
     for ([_]struct { State, []const Action }{
         .{ .ready, &.{ .play, .change_settings, .change_mods, .open_folder } },
@@ -165,6 +194,7 @@ test "each state offers what fits it" {
         .{ .{ .not_found = .no_folder }, &.{ .locate, .remove } },
         .{ .{ .not_writable = error.AccessDenied }, &.{ .copy, .play, .open_folder } },
         .{ .{ .no_engine = null }, &.{ .download_engine, .choose_engine, .open_folder } },
+        .{ .{ .no_version = test_engine.version }, &.{ .download_engine, .follow_updates, .choose_engine, .open_folder } },
     }) |example| try testing.expectEqualSlices(Action, example[1], example[0].actions());
 }
 
@@ -176,6 +206,7 @@ test "a state says why, and what to do" {
         .{ .{ .not_found = .{ .missing = "game.dat" } }, "The folder doesn't hold Stand-in Game any more: game.dat is missing. Find where the game is now, or remove it from the list." },
         .{ .{ .not_writable = error.ReadOnlyFileSystem }, "Stand-in Game can't keep its settings and your progress in its folder: the disk is read-only. Copy it to a folder of yours." },
         .{ .{ .no_engine = null }, "Download Stand-in Engine, or choose a copy or an archive of it already on this computer, to play Stand-in Game." },
+        .{ .{ .no_version = test_engine.version }, "This installation stays on Stand-in Engine 1.1.0, which isn't on this computer. Get it back, or follow updates again." },
         .{ .{ .no_engine = .{ .unstartable = error.FileNotFound } }, "/engine can't be started: it isn't there. Choose Stand-in Engine again." },
         .{ .{ .no_engine = .{ .too_old = .{ .major = 1, .minor = 0, .patch = 2 } } }, "Stand-in Engine 1.0.2 is too old for this launcher. Get version 1.1.0-rc.3 or later." },
     }) |example| try testing.expectEqualStrings(example[1], try example[0].words(arena, test_installation, test_engine));
