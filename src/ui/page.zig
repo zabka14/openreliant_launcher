@@ -17,6 +17,11 @@ const layout = @import("layout.zig");
 const Slot = layout.Slot;
 const Slots = layout.Slots;
 
+/// What the page that `Page.begin` starts is, as an ImGui name. Each has a window of its own, so that the
+/// keyboard starts at the top of a page that was just opened, or on its main button, and so that each keeps
+/// its place when it scrolls.
+pub var shown: [:0]const u8 = "##page";
+
 pub const Page = struct {
     layout: layout.Layout,
 
@@ -26,7 +31,7 @@ pub const Page = struct {
         const size = viewport.*.Size;
         c.ImGui_SetNextWindowPos(viewport.*.Pos, 0);
         c.ImGui_SetNextWindowSize(size, 0);
-        _ = c.ImGui_Begin("##page", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings | c.ImGuiWindowFlags_NoBringToFrontOnFocus);
+        _ = c.ImGui_Begin(shown.ptr, null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings | c.ImGuiWindowFlags_NoBringToFrontOnFocus);
         return .{ .layout = layout.neutral(size.x / gui.scale, size.y / gui.scale, used) };
     }
 

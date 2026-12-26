@@ -1,9 +1,7 @@
 //! The home screen: the game's folder, the engine, and Play.
 
 const std = @import("std");
-const builtin = @import("builtin");
 
-const archives = @import("../core/archive.zig");
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Action = @import("../core/state.zig").Action;
 const strings = @import("../core/strings.zig");
@@ -11,21 +9,17 @@ const gui = @import("../ui/gui.zig");
 const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
-const progress = @import("progress.zig");
 const Add = @import("add.zig").Add;
+const engine_line = @import("engine_line.zig");
+const first = @import("first.zig");
 const installing = @import("installing.zig");
-const view_file = @import("view.zig");
-const View = view_file.View;
-
-/// The engine's program, or an archive of it. Programs have an extension on Windows alone.
-const engine_filters: []const view_file.Pick.Filter = if (builtin.os.tag == .windows) &.{
-    .{ .name = strings.files.programs, .pattern = std.mem.trimStart(u8, builtin.target.exeFileExt(), ".") ++ ";" ++ archives.extensions },
-    .{ .name = strings.files.all, .pattern = "*" },
-} else &.{};
+const View = @import("view.zig").View;
 
 pub const Home = struct {
     pub fn draw(_: *Home, view: *View) void {
         const launcher = view.launcher;
+        // Until there is a game, this screen has a question and nothing else.
+        if (launcher.installation() == null) return first.draw(view);
         var slots: Slots = .initMany(&.{ .title, .text, .content, .buttons });
         if (launcher.copying != null or launcher.getting != null or launcher.installRuns()) slots.insert(.progress);
         const page: Page = .begin(slots);
@@ -45,7 +39,8 @@ pub const Home = struct {
             defer page.close();
             drawChoices(view);
             drawOffer(launcher);
-            widgets.note(gui.fill(strings.launcher.about, .{ .version = view.version }));
+            // A folder that is gone can't be opened.
+            first.drawFooter(view, if (launcher.state()) |state| state.allows(.open_folder) else true);
         }
         // An install or a copy is what the player asked for, so it comes before a download.
         if (launcher.installRuns()) {
@@ -56,26 +51,15 @@ pub const Home = struct {
             page.open(.progress);
             defer page.close();
             drawProgress(copying);
-        } else if (launcher.getting) |getting| {
+        } else if (launcher.getting != null) {
             page.open(.progress);
             defer page.close();
-            progress.drawDownload(launcher.game.engine.name, getting);
+            engine_line.draw(view);
         }
         {
             page.open(.buttons);
             defer page.close();
             drawActions(view);
-            if (launcher.notice) |notice| {
-                if (notice.kind == .install_failed and launcher.installing != null) {
-                    if (widgets.button(strings.home.show_install, .{})) view.go = .installing;
-                }
-                if (notice.log) |path| if (widgets.button(strings.home.open_log, .{})) {
-                    view.open = .{ .file = path };
-                };
-                if (notice.report) |address| if (widgets.button(strings.home.report, .{})) {
-                    view.open = .{ .page = address };
-                };
-            }
         }
     }
 
@@ -96,9 +80,11 @@ pub const Home = struct {
             if (widgets.button(strings.home.show_install, .{ .kind = .main })) view.go = .installing;
             return;
         }
-        // Without an installation, or before the launcher has looked at it, Play waits.
-        const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
+        // Before the launcher has looked at the installation, Play waits.
+        const actions: []const Action = if (launcher.state()) |state| state.actions() else &.{.play};
         for (actions, 0..) |action, index| {
+            // It has a link, away from Play.
+            if (action == .open_folder) continue;
             if (action == .change_settings and launcher.game.settings == null) continue;
             if (action == .change_mods and launcher.game.mods == null) continue;
             const words = switch (action) {
@@ -110,19 +96,19 @@ pub const Home = struct {
                 .download_engine => gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name }),
                 .choose_engine => gui.fill(strings.actions.choose_engine, .{ .engine = launcher.game.engine.name }),
                 .remove => strings.actions.remove,
-                .open_folder => strings.actions.open_folder,
+                .open_folder => unreachable,
             };
             const enabled = switch (action) {
                 .play => launcher.canPlay(),
                 .download_engine => launcher.canDownload(),
-                .open_folder, .change_settings, .change_mods => true,
+                .change_settings, .change_mods => true,
                 .locate, .copy, .choose_engine, .remove => launcher.canPick(),
+                .open_folder => unreachable,
             };
             // An update stands next to Play.
             defer if (action == .play) drawUpdate(view);
-            // An incomplete installation has nothing better to offer yet than its folder.
-            const main = index == 0 and action != .open_folder;
-            if (!widgets.button(words, .{ .kind = if (main) .main else .other, .enabled = enabled })) continue;
+            const main = index == 0;
+            if (!widgets.button(words, .{ .kind = if (main) .main else .other, .enabled = enabled, .enter = action == .play })) continue;
             const folder = if (launcher.installation()) |installed| installed.folder else null;
             switch (action) {
                 .play => view.play = true,
@@ -131,19 +117,10 @@ pub const Home = struct {
                 .locate => view.pick = .{ .what = .moved_folder, .kind = .folder, .start = if (folder) |path| std.fs.path.dirname(path) else null },
                 .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
                 .download_engine => view.download = true,
-                .choose_engine => view.pick = enginePick(launcher),
+                .choose_engine => view.pick = engine_line.pick(launcher),
                 .remove => view.remove = true,
-                .open_folder => if (folder) |path| {
-                    view.open = .{ .folder = path };
-                },
+                .open_folder => unreachable,
             }
-        }
-        if (launcher.installation() == null) {
-            if (widgets.button(strings.install.from_discs, .{ .enabled = launcher.canPick() })) Add.discs.ask(view);
-        }
-        if (widgets.button(strings.versions.open, .{})) view.go = .versions;
-        if (launcher.getting) |getting| {
-            if (widgets.button(strings.home.cancel_download, .{ .enabled = !getting.job.isCanceled() })) view.cancel_download = true;
         }
     }
 
@@ -178,16 +155,6 @@ pub const Home = struct {
         if (offer.kind != .left) widgets.text(offer.release.notes);
     }
 
-    fn enginePick(launcher: *const Launcher) view_file.Pick {
-        return .{
-            .what = .engine_file,
-            .kind = .file,
-            .filters = engine_filters,
-            // The player has no business in the launcher's own folder.
-            .start = if (launcher.engine()) |installed| if (installed.kind == .external) std.fs.path.dirname(installed.program) else null else null,
-        };
-    }
-
     fn drawChoices(view: *View) void {
         const launcher = view.launcher;
         const installation = launcher.installation();
@@ -212,7 +179,7 @@ pub const Home = struct {
             .detail = if (engine) |installed| if (installed.kind == .external) installed.program else null else null,
             .button = if (engine == null) strings.common.choose else strings.common.change,
             .enabled = launcher.canPick(),
-        })) view.pick = enginePick(launcher);
+        })) view.pick = engine_line.pick(launcher);
     }
 
     /// Where the player is, when nothing went wrong.
@@ -226,7 +193,7 @@ pub const Home = struct {
     }
 };
 
-/// The button that stops the copy, the deletion or the archive being added that runs. Returns whether
+/// The button that stops what runs: the copy, the deletion, or the look at what the player picked. Returns whether
 /// one does.
 pub fn drawCancel(view: *View) bool {
     if (view.launcher.copying) |copying| {
@@ -237,10 +204,10 @@ pub fn drawCancel(view: *View) bool {
         if (widgets.button(strings.common.cancel, .{ .enabled = !deleting.job.isCanceled() })) view.cancel_delete = true;
         return true;
     }
-    if (view.launcher.checking) |checking| if (checking.unpacking) {
-        if (widgets.button(strings.common.cancel, .{ .enabled = !checking.job.isCanceled() })) view.cancel_import = true;
+    if (view.launcher.isCheckLong()) {
+        if (widgets.button(strings.common.cancel, .{ .enabled = !view.launcher.checking.?.job.isCanceled() })) view.cancel_check = true;
         return true;
-    };
+    }
     return false;
 }
 

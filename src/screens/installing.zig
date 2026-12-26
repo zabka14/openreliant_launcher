@@ -10,7 +10,8 @@ const Problem = @import("../core/problem.zig").Problem;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
 const theme = @import("../ui/theme.zig");
-const Page = @import("../ui/page.zig").Page;
+const pages = @import("../ui/page.zig");
+const Page = pages.Page;
 const widgets = @import("../ui/widgets.zig");
 const View = @import("view.zig").View;
 
@@ -22,6 +23,10 @@ pub const Installing = struct {
 
     pub fn draw(screen: *Installing, view: *View) void {
         const launcher = view.launcher;
+        // Another page once it is over, so that the keyboard is on what comes next.
+        if (launcher.installing) |installing| if (installing.flow.phase.isEnd()) {
+            pages.shown = "##installed";
+        };
         const page: Page = .begin(.full);
         defer page.end();
         const installing = if (launcher.installing) |*installing| installing else {

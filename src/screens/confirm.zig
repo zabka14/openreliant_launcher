@@ -7,7 +7,8 @@ const Launcher = @import("../core/launcher.zig").Launcher;
 const Installation = @import("../core/library.zig").Installation;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
-const Page = @import("../ui/page.zig").Page;
+const pages = @import("../ui/page.zig");
+const Page = pages.Page;
 const widgets = @import("../ui/widgets.zig");
 
 pub const Answer = enum { confirm, cancel };
@@ -24,6 +25,7 @@ pub fn deletion(installation: Installation) ?Answer {
 /// screen (`src/app.zig`). Null until the player answers.
 pub fn closing(launcher: *const Launcher, unfinished: Launcher.Unfinished) ?Answer {
     const texts = strings.closing;
+    pages.shown = "##closing";
     const page: Page = .begin(.initMany(&.{ .title, .text, .buttons }));
     defer page.end();
     {
