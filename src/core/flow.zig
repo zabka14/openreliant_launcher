@@ -25,6 +25,8 @@ pub const Flow = struct {
     warnings: std.ArrayList(install.Warning) = .empty,
     /// The place in `steps` of one that failed without stopping the install.
     refused: ?usize = null,
+    /// The media that are copied whole, by their places in the game's `media`.
+    whole: std.ArrayList(usize) = .empty,
     /// The file that keeps the lines.
     log: ?[]const u8 = null,
 
@@ -51,6 +53,7 @@ pub const Flow = struct {
         flow.passed.deinit(flow.gpa);
         flow.lines.deinit(flow.gpa);
         flow.warnings.deinit(flow.gpa);
+        flow.whole.deinit(flow.gpa);
         flow.* = undefined;
     }
 
@@ -76,6 +79,7 @@ pub const Flow = struct {
                 if (warning == .without_translation) flow.refused = flow.step;
                 try flow.warnings.append(flow.gpa, warning);
             },
+            .whole => |medium| try flow.whole.append(flow.gpa, medium),
             .log => |path| flow.log = path,
             // These are for the launcher.
             .making, .left, .missing => {},

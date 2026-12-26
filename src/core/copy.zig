@@ -6,6 +6,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const DataFolder = @import("data_folder.zig").DataFolder;
 const disk = @import("disk.zig");
 const Job = @import("job.zig").Job;
 const paths = @import("paths.zig");
@@ -39,6 +40,8 @@ pub const Command = struct {
     from: []const u8,
     /// The folder to make the copy in. It is made if it isn't there.
     parent: []const u8,
+    /// The launcher's own folder, or null when it has none. No copy goes in what it reserves.
+    data: ?DataFolder,
     /// The name of the copy's own folder. When it is taken, the copy gets a number after it.
     name: []const u8,
     /// The room to leave on the disk, in bytes: the disk may hold the files in larger pieces than
@@ -104,6 +107,7 @@ const Work = struct {
 
         work.at = command.parent;
         if (try paths.isIn(job.gpa, command.parent, command.from)) return error.InsideItself;
+        if (command.data) |data| if (try data.reserves(arena, io, command.parent)) return error.Reserved;
         try cwd.createDirPath(io, command.parent);
         if (try disk.free(job.gpa, command.parent)) |free| {
             const needed = work.progress.total +| command.margin;
@@ -264,7 +268,7 @@ const Fixture = struct {
     }
 
     fn start(fixture: *Fixture, parent: []const u8, margin: u64) !void {
-        try fixture.job.start(run, .{Command{ .from = try fixture.path("game"), .parent = try fixture.path(parent), .name = "game", .margin = margin }});
+        try fixture.job.start(run, .{Command{ .from = try fixture.path("game"), .parent = try fixture.path(parent), .data = .{ .path = try fixture.path("data") }, .name = "game", .margin = margin }});
     }
 
     /// The next event that is neither progress nor the question, or null once the job is over.

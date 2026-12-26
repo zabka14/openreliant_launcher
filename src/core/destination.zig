@@ -7,6 +7,7 @@ const Io = std.Io;
 const testing = std.testing;
 
 const condition = @import("condition.zig");
+const DataFolder = @import("data_folder.zig").DataFolder;
 const contract = @import("game.zig");
 const Game = contract.Game;
 const disk = @import("disk.zig");
@@ -27,6 +28,8 @@ pub const Found = union(enum) {
     unfinished,
     /// It holds the game.
     game,
+    /// It is in the launcher's own data, which the launcher replaces and deletes.
+    reserved,
     /// Nothing can be written there, for this reason.
     unwritable: anyerror,
     /// Its disk lacks room: both in bytes.
@@ -36,13 +39,15 @@ pub const Found = union(enum) {
     pub fn allows(found: Found) bool {
         return switch (found) {
             .free, .filled, .unfinished => true,
-            .game, .unwritable, .no_room => false,
+            .game, .reserved, .unwritable, .no_room => false,
         };
     }
 };
 
 pub const Question = struct {
     game: *const Game,
+    /// The launcher's own folder, or null when it has none.
+    data: ?DataFolder,
     /// The folders of the installations whose install didn't end.
     unfinished: []const []const u8,
     /// How many bytes the install writes. Null when it isn't known yet.
@@ -63,6 +68,7 @@ pub fn look(arena: Allocator, io: Io, question: Question, path: []const u8) cont
 }
 
 fn lookIn(arena: Allocator, io: Io, question: Question, path: []const u8) !Found {
+    if (question.data) |data| if (try data.reserves(arena, io, path)) return .reserved;
     const unfinished = try question.isUnfinished(arena, path);
     var found: Found = if (unfinished) .unfinished else .free;
     // What the install writes over gives its room back.
@@ -168,7 +174,7 @@ fn isEmpty(io: Io, path: []const u8) Io.Cancelable!bool {
 const Fixture = struct {
     memory: std.heap.ArenaAllocator,
     tmp: testing.TmpDir,
-    question: Question = .{ .game = &stand_in.game, .unfinished = &.{}, .room = null },
+    question: Question = .{ .game = &stand_in.game, .data = null, .unfinished = &.{}, .room = null },
 
     fn init() Fixture {
         return .{ .memory = .init(testing.allocator), .tmp = testing.tmpDir(.{ .iterate = true }) };
@@ -230,6 +236,21 @@ test "the disk needs the room, with a margin" {
     try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "new", .{}));
     fixture.question.room = 1;
     try testing.expect(try fixture.look("new/deep") == .free);
+}
+
+test "a folder in the launcher's own data is refused, and nothing is made there" {
+    var fixture: Fixture = .init();
+    defer fixture.deinit();
+    fixture.question.data = .{ .path = try fixture.path("data") };
+    try fixture.tmp.dir.createDirPath(testing.io, "data/engines");
+    try stand_in.linkFolder(testing.io, try fixture.path("data/engines"), try fixture.path("link"));
+    for ([_][]const u8{ "data/engines/one/1.1.0", "link/one" }) |name| {
+        // Even for an install that didn't end there.
+        fixture.question.unfinished = &.{try fixture.path(name)};
+        try testing.expect((try fixture.prepare(name)).refused == .reserved);
+    }
+    try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "data/engines/one", .{}));
+    try testing.expect((try fixture.prepare("data/games/one")).ready.made);
 }
 
 test "only a folder that wasn't there is one the launcher made" {
