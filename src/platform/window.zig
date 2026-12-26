@@ -50,6 +50,8 @@ pub const Window = struct {
     fixed_scale: bool,
     /// Whether the system asked the window to close.
     close_asked: bool = false,
+    /// Whether the player came back to the window since `takeReturn`.
+    returned: bool = false,
     /// Whether it was minimized by `stepAside`.
     aside: bool = false,
     /// Whether it was taken away by `goAway`.
@@ -207,13 +209,18 @@ pub const Window = struct {
         window.busy_frames = settle_frames;
         switch (event.type) {
             c.SDL_EVENT_QUIT, c.SDL_EVENT_WINDOW_CLOSE_REQUESTED => window.close_asked = true,
+            // A window can come back from the taskbar without the system saying it lost the keyboard.
+            c.SDL_EVENT_WINDOW_RESTORED => window.returned = true,
+            c.SDL_EVENT_WINDOW_FOCUS_GAINED => {
+                window.returned = true;
+                window.shown_on = null;
+            },
             c.SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED => if (!window.fixed_scale) {
                 window.scale = displayScale(window.handle);
                 setMinimumSize(window.handle, window.scale);
             },
             c.SDL_EVENT_WINDOW_DISPLAY_CHANGED,
             c.SDL_EVENT_WINDOW_HDR_STATE_CHANGED,
-            c.SDL_EVENT_WINDOW_FOCUS_GAINED,
             c.SDL_EVENT_DISPLAY_ADDED,
             c.SDL_EVENT_DISPLAY_REMOVED,
             c.SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED,
@@ -221,6 +228,13 @@ pub const Window = struct {
             c.SDL_EVENT_DROP_BEGIN, c.SDL_EVENT_DROP_FILE, c.SDL_EVENT_DROP_COMPLETE => window.dropping.add(&event.drop),
             else => {},
         }
+    }
+
+    /// Whether the player came back to the window since the last call, from another program or the
+    /// taskbar.
+    pub fn takeReturn(window: *Window) bool {
+        defer window.returned = false;
+        return window.returned;
     }
 
     /// Takes the window away for good, while the program ends what it was doing.
@@ -263,6 +277,23 @@ pub const Window = struct {
 
     fn isMinimized(window: *const Window) bool {
         return c.SDL_GetWindowFlags(window.handle) & c.SDL_WINDOW_MINIMIZED != 0;
+    }
+
+    /// A picture of `width` by `height` for ImGui to draw, from its pixels: red, green, blue and alpha.
+    /// Null when the system can't, which is logged.
+    pub fn makeTexture(window: *Window, width: u32, height: u32, rgba: []const u8) ?*c.SDL_Texture {
+        std.debug.assert(rgba.len == @as(usize, width) * height * 4);
+        const texture = c.SDL_CreateTexture(window.renderer, c.SDL_PIXELFORMAT_RGBA32, c.SDL_TEXTUREACCESS_STATIC, @intCast(width), @intCast(height)) orelse {
+            logError("SDL_CreateTexture");
+            return null;
+        };
+        if (!c.SDL_UpdateTexture(texture, null, rgba.ptr, @intCast(width * 4))) logError("SDL_UpdateTexture");
+        _ = c.SDL_SetTextureBlendMode(texture, c.SDL_BLENDMODE_BLEND);
+        return texture;
+    }
+
+    pub fn dropTexture(_: *Window, texture: *c.SDL_Texture) void {
+        c.SDL_DestroyTexture(texture);
     }
 
     pub fn beginFrame(_: *Window) void {

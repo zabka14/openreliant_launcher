@@ -65,6 +65,7 @@ pub const home = struct {
     pub const deleting = "Deleting {folder}.";
     pub const progress = "{done} of {total}";
     pub const show_install = "Show install";
+    pub const mods_waiting = "Ready to play. The changes to the mods aren't applied yet.";
     /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
@@ -277,6 +278,57 @@ pub const library = struct {
     pub const confirm_what = "Everything in this folder is deleted, saved games included. It can't be undone.";
 };
 
+/// The screen of the mods, `src/screens/mods.zig`.
+pub const mods = struct {
+    pub const title = "Mods";
+    pub const apply = "Apply";
+    pub const cancel = "Cancel changes";
+    pub const refresh = "Refresh";
+    pub const search = "Search";
+    pub const filters = struct {
+        pub const all = "All";
+        pub const on = "On";
+        pub const off = "Off";
+    };
+    pub const reading = "Reading the mods...";
+    pub const unread = "The mods can't be read: {reason}.";
+    pub const none = "No mods yet. The game reads them from the {folder} folder in its own.";
+    pub const no_match = "No mod like that.";
+    pub const beyond = "The game's own screen lists {most} mods. {count} more are in the folder, and stay as they are.";
+    pub const playing = "{game} is running. Changes to the mods can be applied when it ends.";
+    pub const author = "By {author}";
+    pub const checking = "Checking the archive...";
+    pub const replaces = "Replaces files of";
+    pub const replaced_by = "Has files replaced by";
+    // Why a mod won't load.
+    pub const unreadable = "Can't be opened: {reason}";
+    pub const engine_too_old = "Needs {engine} {version} or later";
+    pub const damaged = "Damaged: doesn't match its checksum";
+    pub const checksum_unread = "Its checksum file can't be read: {reason}";
+    pub const checksum_malformed = "Its checksum file isn't one";
+    pub const checksum_for_another = "Its checksum file is for another archive";
+    pub const checksum_gone = "Was downloaded, and its checksum file is missing";
+    pub const needs_missing = "Needs {name}, which is missing";
+    pub const needs_off = "Needs {name}, which is off";
+    pub const needs_after = "Needs {name}, which loads after it";
+    pub const needs_failed = "Needs {name}, which doesn't load";
+    // What else the player should know of one.
+    pub const twin = "Also there as {name}. The game loads both when both are on.";
+    pub const unlistable = "Always on, and loads last: the game's settings can't hold its name. Rename it to change that.";
+    pub const manifest_unread = "Its {file} can't be read: {reason}. The game loads the mod without it.";
+};
+
+/// The question about changes to the mods that aren't applied, `src/screens/unapplied.zig`.
+pub const unapplied = struct {
+    pub const title = "Changes to the mods aren't applied";
+    pub const play = "{game} would start with the mods as they were.";
+    pub const close = "They are lost when the launcher closes. They are for:";
+    pub const cannot = "They can't be applied now. Cancel, and see the Mods screen for the reason.";
+    pub const apply = "Apply";
+    pub const play_without = "Play without them";
+    pub const close_without = "Close without them";
+};
+
 /// The states of an installation in a word or two, for a list of them.
 pub const state_labels = struct {
     pub const ready = "Ready";
@@ -303,6 +355,7 @@ pub const states = struct {
 /// What the player can do with an installation, on buttons.
 pub const actions = struct {
     pub const change_settings = "Settings";
+    pub const change_mods = "Mods";
     pub const locate = "Find it";
     pub const copy = "Copy elsewhere";
     pub const download_engine = "Download {engine}";
@@ -454,6 +507,19 @@ pub fn reason(err: anyerror) []const u8 {
         error.OutOfMemory, error.SystemResources, error.ConcurrencyUnavailable => "the system is out of resources",
         // Rare, and its name is what a report needs.
         else => @errorName(err),
+    };
+}
+
+/// Why a file of a mod can't be used, to follow a colon.
+pub fn modReason(err: anyerror) []const u8 {
+    return switch (err) {
+        error.NotAnArchive => "it isn't a mod archive",
+        error.WrongSize => "it is cut short, or isn't whole",
+        error.BadList, error.Damaged => "it is damaged",
+        error.BadName => "it has a file whose name isn't allowed",
+        error.ListTooLong, error.TooManyFiles => "there are too many files",
+        error.TooLarge => "it is too large",
+        else => reason(err),
     };
 }
 

@@ -29,6 +29,8 @@ pub const App = struct {
     screen: Screen = .home,
     /// Whether the player is asked if the launcher may close.
     closing: bool = false,
+    /// The picture of the mod shown, as the window has it, and the number the list gives it.
+    picture: ?struct { number: u32, shown: ?views.Picture } = null,
 
     /// Takes in what happened since the last frame, even when there is no frame to draw.
     pub fn update(app: *App) Allocator.Error!void {
@@ -50,11 +52,18 @@ pub const App = struct {
             } else app.window.comeBack(),
         };
         if (app.instance) |instance| if (instance.called()) app.window.show();
+        // Mods come and go in the system's own windows.
+        if (app.window.takeReturn() and app.screen == .mods) try app.launcher.readMods();
         const unfinished = app.launcher.unfinished() != null;
         if (app.window.close_asked and unfinished) {
             app.window.close_asked = false;
             app.closing = true;
             // It may be minimized, and the question unseen.
+            app.window.show();
+        }
+        // The changes to the mods are asked about once nothing would stop halfway.
+        if (app.window.close_asked and !app.launcher.askClose()) {
+            app.window.close_asked = false;
             app.window.show();
         }
         // What the question was about is over.
@@ -80,7 +89,8 @@ pub const App = struct {
         if (app.closing) if (app.launcher.unfinished()) |unfinished| {
             const answer = confirm.closing(app.launcher, unfinished) orelse return;
             app.closing = false;
-            if (answer == .confirm) app.window.close_asked = true;
+            // The changes to the mods are the next question.
+            if (answer == .confirm) app.window.close_asked = app.launcher.askClose();
             return;
         };
         if (app.screen == .install) try app.launcher.proposeDestination();
@@ -91,12 +101,19 @@ pub const App = struct {
             .drop = if (dropped) |drop| .{ .x = drop.x, .y = drop.y } else null,
             .machine = .{ .sizes = app.window.display().sizes, .hdr = app.window.display().hdr },
         };
+        if (app.screen == .mods) view.picture = app.modPicture();
         app.screens.draw(if (app.launcher.starting != null) .starting else app.screen, &view);
         if (view.go) |screen| {
             // The file may have changed since the launcher read it.
             if (screen == .settings) try app.launcher.readGameSettings();
+            if (screen == .mods) try app.launcher.readMods();
             if (screen == .install) try app.launcher.refreshDestination();
             app.screen = screen;
+        }
+        if (view.mods) |action| try app.changeMods(action);
+        if (view.answer) |answer| {
+            try app.launcher.decide(answer);
+            if (app.launcher.close_agreed) app.window.close_asked = true;
         }
         if (view.set) |wish| try app.launcher.setGame(wish);
         if (view.set_preference) |change| try app.launcher.setPreference(change.name, change.value);
@@ -142,6 +159,40 @@ pub const App = struct {
             };
             if (failed) |why| try app.launcher.report(.{ .not_opened = .{ .what = name, .why = why } });
         }
+    }
+
+    fn changeMods(app: *App, action: views.ModAction) Allocator.Error!void {
+        if (action == .read) return app.launcher.readMods();
+        const list = app.launcher.mods() orelse return;
+        switch (action) {
+            .read => unreachable,
+            .choose => |name| try list.choose(name),
+            .toggle => |name| try list.toggle(name),
+            .move => |move| try list.moveTo(move.name, move.to),
+            .apply => try app.launcher.applyMods(),
+            .cancel => try list.cancel(),
+        }
+    }
+
+    /// The picture of the mod the player looks at, given to the window when it changed.
+    fn modPicture(app: *App) ?views.Picture {
+        const list = app.launcher.mods() orelse return null;
+        if (app.picture) |kept| {
+            if (kept.number == list.picture_number) return kept.shown;
+            if (kept.shown) |old| app.window.dropTexture(@ptrFromInt(@as(usize, @intCast(old.texture))));
+        }
+        const shown: ?views.Picture = if (list.picture) |picture| if (app.window.makeTexture(picture.width, picture.height, picture.rgba)) |texture|
+            .{ .texture = @intFromPtr(texture), .width = picture.width, .height = picture.height }
+        else
+            null else null;
+        app.picture = .{ .number = list.picture_number, .shown = shown };
+        return shown;
+    }
+
+    /// Whether nothing is being read that the screen shows.
+    pub fn isSettled(app: *const App) bool {
+        if (app.launcher.surveying != null) return false;
+        return if (app.screen == .mods) if (app.launcher.mods()) |list| !list.isBusy() else true else true;
     }
 
     fn openDialog(app: *App, pick: views.Pick) Allocator.Error!void {

@@ -24,6 +24,7 @@ pub const game: Game = .{
     .install = installer.install,
     .arguments = arguments,
     .settings = @import("starlancer_settings.zig").described,
+    .mods = &openreliant.mods,
 };
 
 /// The file that tells disc 1: the first setup program's cabinet.

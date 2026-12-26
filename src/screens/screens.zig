@@ -2,6 +2,7 @@
 
 const std = @import("std");
 
+const unapplied = @import("unapplied.zig");
 const View = @import("view.zig").View;
 
 /// Every screen, with what each keeps from one frame to the next.
@@ -12,6 +13,7 @@ pub const Screens = struct {
     installing: @import("installing.zig").Installing = .{},
     settings: @import("settings.zig").Settings = .{},
     library: @import("library.zig").Library = .{},
+    mods: @import("mods.zig").Mods = .{},
     preferences: @import("preferences.zig").PreferencesScreen = .{},
     about: @import("about.zig").About = .{},
     starting: @import("starting.zig").StartingScreen = .{},
@@ -20,6 +22,7 @@ pub const Screens = struct {
         switch (screen) {
             inline else => |which| @field(screens, @tagName(which)).draw(view),
         }
+        unapplied.draw(view);
     }
 };
 
