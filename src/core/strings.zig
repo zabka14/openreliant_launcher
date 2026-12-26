@@ -117,7 +117,7 @@ pub const install = struct {
     pub const start = "Install";
     pub const getting = "You can install as soon as the download is over.";
     pub const resuming = "Reading the discs again to resume the install...";
-    pub const discs_needed = "Choose the discs again to resume the install.";
+    pub const discs_needed = "To resume the install, choose any disc that is missing and start it again.";
 
     pub const destination = "Install in";
     pub const unfinished = "An install of {game} here didn't finish. It starts again, over what is there.";
