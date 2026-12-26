@@ -53,8 +53,8 @@ game while it runs, and the last problem. The screens show it. `App.update` lets
 jobs sent at each frame, and while the window is minimised.
 
 `src/core/game.zig` says what the launcher asks of a game: its name, its engine, the media it is
-installed from, what a file or a folder is, what the engine is given to play it, and the settings the
-player can change. `src/games/` answers for each game.
+installed from, what a file or a folder is, what the engine is given to play it, the settings the
+player can change, and how it keeps its mods. `src/games/` answers for each game.
 
 | File | Holds |
 |---|---|
@@ -64,6 +64,12 @@ player can change. `src/games/` answers for each game.
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
 | `src/core/sheet.zig` | What the settings are, from that file and the game's description, and what each choice of the player changes in it |
 | `src/core/field.zig` | Something the player can set, as data |
+| `src/core/mods.zig` | The mods in a game's folder: finding them, reading them, comparing an archive with its checksum file; the job that does it, and the one that reads a picture |
+| `src/core/mod_manifest.zig` | What a mod says of itself, and the version of the engine it needs |
+| `src/core/mod_order.zig` | Which mods are on, their order, why one won't load, which replace files of others, and the lines to write |
+| `src/core/mod_list.zig` | The mods of one installation as shown, with the changes that aren't applied |
+| `src/core/hog.zig`, `src/core/refpack.zig` | Reading a mod's archive, and the compression of the files in it |
+| `src/core/png.zig` | Reading a picture |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
@@ -373,6 +379,51 @@ the player did. It marks a field that can be put back, and gives it a button. A 
 folder or either, and can be cleared. A slider or a text counts as one change, once the player lets go
 of it. The form knows nothing of a file or a game, so that the options of an install use it too.
 
+## The mods
+
+A game that has mods describes how it keeps them (`Description` in `src/core/mods.zig`): the name of the
+folder, what the names of the archives end with, the manifest and its keys, and the sections of the
+settings file. OpenReliant's is in `src/games/openreliant.zig`.
+
+The rules are the game's own, so that its screen and the launcher's agree:
+
+- A mod is a folder or an archive in the folder of the mods. Names that start with a dot are left out.
+- A section of the settings file has a line for each mod, in the order they load. Only the value `0`
+  turns one off. The mods without a line are on, and load after the others in the order of their names.
+- A mod whose name can't be a key of the file is always on, and loads with those.
+- A mod doesn't load when the game can't open it, when it needs a newer engine, when its archive doesn't
+  match its checksum file, when it was downloaded and that file is gone, or when a mod it needs doesn't
+  load before it. The screen says which, in that order, also for the mods the game's screen leaves out.
+- A folder and an archive of the same name are two mods, and both load. The screen points them out.
+- The game's screen lists a fixed number of mods. The launcher shows the same ones, says how many more
+  there are, and leaves their lines as they are.
+
+A version with one dot, such as `1.1`, stands for `1.1.0`. Another text that isn't a version asks for
+nothing.
+
+**Changes** wait in the `ModList` until the player applies them. They are kept by the names of the mods:
+when the folder or the file is read again, what the player changed is made again on what is there now.
+A mod that goes away keeps its change in case it comes back. The launcher keeps the changes of the
+installations that aren't shown too. It asks what becomes of them before it starts the game or closes
+(`Launcher.question`, `src/screens/unapplied.zig`). Removing an installation from the list drops its changes.
+
+**Applying** reads the settings file again and writes all the lines in one go. The file then has a line
+for each mod, as the game's screen writes them. Lines that are in order already keep their place, and
+the lines of mods that aren't in the folder stay, where the game's screen would drop them. Nothing is
+written while the game runs.
+
+**The folder is read** in a job when the screen opens, when the player asks, and when they come back to
+the launcher's window. The list shows first, and the archives are compared with their checksum files
+after that. An archive that has the size and the date it had isn't compared again.
+
+A mod isn't trusted. There is a limit to what is read of it: 256 KiB of a manifest, 8 MiB of an archive's
+list, 65,536 files in a folder, 64 MiB of names for all the mods, and 16 MiB and 16 million pixels of a
+picture. Nothing of it is ever run.
+
+**Installing a mod** (issues #22 and #23) can use `hog.Archive.open`, which refuses an archive that the
+game would refuse, `Manifest.read`, `mods.findFolder` and `Description.plainName`. `Launcher.readMods`
+shows the result.
+
 ## One launcher at a time
 
 The launcher holds `launcher.lock` in its data folder while it runs. Launchers with different data
@@ -560,7 +611,8 @@ disk, the Russian release and real discs weren't tried.
 
 When the window is asked to close during an install, a copy, a deletion, a download, or while an archive
 of the engine is added, the launcher asks first (`src/screens/confirm.zig`). `Launcher.unfinished` says what would stop halfway. The question goes away
-when that is over. The game isn't in it, since it goes on without the launcher.
+when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
+aren't applied are asked about after that ("The mods").
 
 ## Copying a game
 

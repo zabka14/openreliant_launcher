@@ -47,8 +47,8 @@ pub const State = union(enum) {
     /// What the player can do, the first being what the state asks for.
     pub fn actions(state: State) []const Action {
         return switch (state) {
-            .ready => &.{ .play, .change_settings, .open_folder },
-            .partial => &.{ .play, .complete, .change_settings, .open_folder },
+            .ready => &.{ .play, .change_settings, .change_mods, .open_folder },
+            .partial => &.{ .play, .complete, .change_settings, .change_mods, .open_folder },
             // Installing again and deleting come with issue #7.
             .incomplete => &.{ .open_folder, .remove },
             .not_found => |found| switch (found) {
@@ -125,6 +125,8 @@ pub const Action = enum {
     complete,
     /// Change the game's own settings.
     change_settings,
+    /// Choose which mods are on, and their order.
+    change_mods,
     /// Say which folder the game is in now.
     locate,
     /// Copy the game into a folder that can be written to.
@@ -201,7 +203,7 @@ test "a game that lacks what a disc holds can be played" {
 
 test "each state offers what fits it" {
     for ([_]struct { State, []const Action }{
-        .{ .ready, &.{ .play, .change_settings, .open_folder } },
+        .{ .ready, &.{ .play, .change_settings, .change_mods, .open_folder } },
         .{ .incomplete, &.{ .open_folder, .remove } },
         .{ .{ .not_found = .no_folder }, &.{ .locate, .remove } },
         .{ .{ .not_writable = error.AccessDenied }, &.{ .copy, .play, .open_folder } },

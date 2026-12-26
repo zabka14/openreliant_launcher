@@ -33,6 +33,13 @@ test {
     _ = @import("core/tar.zig");
     _ = @import("core/held.zig");
     _ = @import("core/ini.zig");
+    _ = @import("core/hog.zig");
+    _ = @import("core/refpack.zig");
+    _ = @import("core/png.zig");
+    _ = @import("core/mods.zig");
+    _ = @import("core/mod_manifest.zig");
+    _ = @import("core/mod_order.zig");
+    _ = @import("core/mod_list.zig");
     _ = @import("core/instance.zig");
     _ = @import("core/pace.zig");
     _ = @import("core/job.zig");
@@ -76,6 +83,8 @@ test {
     _ = @import("screens/home.zig");
     _ = @import("screens/install.zig");
     _ = @import("screens/library.zig");
+    _ = @import("screens/mods.zig");
+    _ = @import("screens/unapplied.zig");
     _ = @import("screens/screens.zig");
     _ = @import("screens/settings.zig");
     _ = @import("screens/view.zig");
@@ -86,6 +95,7 @@ test {
     _ = @import("ui/gui.zig");
     _ = @import("ui/layout.zig");
     _ = @import("ui/list.zig");
+    _ = @import("ui/mod_row.zig");
     _ = @import("ui/page.zig");
     _ = @import("ui/theme.zig");
     _ = @import("ui/widgets.zig");

@@ -3,6 +3,7 @@
 const std = @import("std");
 
 const engines = @import("../core/engines.zig");
+const Mods = @import("../core/mods.zig").Description;
 
 pub const engine: engines.Engine = .{
     .id = "openreliant",
@@ -15,6 +16,33 @@ pub const engine: engines.Engine = .{
     .log = "openreliant.log",
     .report = "https://github.com/OpenReliant/openreliant/issues/new/choose",
     .issues = "https://github.com/OpenReliant/openreliant/issues",
+};
+
+/// How OpenReliant keeps the mods of a game it plays.
+pub const mods: Mods = .{
+    .folder = "mods",
+    .archive_extension = ".hog",
+    .checksum_extension = ".sha256",
+    .manifest = "mod.ini",
+    .manifest_layout = .{
+        .section = "Mod",
+        .name = "Name",
+        .version = "Version",
+        .author = "Author",
+        .description = "Description",
+        .url = "Url",
+        .engine = "OpenReliant",
+        .requires = "Requires",
+        .files_section = "Text",
+        .files = &.{ "Strings", "Itac", "Subtitles" },
+    },
+    .picture = "mod.png",
+    .own_files = &.{"license.txt"},
+    // Scripts, shaders and documentation.
+    .own_extensions = &.{ ".luau", ".frag", ".glsl", ".md" },
+    .order_section = "OpenReliantMods",
+    .downloaded_section = "OpenReliantInstalledMods",
+    .most_listed = 255,
 };
 
 test engine {

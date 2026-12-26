@@ -32,6 +32,7 @@ pub const game: Game = .{
     },
     .arguments = arguments,
     .settings = @import("starlancer_settings.zig").described,
+    .mods = &openreliant.mods,
 };
 
 const options = [_]Option{
