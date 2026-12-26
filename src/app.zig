@@ -9,8 +9,11 @@ const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
 const ModCatalogue = @import("core/mod_catalogue.zig").ModCatalogue;
 const png = @import("core/png.zig");
+const looks = @import("core/look.zig");
+const Sound = @import("core/wave.zig").Sound;
 const dialogs = @import("platform/dialog.zig");
 const open = @import("platform/open.zig");
+const sound = @import("platform/sound.zig");
 const Window = @import("platform/window.zig").Window;
 const beside = @import("screens/beside.zig");
 const confirm = @import("screens/confirm.zig");
@@ -18,6 +21,7 @@ const screens = @import("screens/screens.zig");
 const Screen = screens.Screen;
 const views = @import("screens/view.zig");
 const gui = @import("ui/gui.zig");
+const skin = @import("ui/skin.zig");
 
 pub const App = struct {
     launcher: *Launcher,
@@ -38,8 +42,18 @@ pub const App = struct {
     picture: ?Shown = null,
     /// Those of the mods of the catalogue, at the places that it keeps them.
     thumbnails: [ModCatalogue.most_pictures]?Shown = @splat(null),
+    /// The pictures of the look, as the window has them, and the number of that look.
+    dress: Dress = .{},
+    player: sound.Player = .{},
 
     const Shown = struct { number: u32, shown: ?views.Picture };
+
+    const Dress = struct {
+        /// 0 for none.
+        number: u32 = 0,
+        backgrounds: std.EnumArray(looks.Scene, ?skin.Texture) = .initFill(null),
+        button: ?skin.Button = null,
+    };
 
     /// Takes in what happened since the last frame, even when there is no frame to draw.
     pub fn update(app: *App) Allocator.Error!void {
@@ -104,6 +118,8 @@ pub const App = struct {
 
     /// Draws the current screen, then does what it asked for.
     pub fn frame(app: *App) Allocator.Error!void {
+        app.wearLook();
+        defer app.playSounds();
         if (app.closing) if (app.launcher.unfinished()) |unfinished| {
             const answer = confirm.closing(app.launcher, unfinished) orelse return;
             app.closing = false;
@@ -239,24 +255,86 @@ pub const App = struct {
         }
     }
 
+    /// Has the screen drawn with the look that the player has, or with the neutral one.
+    fn wearLook(app: *App) void {
+        const look = app.launcher.look();
+        const number = if (look != null) app.launcher.wardrobe.number else 0;
+        if (app.dress.number != number) {
+            app.dropLook();
+            app.dress.number = number;
+            if (look) |worn| {
+                for (std.enums.values(looks.Scene)) |scene| {
+                    const background = worn.backgrounds.get(scene) orelse continue;
+                    app.dress.backgrounds.set(scene, app.makeTexture(background.picture.width, background.picture.height, background.picture.rgba));
+                }
+                if (worn.button) |button| if (app.makeTexture(button.width, button.height, button.rgba)) |texture| {
+                    app.dress.button = .{ .texture = texture, .veil = skin.veilFor(button.rgba) };
+                };
+            }
+        }
+        const worn = look orelse return skin.wear(null, null);
+        const scene = app.sceneShown();
+        const background: ?skin.Background = if (app.dress.backgrounds.get(scene)) |texture|
+            .{ .texture = texture, .placement = worn.backgrounds.get(scene).?.placement }
+        else
+            null;
+        skin.wear(background, app.dress.button);
+    }
+
+    fn makeTexture(app: *App, width: u32, height: u32, rgba: []const u8) ?skin.Texture {
+        const texture = app.window.makeTexture(width, height, rgba) orelse return null;
+        return .{ .id = @intFromPtr(texture), .width = width, .height = height };
+    }
+
+    fn dropLook(app: *App) void {
+        for (&app.dress.backgrounds.values) |given| if (given) |texture| app.window.dropTexture(@ptrFromInt(@as(usize, @intCast(texture.id))));
+        if (app.dress.button) |button| app.window.dropTexture(@ptrFromInt(@as(usize, @intCast(button.texture.id))));
+        app.dress = .{};
+    }
+
+    /// What the current screen is for a look.
+    fn sceneShown(app: *const App) looks.Scene {
+        return switch (app.screen) {
+            .home => .home,
+            .install, .options => .prepare,
+            .installing => if (app.launcher.installing) |installing| if (installing.flow.phase == .done) .installed else .installing else .other,
+            // The countdown before the game starts stands in for the home screen.
+            .starting => .home,
+            .versions, .settings, .library, .mods, .catalogue, .preferences, .about, .launch_options, .listing => .other,
+        };
+    }
+
+    /// Plays the look's sounds: a click for each button, and its music for as long as an install runs.
+    fn playSounds(app: *App) void {
+        const pressed = skin.takePress();
+        const look = app.launcher.look() orelse return app.player.stopMusic();
+        if (pressed) if (look.click) |click| app.player.play(soundOf(click));
+        const music = look.music orelse return app.player.stopMusic();
+        if (app.launcher.installRuns()) app.player.playMusic(soundOf(music)) else app.player.stopMusic();
+    }
+
+    fn soundOf(given: Sound) sound.Sound {
+        return .{ .rate = given.rate, .channels = given.channels, .bits = given.bits, .samples = given.samples };
+    }
+
     /// The picture of the mod the player looks at, given to the window when it changed.
     fn modPicture(app: *App) ?views.Picture {
         const list = app.launcher.mods() orelse return null;
-        return app.texture(&app.picture, list.picture_number, list.picture);
+        return app.keepPicture(&app.picture, list.picture_number, list.picture);
     }
 
     /// The pictures of the mods of the catalogue that are there.
     fn modThumbnails(app: *App) Allocator.Error![]const views.Thumbnail {
         var all: std.ArrayList(views.Thumbnail) = .empty;
         for (&app.thumbnails, &app.launcher.catalogue.pictures) |*kept, picture| {
-            const shown = app.texture(kept, picture.number, picture.picture) orelse continue;
+            const shown = app.keepPicture(kept, picture.number, picture.picture) orelse continue;
             try all.append(gui.frameArena(), .{ .place = picture.entry.?, .picture = shown });
         }
         return all.items;
     }
 
     /// `picture` as the window has it in `kept`, given to the window again when its number changed.
-    fn texture(app: *App, kept: *?Shown, number: u32, picture: ?png.Picture) ?views.Picture {
+    fn keepPicture(app: *App, kept: *?Shown, number: u32, picture: ?png.Picture) ?views.Picture {
         if (kept.*) |known| {
             if (known.number == number) return known.shown;
             if (known.shown) |old| app.window.dropTexture(@ptrFromInt(@as(usize, @intCast(old.texture))));
@@ -272,6 +350,7 @@ pub const App = struct {
     /// Whether nothing is being read that the screen shows.
     pub fn isSettled(app: *const App) bool {
         if (app.launcher.surveying != null) return false;
+        if (app.launcher.preferences().disc_look and app.launcher.wardrobe.isReading()) return false;
         if (app.screen != .mods and app.screen != .catalogue) return true;
         if (app.launcher.mods()) |list| if (list.isBusy()) return false;
         return app.screen == .mods or !app.launcher.catalogue.isBusy();

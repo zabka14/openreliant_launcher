@@ -294,6 +294,8 @@ test "reading a file never loses a cancel" {
             return false;
         }
     };
+    // It takes as much as `readFileAlloc` does.
+    try std.testing.expectError(error.StreamTooLong, readFile(io, tmp.dir, "file", std.testing.allocator, .limited(4)));
     for (0..50) |_| {
         var reading: Reading = .{};
         var running = try io.concurrent(Reading.run, .{ &reading, tmp.dir });

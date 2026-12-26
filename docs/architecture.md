@@ -81,6 +81,10 @@ for each game.
 | `src/core/mod_catalogue.zig` | The catalogue as shown: what was read for the installation shown, and the pictures on the screen |
 | `src/core/hog.zig`, `src/core/refpack.zig` | Reading a mod's archive, and the compression of the files in it |
 | `src/core/png.zig` | Reading a picture |
+| `src/core/look.zig` | The look of a game's original installer: reading it from the disc, keeping it, reading it again |
+| `src/core/disc_image.zig` | Reading one file of a disc image |
+| `src/core/pe_resources.zig` | Finding the resources of a Windows library, as data |
+| `src/core/wave.zig` | Reading a sound |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
@@ -1081,8 +1085,84 @@ A screen starts a `Page` (`src/ui/page.zig`) with the slots it uses, and puts it
 | `buttons` | What the player can do |
 
 The screen never places a control in the window. `src/ui/layout.zig` gives each slot its rectangle in
-the neutral look, in the design's pixels, and another look can give its own. The design is for a
-window of 960 by 600. `gui.px` scales the design's pixels to the display.
+the neutral look, in the design's pixels, and another look can give its own (below). The design is for
+a window of 960 by 600. `gui.px` scales the design's pixels to the display.
+
+## The original installer's look
+
+Once the player has given the disc that has it, the launcher can take the pictures and the sounds of
+the game's original installer. Nothing of them comes with the launcher. The launcher's
+settings can turn the look off, which brings the neutral one back at once, and nothing is read then.
+
+### Reading it
+
+A game's description says where its look is (`Description` in `src/core/look.zig`). For StarLancer
+(`src/games/starlancer_look.zig`) it is in the resources of `SETUPENU.DLL`, in the disc's own folder:
+
+| Resource | Used for |
+|---|---|
+| `SCREEN_AUTORUN` | The background of the home screen |
+| `SCREEN_INSTALL` | What comes before an install |
+| `SCREEN_FILECOPY` | An install that runs, or that failed |
+| `SCREEN_COMPLETE` | An install that succeeded |
+| `SCREEN_WELCOME` | Every other screen |
+| `BUTTON_MAIN` | The buttons |
+| `BUTTONCLICK.WAV` | A click on a button |
+| `500.WAV` | The music, for as long as an install runs |
+| `TEXT/LAYOUTFILE` | The places and the colours |
+
+`Wardrobe` reads them in a job when the disc is recognised, and keeps the parts as they are on the disc
+in one file, `cache/<game>-look`. The next starts read that file. Another disc with a look replaces it.
+A disc without one changes nothing, and the player is told nothing: a part that is missing, or that
+can't be read, is left to the neutral look. Without any picture there is no look.
+
+A disc in a drive isn't read while an install runs: a drive reads one thing at a time, and doesn't let go of
+a disc that has a file open. The reading stops when an install starts or when the disc leaves, and starts
+again once the disc is free. An image on the disk is read during an install too.
+
+OpenReliant's tools can't give one file of an image, so the launcher reads it itself, from an image of
+the disc's data (`.iso`), one of its whole sectors (`.bin`, `.img`), a Nero image (`.nrg`) written a
+disc at once, or a folder that holds the disc's files. Other images, such as `.cdi`, install the game
+all the same and give no look.
+
+None of it is trusted, the cache included. The library is read as data: the system never loads it, and
+nothing of it is run. Each place and size is checked against the file before it is used, and there are
+limits: 64 MiB for the library, 16 MiB for a part, 1 MiB for the disc's list of files and for the
+layout, 2 million pixels for a picture. A sound has to be plain samples of 8 or 16 bits. The tests
+give each of these readers thousands of damaged files.
+
+### Drawing it
+
+The program sets the background and the buttons before each frame (`App.wearLook`), and
+`src/ui/skin.zig` draws them. The screens know nothing of it.
+
+- The picture is shown whole, in the middle of the window.
+- A dark panel stands behind each slot. It is dark enough for each text to have a contrast of 4.5 to 1
+  over any picture, white included. A colour of the look that would have less is left out.
+- The picture of a button is stretched in its middle alone. The panel between the picture and its words
+  is as dark as its lightest pixel asks for. Magenta is clear.
+- The look's rectangles are used when the screen can do with them. When a slot would be too small, out
+  of the window or over another one, the whole screen has the neutral look's places. A slot without a
+  rectangle has its neutral place, and the content takes what is left between the others. The buttons
+  take only the height of theirs, since the launcher's stand side by side.
+
+### What isn't known
+
+The names above, the sizes and the clear colour were seen on the French disc 1 alone.
+
+- **Unverified:** the look on a real disc. All of it was tried with files made by hand.
+- **Unknown:** whether the English, German and Russian discs have these resources. One without them
+  keeps the neutral look.
+- **Unverified:** the form of `TEXT/LAYOUTFILE`. It is known to give, page by page, the background, the
+  rectangles of the texts, the places of the buttons and the colours, but not how. The reader takes
+  only what a line says without doubt, with the rules that `place` gives in
+  `src/games/starlancer_look.zig`. It uses rectangles only when the file itself tells whether their
+  numbers are two corners, or a corner and a size.
+- **Unknown:** the order of the button's six states. Only the first is used, as the button at rest, and
+  the launcher draws the others itself.
+- **Unknown:** the names of the progress bar and of the eight panels shown during the copy. They aren't
+  used.
+- **Unknown:** whether the sounds are plain samples. Compressed ones are left out.
 
 ## Long operations
 
@@ -1115,6 +1195,7 @@ the user (`src/platform/user_folder.zig`).
 | `cache/openreliant-launcher-releases.json` | GitHub's last answer about the launcher's latest release |
 | `cache/<engine>-releases.json` | GitHub's last answer about the engine's latest release. With pre-releases, `cache/<engine>-prereleases.json` |
 | `cache/thumbnails/` | The pictures of the mods in the catalogue |
+| `cache/<game>-look` | The original installer's look, read from the player's disc. It is made from the game's files, so it is never shared |
 | `games/` | The games installed where the launcher proposes |
 
 The launcher also writes the game's settings file, in the game's folder.
@@ -1147,6 +1228,7 @@ of `Preferences`, its key, its words and a line of that list.
 | `OlderVersions` | `1` | How many versions older than the one in use are kept, up to 255. The screen goes up to 10. A lower number holds from the next update on |
 | `WhilePlaying` | `minimize` | What the window does when the game starts: `stay`, `minimize` or `close` |
 | `StartGame` | `no` | The launcher starts the game as it opens |
+| `DiscLook` | `yes` | The launcher takes the look of the game's original installer, once a disc gave one |
 
 An entry that this version doesn't understand stays in the file, and its id isn't given again.
 

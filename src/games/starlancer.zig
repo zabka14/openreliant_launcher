@@ -36,6 +36,7 @@ pub const game: Game = .{
     },
     .settings = @import("starlancer_settings.zig").described,
     .mods = &openreliant.mods,
+    .look = &@import("starlancer_look.zig").described,
 };
 
 const options = [_]Option{
@@ -284,6 +285,11 @@ pub const own_words = [_][]const u8{
     "starlancer",
     "lancer.cab",
     "setupenu.dll",
+    "layoutfile",
+    "screen_autorun",
+    "button_main",
+    "buttonclick.wav",
+    "500.wav",
     "tcachehw.dat",
     "language.dll",
     "ranguage.dll",
