@@ -12,6 +12,7 @@ const Job = @import("job.zig").Job;
 const corner_name = @import("mod_place.zig").corner_name;
 const Mods = @import("mods.zig").Description;
 const paths = @import("paths.zig");
+const isStage = @import("stage.zig").isStage;
 const stand_in = @import("stand_in.zig");
 
 pub const Event = union(enum) {
@@ -55,10 +56,10 @@ pub const Command = struct {
 };
 
 /// What the folder of a copy that isn't whole has after its name.
-const unfinished = ".partial";
+pub const unfinished = ".partial";
 /// Where the files go in that folder. A game is looked for in a folder and in those directly in it,
 /// so it isn't found this far down if the launcher stops halfway.
-const inside_first = "unfinished";
+pub const inside_first = "unfinished";
 const inside = inside_first ++ std.fs.path.sep_str ++ "copy";
 
 /// What `pour` needs of a buffer.
@@ -184,6 +185,8 @@ const Work = struct {
             // The folder of the mods can be spelled in another case.
             if (corner) |left_out| if (std.ascii.eqlIgnoreCase(path, left_out)) continue;
             if (entry.kind == .directory) {
+                // What was being added to the game, which a launcher that was stopped left.
+                if (std.fs.path.dirname(path) == null and try isStage(io, from, path)) continue;
                 try walker.enter(io, entry);
                 try folders.append(arena, path);
                 continue;
@@ -370,10 +373,10 @@ test "a copy has every file and folder, and says how far it is in bytes" {
     try fixture.expectFile("game/game.dat", "the game");
 }
 
-test "what a change of the mods left isn't copied" {
+test "what a change of the mods or a completion left isn't copied" {
     var fixture: Fixture = try .create();
     defer fixture.destroy();
-    for ([_][]const u8{ "game/mods/.launcher/new/two", "game/other/.launcher" }) |name| try fixture.tmp.dir.createDirPath(testing.io, name);
+    for ([_][]const u8{ "game/mods/.launcher/new/two", "game/other/.launcher", "game/launcher.partial/unfinished/text", "game/launcher 2.partial", "game/launcher 3.partial/mine" }) |name| try fixture.tmp.dir.createDirPath(testing.io, name);
     try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "game/mods/.launcher/new/two/a.shp", .data = "half a mod" });
     var mods = stand_in.game.mods.?.*;
     mods.folder = "MODS";
@@ -381,6 +384,8 @@ test "what a change of the mods left isn't copied" {
     try testing.expect((try fixture.wait()).? == .done);
     try fixture.expectEntries("copies/game/mods", &.{ "empty", "one.txt" });
     try fixture.expectEntries("copies/game/other", &.{".launcher"});
+    // The player's own folder has something else in it.
+    try fixture.expectEntries("copies/game", &.{ "game.dat", "mods", "nothing", "other", "launcher 3.partial" });
 }
 
 test "a copy never goes over what is there" {

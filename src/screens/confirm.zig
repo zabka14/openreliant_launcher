@@ -36,6 +36,7 @@ pub fn closing(launcher: *const Launcher, unfinished: Launcher.Unfinished) ?Answ
         defer page.close();
         widgets.text(switch (unfinished) {
             .install => gui.fill(texts.install, .{ .game = launcher.game.name }),
+            .complete => gui.fill(texts.complete, .{ .game = launcher.game.name }),
             .copy => gui.fill(texts.copy, .{ .game = launcher.game.name }),
             .delete => gui.fill(texts.delete, .{ .game = launcher.game.name }),
             .mod => gui.fill(texts.mod, .{ .game = launcher.game.name }),

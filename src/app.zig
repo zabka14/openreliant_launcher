@@ -57,6 +57,7 @@ pub const App = struct {
             .failed => |why| try app.launcher.report(.{ .no_dialog = why }),
         };
         app.launcher.preparing = app.screen == .install or app.screen == .options;
+        app.launcher.adding = app.screen == .complete;
         try app.launcher.update();
         const asks = app.launcher.awaited() != null;
         if (asks and !app.asked) {
@@ -106,6 +107,8 @@ pub const App = struct {
             .install_folder => try app.launcher.pickDestination(path),
             .mod => try app.launcher.addMod(&.{path}),
             .disc => |index| try app.launcher.pickDisc(index, path),
+            .added_disc => |index| try app.launcher.pickAddedDisc(index, path),
+            .added_translation => try app.launcher.completion.giveTranslation(path),
             .install_option => |index| try app.launcher.setOption(index, .{ .path = path }),
         }
     }
@@ -185,6 +188,13 @@ pub const App = struct {
             const count = app.launcher.discs.game.media.len;
             for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
         };
+        if (view.drop_added) |first| if (dropped) |drop| {
+            const count = app.launcher.completion.discs.game.media.len;
+            for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickAddedDisc(index % count, path);
+        };
+        if (view.set_text) |text| try app.launcher.setText(text);
+        if (view.clear_translation) try app.launcher.completion.giveTranslation("");
+        if (view.complete) try app.launcher.complete();
         if (view.clear_disc) |index| app.launcher.clearDisc(index);
         if (view.take_drive) |index| try app.launcher.takeDrive(index);
         if (view.install_without) try app.launcher.answerInstall(.without);
@@ -278,7 +288,7 @@ pub const App = struct {
     fn sceneShown(app: *const App) looks.Scene {
         return switch (app.screen) {
             .home => .home,
-            .install, .options => .prepare,
+            .install, .options, .complete => .prepare,
             .installing => if (app.launcher.installing) |installing| if (installing.flow.phase == .done) .installed else .installing else .other,
             // The countdown before the game starts stands in for the home screen.
             .starting => .home,
