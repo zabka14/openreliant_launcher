@@ -107,9 +107,12 @@ pub const Mods = struct {
             if (widgets.button(words.apply, .{ .kind = .main, .enabled = changed and launcher.canSetGame() and launcher.canApply(list.?) })) view.mods = .apply;
             if (widgets.button(words.cancel, .{ .enabled = changed })) view.mods = .cancel;
             if (widgets.button(words.refresh, .{ .enabled = list != null and list.?.reading == null })) view.mods = .read;
-            if (launcher.catalogue.exists()) if (widgets.button(strings.catalogue.open, .{})) {
-                view.go = .catalogue;
-            };
+            if (launcher.catalogue.exists()) {
+                if (widgets.button(strings.catalogue.open, .{})) view.go = .catalogue;
+            } else if (launcher.installation() != null and launcher.game.mods != null and launcher.game.mods.?.repositories != null) {
+                // The way back to the catalogue, which an empty list hides.
+                if (widgets.button(strings.repositories.open, .{})) view.go = .repositories;
+            }
             if (widgets.button(strings.common.back, .{})) view.go = .home;
         }
     }

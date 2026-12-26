@@ -49,6 +49,7 @@ test {
     _ = @import("core/png.zig");
     _ = @import("core/catalogue.zig");
     _ = @import("core/mod_catalogue.zig");
+    _ = @import("core/repository_list.zig");
     _ = @import("core/mods.zig");
     _ = @import("core/mod_manifest.zig");
     _ = @import("core/mod_order.zig");
@@ -118,6 +119,7 @@ test {
     _ = @import("screens/listing.zig");
     _ = @import("screens/launch_options.zig");
     _ = @import("screens/catalogue.zig");
+    _ = @import("screens/repositories.zig");
     _ = @import("ui/catalogue_row.zig");
     _ = @import("screens/mods.zig");
     _ = @import("screens/mod_questions.zig");

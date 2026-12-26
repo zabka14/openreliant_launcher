@@ -20,6 +20,7 @@ pub const Screens = struct {
     library: @import("library.zig").Library = .{},
     mods: @import("mods.zig").Mods = .{},
     catalogue: @import("catalogue.zig").Catalogue = .{},
+    repositories: @import("repositories.zig").Repositories = .{},
     preferences: @import("preferences.zig").PreferencesScreen = .{},
     about: @import("about.zig").About = .{},
     starting: @import("starting.zig").StartingScreen = .{},

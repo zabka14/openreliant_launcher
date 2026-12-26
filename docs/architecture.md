@@ -80,6 +80,7 @@ for each game.
 | `src/core/mod_order.zig` | Which mods are on, their order, why one won't load, which replace files of others, and the lines to write |
 | `src/core/mod_list.zig` | The mods of one installation as shown, with the changes that aren't applied |
 | `src/core/catalogue.zig` | The catalogue of mods: the repositories in the game's settings, reading their lists and their pictures, and what can be done with each mod |
+| `src/core/repository_list.zig` | Changing which repositories a game reads: what each change writes, and why one can't be added |
 | `src/core/mod_catalogue.zig` | The catalogue as shown: what was read for the installation shown, and the pictures on the screen |
 | `src/core/hog.zig`, `src/core/refpack.zig` | Reading a mod's archive, and the compression of the files in it |
 | `src/core/png.zig` | Reading a picture |
@@ -759,6 +760,25 @@ of its settings file (`Description.repositories`), and so does the launcher, by 
 - the first repository that lists a mod wins, whatever the case of its id;
 - a repository that fails doesn't stop the others. `Catalogue.failed` keeps it with the reason, and the
   screen names it. One whose list is in a later format asks the player to update the launcher.
+
+**Choosing them** (`src/screens/repositories.zig`): the player adds, removes and moves repositories, and
+each change is written at once (`Launcher.setRepositories`), when the game's settings can be changed and
+no mod is being added. `repository_list.plan` gives the lines:
+
+- the first one added to a file without the section also writes the official one, which the game would
+  leave out otherwise. A list that is there and empty stays without it, since the player took it out;
+- one that is added goes last, so that it takes no mod from the others;
+- removing the last one leaves the section there and empty, so there is no catalogue, in the launcher or
+  in the game. The Mods screen then leads to the repositories in place of the catalogue, and a button
+  puts the official one back;
+- moving one writes its line again, with those that follow the first of the two places. The lines that
+  name no repository stay.
+
+A name must be able to be a key of the file, and be in the list once, in any case. An address must be one
+that the game asks (`fetch.isAddress`): HTTPS, or HTTP, which both ask over HTTPS, or one on this
+computer. Whether a list is there is only known once the catalogue is read, and a change reads nothing by
+itself when the launcher may not look for updates. A repository that couldn't be read is named with the
+reason in the catalogue and in the list.
 
 **When it is read**: once when the player looks at their mods, if the launcher may go on the network by
 itself, to tell which have a newer version; when the player opens the catalogue; and when they press
