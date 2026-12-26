@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 
+const strings = @import("../core/strings.zig");
+
 /// The display's scale, which turns the design's pixels into ImGui's. The program sets it.
 pub var scale: f32 = 1;
 
@@ -21,6 +23,16 @@ pub fn newFrame() void {
 /// `value` design pixels in ImGui's.
 pub fn px(value: f32) f32 {
     return value * scale;
+}
+
+/// Text made for this frame, as `std.fmt` writes it.
+pub fn print(comptime format: []const u8, args: anytype) []const u8 {
+    return std.fmt.allocPrint(frameArena(), format, args) catch @panic("out of memory");
+}
+
+/// `template` with its places filled, as `strings.fill` does, for this frame.
+pub fn fill(template: []const u8, values: anytype) []const u8 {
+    return strings.fill(frameArena(), template, values) catch @panic("out of memory");
 }
 
 /// `value` with a NUL after it, for ImGui, for this frame.

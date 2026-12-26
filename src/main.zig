@@ -6,10 +6,14 @@ const std = @import("std");
 const App = @import("app.zig").App;
 const cli = @import("cli.zig");
 const DataFolder = @import("core/data_folder.zig").DataFolder;
+const Launcher = @import("core/launcher.zig").Launcher;
 const Settings = @import("core/settings.zig").Settings;
 const strings = @import("core/strings.zig");
+const games = @import("games/registry.zig");
+const dialog = @import("platform/dialog.zig");
 const user_folder = @import("platform/user_folder.zig");
-const Window = @import("platform/window.zig").Window;
+const window_file = @import("platform/window.zig");
+const Window = window_file.Window;
 const fonts = @import("ui/fonts.zig");
 const gui = @import("ui/gui.zig");
 const theme = @import("ui/theme.zig");
@@ -56,12 +60,23 @@ pub fn main(init: std.process.Init) !u8 {
     defer window.close();
     fonts.load();
 
-    var app: App = .{ .settings = &settings, .version = version, .screen = options.screen };
+    var launcher: Launcher = try .init(init.gpa, io, window_file.wake, &settings, &games.all);
+    defer launcher.deinit();
+    var app: App = .{
+        .launcher = &launcher,
+        .window = &window,
+        .version = version,
+        .dialog = .init(init.gpa),
+        .screen = options.screen,
+    };
+    defer app.dialog.deinit();
     const background = theme.vec4(theme.ground);
     var styled_for: ?f32 = null;
     var frame: usize = 0;
     while (!window.close_asked) {
-        if (!window.readEvents()) continue;
+        const visible = window.readEvents();
+        try app.update();
+        if (!visible) continue;
         if (styled_for != window.scale) {
             theme.apply(window.scale);
             gui.scale = window.scale;
@@ -69,7 +84,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
         gui.newFrame();
         window.beginFrame();
-        app.frame();
+        try app.frame();
         frame += 1;
         if (options.screenshot) |path| if (frame > frames_before_picture) {
             try window.save(background, path);

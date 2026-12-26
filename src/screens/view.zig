@@ -1,17 +1,39 @@
 //! What a screen is given to draw a frame, and how it asks for something. A screen knows the core
-//! and the interface alone: what it shows comes from here, and what it can't do itself, such as
-//! opening another screen, it asks for here, and the program does it (`src/app.zig`).
+//! and the interface alone: what it shows comes from here, and what it wants done, such as opening
+//! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
-const Game = @import("../core/game.zig").Game;
-const Settings = @import("../core/settings.zig").Settings;
+const Launcher = @import("../core/launcher.zig").Launcher;
 const Screen = @import("screens.zig").Screen;
 
 pub const View = struct {
-    /// The game the launcher shows.
-    game: *const Game,
-    settings: *Settings,
+    /// What the launcher knows, to show: the game, its installation, its engine, what runs.
+    launcher: *const Launcher,
     /// The launcher's own version.
     version: []const u8,
     /// Set by a screen to open another once the frame is drawn.
     go: ?Screen = null,
+    /// Set to start the game.
+    play: bool = false,
+    /// Set to open the system's dialog. `App.picked` takes what the player chose there.
+    pick: ?Pick = null,
+};
+
+/// A folder or a file to ask the player for, with the system's dialog.
+pub const Pick = struct {
+    /// What it is for.
+    what: What,
+    kind: enum { folder, file },
+    /// The file types the dialog offers. None shows every file.
+    filters: []const Filter = &.{},
+    /// The folder the dialog opens on.
+    start: ?[]const u8 = null,
+
+    pub const What = enum { game_folder, engine_program };
+
+    pub const Filter = struct {
+        /// A name from the table of strings.
+        name: []const u8,
+        /// Extensions without their dots, split by semicolons, or `*` for every file.
+        pattern: []const u8,
+    };
 };

@@ -9,6 +9,10 @@
 //! may not have) comes with the first screen that needs it.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+const Engine = @import("engines.zig").Engine;
 
 pub const Game = struct {
     /// What the launcher's settings call the game. It never changes, and is made of small letters,
@@ -16,6 +20,26 @@ pub const Game = struct {
     id: []const u8,
     /// The game's name, as the player reads it.
     name: []const u8,
+    /// The program that plays the game. Several games may share one.
+    engine: *const Engine,
+    /// Looks at the folder `path` for the installed game, without changing anything in it. The names
+    /// it returns are in `arena`.
+    inspect: *const fn (arena: Allocator, io: Io, path: []const u8) InspectError!Inspection,
+    /// What the engine is given to play the game installed in `folder`.
+    arguments: *const fn (arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8,
+};
+
+pub const InspectError = Allocator.Error || Io.Cancelable;
+
+/// What a folder holds.
+pub const Inspection = union(enum) {
+    /// The game is installed in this folder: the one looked at, or one inside it.
+    installed: []const u8,
+    /// The first of the game's files that the folder lacks.
+    missing: []const u8,
+    /// There is no such folder.
+    no_folder,
+    unreadable: anyerror,
 };
 
 /// Whether `id` can be a game's `id`.

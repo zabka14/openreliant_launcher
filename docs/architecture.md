@@ -32,8 +32,39 @@ the network through the `std.Io` it is given.
   gives a screen, and where a screen asks for what it can't do itself, such as opening another one.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
 - **A file** of any kind is also a line in `src/tests.zig`.
+- **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
+  `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
+- **Something that can go wrong** is a field in `Problem` (`src/core/problem.zig`), with its text in
+  `strings.problems`.
 - **Words** go in the group of their screen in `src/core/strings.zig`. A value in a text has a named
   place, such as `{version}`, which `strings.fill` puts in.
+
+## What the launcher knows
+
+`src/core/launcher.zig` holds the launcher's state without its window: what the player picked, the
+game while it runs, and the last problem. The screens show it. `App.update` lets it take in what its
+jobs sent at each frame, and while the window is minimised.
+
+`src/core/game.zig` says what the launcher asks of a game: its name, its engine, whether a folder
+holds it, and what the engine is given to play it. `src/games/` answers for each game.
+
+| File | Holds |
+|---|---|
+| `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
+| `src/core/library.zig` | The installations, and the one the launcher shows |
+| `src/core/launch.zig` | Starting the game, and how it ended |
+| `src/core/process.zig` | Running another program with no console window and nothing on its standard input |
+
+An engine is `managed` when it is in the launcher's own folder, and `external` when the player
+picked its program: the launcher runs it where it is, and never changes or deletes it. A program is
+run to ask for its version only when its name starts with the engine's, and is refused when it
+answers anything else, or a version older than the oldest the launcher drives.
+
+The folder the player picks is only read. When it doesn't hold the game and a folder directly in it
+does, the launcher takes that one.
+
+The game goes on when the launcher closes. What the engine writes to its standard error goes to a
+file, since the reason a game stopped isn't always in the engine's log.
 
 ## Slots
 
@@ -71,12 +102,29 @@ the user (`src/platform/user_folder.zig`).
 |---|---|
 | `launcher.ini` | The settings |
 | `launcher.log` | The launcher's own log. Not written yet |
-| `engines/`, `downloads/`, `cache/`, `logs/`, `games/` | Named for later, and not made yet |
+| `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
+| `engines/`, `downloads/`, `cache/`, `games/` | Named for later, and not made yet |
 
 `src/core/settings.zig` reads `launcher.ini` and writes it, through a temporary file that then takes
 its place. `src/core/ini.zig` changes the lines of the keys that change and leaves the others as they
 are, so that a version of the launcher keeps the keys it doesn't know. A file that is there but can't
 be read is never written over.
+
+The settings have these sections:
+
+| Section | Keys |
+|---|---|
+| `[Launcher]` | `Installation`: the id of the installation shown. `Engine`: the id of the engine chosen last, which a new installation gets |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), and `Made`: `yes` when the launcher made the folder, otherwise `no` |
+| `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
+
+An entry that this version doesn't understand stays in the file, and its id isn't given again.
+
+## Tests that run a program
+
+The tests run a stand-in in place of the engine, `src/core/stand_in_program.zig`, which the build
+makes for them alone. `stand_in.Program` (`src/core/stand_in.zig`) puts a copy of it in a temporary
+folder and gives it its replies: what it writes, its exit code, and whether it stays running.
 
 ## Drawing
 

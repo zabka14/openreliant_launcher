@@ -12,7 +12,7 @@ const Allocator = std.mem.Allocator;
 /// The launcher itself: its window and its command line.
 pub const launcher = struct {
     pub const name = "OpenReliant Launcher";
-    pub const version = "Version {version}";
+    pub const about = name ++ " {version}";
     pub const usage =
         \\usage: openreliant-launcher [options]
         \\
@@ -34,12 +34,59 @@ pub const launcher = struct {
 /// Words that several screens share.
 pub const common = struct {
     pub const play = "Play";
+    pub const choose = "Choose";
+    pub const change = "Change";
+    pub const version = "Version {version}";
 };
 
 /// The home screen, `src/screens/home.zig`.
 pub const home = struct {
-    pub const empty = "The game isn't installed yet.";
+    pub const no_game = "Choose the folder {game} is installed in.";
+    pub const no_engine = "Choose the {engine} program that plays {game}.";
+    pub const ready = "Ready to play.";
+    pub const checking = "Checking...";
+    pub const playing = "{game} is running.";
+    pub const folder = "Game folder";
+    pub const none = "None yet";
 };
+
+/// The filters of the system's file dialog.
+pub const files = struct {
+    pub const programs = "Programs";
+    pub const all = "All files";
+};
+
+/// What went wrong, why, and what the player can do (`src/core/problem.zig`).
+pub const problems = struct {
+    pub const file_missing = "{folder} doesn't hold {game}: {file} is missing. Choose the folder the game is installed in.";
+    pub const no_folder = "{folder} isn't there. Choose the folder {game} is installed in.";
+    pub const folder_unreadable = "{folder} can't be read: {reason}.";
+    pub const not_engine = "{file} isn't {engine}. Choose the {program} program of one of its releases.";
+    pub const engine_too_old = "{engine} {version} is too old for this launcher. Get version {minimum} or later.";
+    pub const engine_unstartable = "{file} can't be started: {reason}.";
+    pub const game_unstartable = "{game} didn't start, because {file} can't be run: {reason}. Choose {engine} again.";
+    pub const game_failed = "{game} stopped with an error.";
+    pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
+    pub const no_dialog = "The system's file dialog didn't open: {reason}.";
+    pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
+};
+
+/// Why something failed, to follow a colon.
+pub fn reason(err: anyerror) []const u8 {
+    return switch (err) {
+        error.FileNotFound => "it isn't there",
+        error.AccessDenied, error.PermissionDenied => "access is denied",
+        error.FileBusy => "another program is using it",
+        error.InvalidExe => "it isn't a program for this system",
+        error.NoSpaceLeft => "the disk is full",
+        error.ReadOnlyFileSystem => "the disk is read-only",
+        error.NotKept => "the launcher's settings file can't be read",
+        error.Unwritable => "the path has characters the settings file can't hold",
+        error.OutOfMemory, error.SystemResources, error.ConcurrencyUnavailable => "the system is out of resources",
+        // Rare, and its name is what a report needs.
+        else => @errorName(err),
+    };
+}
 
 /// `template` with each `{name}` in it replaced by the field of `values` of that name, a string.
 /// A name `values` doesn't have stays as it is.

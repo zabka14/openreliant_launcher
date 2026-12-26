@@ -1,10 +1,117 @@
-//! A game that doesn't exist, for the tests of what works on any game.
+//! A game, an engine and a program that don't exist, for the tests of what works on any of them.
 
-const Game = @import("game.zig").Game;
+const std = @import("std");
+const builtin = @import("builtin");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const testing = std.testing;
 
-pub const game: Game = .{ .id = "stand-in", .name = "Stand-in Game" };
+const contract = @import("game.zig");
+const Game = contract.Game;
+const Engine = @import("engines.zig").Engine;
+
+/// Copies of the program in `stand_in_program.zig`, each in a temporary folder of its own with the
+/// replies the test gives it.
+pub const Program = struct {
+    memory: std.heap.ArenaAllocator,
+    tmp: testing.TmpDir,
+    /// The program's folder, and the program: full paths.
+    folder: []const u8,
+    path: []const u8,
+
+    /// A copy named `name`, with the system's extension for a program.
+    pub fn create(name: []const u8) !Program {
+        var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+        errdefer memory.deinit();
+        var tmp = testing.tmpDir(.{ .iterate = true });
+        errdefer tmp.cleanup();
+        const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", memory.allocator());
+        const file = try std.mem.concat(memory.allocator(), u8, &.{ name, builtin.target.exeFileExt() });
+        try Io.Dir.cwd().copyFile(@import("stand_in_program").path, tmp.dir, file, testing.io, .{});
+        const path = try std.fs.path.join(memory.allocator(), &.{ folder, file });
+        return .{ .memory = memory, .tmp = tmp, .folder = folder, .path = path };
+    }
+
+    pub fn destroy(program: *Program) void {
+        program.tmp.cleanup();
+        program.memory.deinit();
+    }
+
+    /// Memory that lives as long as the program.
+    pub fn arena(program: *Program) Allocator {
+        return program.memory.allocator();
+    }
+
+    pub const Reply = struct { stdout: []const u8 = "", stderr: []const u8 = "", exit: u8 = 0 };
+
+    /// What it does from now on when asked for `name`: `version`, `install` or `play`.
+    pub fn reply(program: *Program, name: []const u8, what: Reply) !void {
+        const exit = try std.fmt.allocPrint(program.arena(), "{d}", .{what.exit});
+        for ([_]struct { []const u8, []const u8 }{ .{ "stdout", what.stdout }, .{ "stderr", what.stderr }, .{ "exit", exit } }) |part| {
+            const file = try std.fmt.allocPrint(program.arena(), "{s}.{s}.txt", .{ name, part[0] });
+            try program.tmp.dir.writeFile(testing.io, .{ .sub_path = file, .data = part[1] });
+        }
+    }
+
+    /// Makes it stay once it has written its reply, until `release`.
+    pub fn hold(program: *Program) !void {
+        try program.tmp.dir.writeFile(testing.io, .{ .sub_path = "hold", .data = "" });
+    }
+
+    pub fn release(program: *Program) !void {
+        try program.tmp.dir.deleteFile(testing.io, "hold");
+    }
+
+    /// The arguments it was last given, one on each line, once it has started.
+    pub fn arguments(program: *Program) ![]const u8 {
+        try program.waitFor("arguments.txt");
+        return program.tmp.dir.readFileAlloc(testing.io, "arguments.txt", program.arena(), .unlimited);
+    }
+
+    /// Waits for it to end by itself.
+    pub fn waitEnd(program: *Program) !void {
+        try program.waitFor("ended.txt");
+    }
+
+    fn waitFor(program: *Program, file: []const u8) !void {
+        for (0..2000) |_| {
+            if (program.tmp.dir.access(testing.io, file, .{})) |_| return else |_| {}
+            try testing.io.sleep(.fromMilliseconds(5), .awake);
+        }
+        return error.TestTimedOut;
+    }
+};
+
+pub const engine: Engine = .{
+    .id = "stand-in-engine",
+    .name = "Stand-in Engine",
+    .program = "engine",
+    .minimum = std.SemanticVersion.parse("1.1.0-rc.3") catch unreachable,
+};
+
+/// A game made of one file, `game.dat`.
+pub const game: Game = .{
+    .id = "stand-in",
+    .name = "Stand-in Game",
+    .engine = &engine,
+    .inspect = inspect,
+    .arguments = arguments,
+};
+
+fn inspect(arena: Allocator, io: Io, path: []const u8) contract.InspectError!contract.Inspection {
+    const file = try std.fs.path.join(arena, &.{ path, "game.dat" });
+    Io.Dir.cwd().access(io, file, .{}) catch |err| return switch (err) {
+        error.Canceled => |canceled| canceled,
+        error.FileNotFound => .{ .missing = "game.dat" },
+        else => .{ .unreadable = err },
+    };
+    return .{ .installed = try arena.dupe(u8, path) };
+}
+
+fn arguments(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
+    return arena.dupe([]const u8, &.{ "--play", folder });
+}
 
 test game {
-    const std = @import("std");
-    try std.testing.expect(@import("game.zig").isId(game.id));
+    try testing.expect(contract.isId(game.id));
 }

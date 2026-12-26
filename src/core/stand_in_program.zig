@@ -1,0 +1,54 @@
+//! A program that stands in for the engine in the tests. It plays the replies a test puts beside it
+//! (`stand_in.Program`), and never runs in the launcher.
+//!
+//! Its first argument picks the reply: `version` for `--version`, `install` for `install`, and
+//! `play` for anything else. From its own folder it then:
+//!
+//! - writes the arguments it was given to `arguments.txt`, one on each line;
+//! - copies `<reply>.stdout.txt` and `<reply>.stderr.txt`, where they exist, to its outputs;
+//! - waits for as long as there is a file named `hold`;
+//! - writes `ended.txt`, and exits with the code in `<reply>.exit.txt`, or 0.
+
+const std = @import("std");
+const Io = std.Io;
+
+/// How long it waits on `hold` at most, so that a test that fails leaves nothing running.
+const longest_hold: Io.Duration = .fromSeconds(20);
+
+pub fn main(init: std.process.Init) !u8 {
+    const io = init.io;
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    var folder = try Io.Dir.openDirAbsolute(io, try std.process.executableDirPathAlloc(io, arena), .{});
+    defer folder.close(io);
+
+    var given: std.ArrayList(u8) = .empty;
+    for (args[1..]) |arg| try given.print(arena, "{s}\n", .{arg});
+    // Written whole under another name first: a test waits for the file, then reads it.
+    try folder.writeFile(io, .{ .sub_path = "arguments.part", .data = given.items });
+    try folder.rename("arguments.part", folder, "arguments.txt", io);
+
+    const first: []const u8 = if (args.len > 1) args[1] else "";
+    const reply = if (std.mem.eql(u8, first, "--version")) "version" else if (std.mem.eql(u8, first, "install")) "install" else "play";
+    for ([_]struct { []const u8, Io.File }{ .{ "stdout", .stdout() }, .{ "stderr", .stderr() } }) |output| {
+        const name, const file = output;
+        const text = try read(io, arena, folder, try std.fmt.allocPrint(arena, "{s}.{s}.txt", .{ reply, name })) orelse continue;
+        try file.writeStreamingAll(io, text);
+    }
+
+    const started: Io.Timestamp = .now(io, .awake);
+    while (started.untilNow(io, .awake).nanoseconds < longest_hold.nanoseconds) {
+        folder.access(io, "hold", .{}) catch break;
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try folder.writeFile(io, .{ .sub_path = "ended.txt", .data = "" });
+    const code = try read(io, arena, folder, try std.fmt.allocPrint(arena, "{s}.exit.txt", .{reply})) orelse return 0;
+    return std.fmt.parseInt(u8, code, 10);
+}
+
+fn read(io: Io, arena: std.mem.Allocator, folder: Io.Dir, name: []const u8) !?[]const u8 {
+    return folder.readFileAlloc(io, name, arena, .unlimited) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => err,
+    };
+}

@@ -49,6 +49,9 @@ pub const text_strong = rgb(0xf3f4f7);
 pub const text_muted = rgb(0x9aa3b5);
 pub const text_off = rgb(0x5d6679);
 
+/// What went wrong.
+pub const problem = rgb(0xf0827a);
+
 /// The main action, the focus and the selection.
 pub const accent = rgb(0xf08a2c);
 pub const accent_hover = rgb(0xf6a259);

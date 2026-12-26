@@ -11,6 +11,9 @@ const ini = @import("ini.zig");
 /// More than any settings file holds, so that a file that isn't one doesn't fill the memory.
 const max_size = 4 * 1024 * 1024;
 
+/// The section of the launcher's own settings.
+pub const own_section = "Launcher";
+
 pub const Settings = struct {
     /// The file's contents. Change them here, then `save`.
     file: ini.Document,
@@ -42,6 +45,42 @@ pub const Settings = struct {
     pub fn deinit(settings: *Settings) void {
         settings.file.deinit();
         settings.* = undefined;
+    }
+
+    /// The ids of the things of `kind` that the file lists, each in a section named after its kind
+    /// and its id, such as `[Engine first-1]`. Until the next change.
+    pub fn list(settings: *const Settings, kind: []const u8) List {
+        return .{ .kind = kind, .sections = settings.file.sections() };
+    }
+
+    pub const List = struct {
+        kind: []const u8,
+        sections: ini.Document.Sections,
+
+        pub fn next(entries: *List) ?[]const u8 {
+            while (entries.sections.next()) |section| {
+                const kind, const id = std.mem.cutScalar(u8, section, ' ') orelse continue;
+                if (id.len > 0 and std.ascii.eqlIgnoreCase(kind, entries.kind)) return id;
+            }
+            return null;
+        }
+    };
+
+    /// The section of the thing of `kind` called `id`.
+    pub fn sectionOf(arena: Allocator, kind: []const u8, id: []const u8) Allocator.Error![]const u8 {
+        return std.mem.concat(arena, u8, &.{ kind, " ", id });
+    }
+
+    /// An id that no thing of `kind` has, not even one this version doesn't know: `base`, a hyphen
+    /// and a number.
+    pub fn newId(settings: *const Settings, arena: Allocator, kind: []const u8, base: []const u8) Allocator.Error![]const u8 {
+        var number: usize = 1;
+        search: while (true) : (number += 1) {
+            const id = try std.fmt.allocPrint(arena, "{s}-{d}", .{ base, number });
+            var ids = settings.list(kind);
+            while (ids.next()) |used| if (std.ascii.eqlIgnoreCase(used, id)) continue :search;
+            return id;
+        }
     }
 
     /// Writes the file whole to a temporary one, then puts that in its place. `error.NotKept` when
@@ -86,6 +125,22 @@ test "settings are found again at the next start, with what this version doesn't
     defer settings.deinit();
     try testing.expectEqualStrings("teal", settings.file.get("Launcher", "Color").?);
     try testing.expectEqualStrings("; mine\n[Later]\nKey=kept\n\n[Launcher]\nColor=teal\n", settings.file.text());
+}
+
+test "the file lists things of a kind, and gives new ones an id of their own" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    settings.file.deinit();
+    settings.file = try .parse(testing.allocator, "[Launcher]\n[Engine a-1]\n[Installation a-2]\n[engine A-2]\n[Engine ]\n");
+    var ids = settings.list("Engine");
+    try testing.expectEqualStrings("a-1", ids.next().?);
+    try testing.expectEqualStrings("A-2", ids.next().?);
+    try testing.expectEqual(null, ids.next());
+    try testing.expectEqualStrings("a-3", try settings.newId(arena.allocator(), "Engine", "a"));
+    try testing.expectEqualStrings("a-1", try settings.newId(arena.allocator(), "Installation", "a"));
+    try testing.expectEqualStrings("Engine a-3", try Settings.sectionOf(arena.allocator(), "Engine", "a-3"));
 }
 
 test "the first save makes the folder and the file" {

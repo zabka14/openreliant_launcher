@@ -37,6 +37,24 @@ pub const Document = struct {
         return document.bytes.items;
     }
 
+    /// The names of the file's sections in its order, until the next change. A name comes again where
+    /// the file gives its heading again.
+    pub fn sections(document: *const Document) Sections {
+        return .{ .lines = std.mem.splitScalar(u8, document.bytes.items, '\n') };
+    }
+
+    pub const Sections = struct {
+        lines: std.mem.SplitIterator(u8, .scalar),
+
+        pub fn next(iterator: *Sections) ?[]const u8 {
+            while (iterator.lines.next()) |whole| {
+                const line = std.mem.trim(u8, withoutMark(whole), " \t\r");
+                if (line.len > 0 and line[0] == '[') return heading(line) orelse continue;
+            }
+            return null;
+        }
+    };
+
     /// The value of `key` in `section`, until the next change. The first one counts where the file
     /// gives several.
     pub fn get(document: *const Document, section: []const u8, key: []const u8) ?[]const u8 {
@@ -98,8 +116,7 @@ pub const Document = struct {
     fn find(document: *const Document, section: []const u8, key: []const u8) Place {
         const bytes = document.bytes.items;
         var place: Place = .{};
-        // Some editors start a file with a byte order mark, which is no part of its first line.
-        const first = if (std.mem.startsWith(u8, bytes, "\xEF\xBB\xBF")) @as(usize, 3) else 0;
+        const first = bytes.len - withoutMark(bytes).len;
         // The keys above the first heading belong to the section named "".
         var inside = section.len == 0;
         var first_part = inside;
@@ -112,8 +129,7 @@ pub const Document = struct {
             defer start = next;
             if (line.len == 0) continue;
             if (line[0] == '[') {
-                const close = std.mem.findScalar(u8, line, ']') orelse continue;
-                inside = std.ascii.eqlIgnoreCase(std.mem.trim(u8, line[1..close], " \t"), section);
+                inside = std.ascii.eqlIgnoreCase(heading(line) orelse continue, section);
                 first_part = inside and place.section_end == null;
                 if (first_part) place.section_end = next;
                 continue;
@@ -141,6 +157,18 @@ pub const Document = struct {
     }
 };
 
+/// The section a line that starts with `[` names, or null when nothing closes it.
+fn heading(line: []const u8) ?[]const u8 {
+    const close = std.mem.findScalar(u8, line, ']') orelse return null;
+    return std.mem.trim(u8, line[1..close], " \t");
+}
+
+/// `bytes` without the byte order mark that some editors start a file with, which is no part of its
+/// first line.
+fn withoutMark(bytes: []const u8) []const u8 {
+    return if (std.mem.startsWith(u8, bytes, "\xEF\xBB\xBF")) bytes[3..] else bytes;
+}
+
 /// Whether `word` stays the same once written on a line and read back.
 fn isPlain(word: []const u8) bool {
     return std.mem.findAny(u8, word, "\r\n\x00") == null and std.mem.trim(u8, word, " \t").len == word.len;
@@ -166,6 +194,14 @@ test "a value is read from its section, in any case" {
     try testing.expectEqualStrings("red", document.get("Unknown", "Color").?);
     try testing.expectEqual(null, document.get("Launcher", "Missing"));
     try testing.expectEqual(null, document.get("Missing", "Color"));
+}
+
+test "the sections are listed in the file's order" {
+    var document: Document = try .parse(testing.allocator, "\xEF\xBB\xBF[A]\r\nx=1\r\n; [no]\r\n [ B b ] \r\n[broken\r\n[a]");
+    defer document.deinit();
+    var sections = document.sections();
+    for ([_][]const u8{ "A", "B b", "a" }) |name| try testing.expectEqualStrings(name, sections.next().?);
+    try testing.expectEqual(null, sections.next());
 }
 
 test "changing a value changes its line alone" {

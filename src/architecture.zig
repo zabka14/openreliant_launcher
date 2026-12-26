@@ -73,6 +73,8 @@ const Part = enum {
     fn mayUse(part: Part, name: []const u8) bool {
         if (std.mem.eql(u8, name, "std") or std.mem.eql(u8, name, "builtin")) return true;
         if (std.mem.eql(u8, name, "c")) return part == .interface or part == .platform;
+        // Where the build puts the program the tests run in place of an engine.
+        if (std.mem.eql(u8, name, "stand_in_program")) return part == .core;
         return part == .program;
     }
 };

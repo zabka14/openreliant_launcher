@@ -20,6 +20,13 @@ pub fn text(words: []const u8) void {
     label(theme.text_muted, words);
 }
 
+/// What went wrong, in a colour that stands out.
+pub fn problem(words: []const u8) void {
+    c.ImGui_PushTextWrapPos(0);
+    defer c.ImGui_PopTextWrapPos();
+    label(theme.problem, words);
+}
+
 /// A discreet line, such as a version.
 pub fn note(words: []const u8) void {
     fonts.push(.regular, fonts.size.small);
@@ -33,6 +40,47 @@ fn label(color: theme.Color, words: []const u8) void {
     c.ImGui_TextUnformattedEx(words.ptr, words.ptr + words.len);
 }
 
+pub const Choice = struct {
+    label: []const u8,
+    /// What is chosen, or null.
+    value: ?[]const u8,
+    /// Shown while nothing is chosen.
+    none: []const u8,
+    /// A discreet line under the value.
+    detail: ?[]const u8 = null,
+    /// The button's words.
+    button: []const u8,
+    enabled: bool = true,
+};
+
+/// Something the player chooses elsewhere, such as in a dialog: its name, what is chosen, and at the
+/// end of the line a button to choose. Returns whether the player pressed the button.
+pub fn choice(options: Choice) bool {
+    c.ImGui_PushID(gui.z(options.label));
+    defer c.ImGui_PopID();
+    const start = c.ImGui_GetCursorPos();
+    const button_width = gui.px(112);
+    const button_x = start.x + c.ImGui_GetContentRegionAvail().x - button_width;
+
+    c.ImGui_BeginGroup();
+    c.ImGui_PushTextWrapPos(button_x - gui.px(24));
+    note(options.label);
+    label(if (options.value == null) theme.text_off else theme.text, options.value orelse options.none);
+    if (options.detail) |detail| note(detail);
+    c.ImGui_PopTextWrapPos();
+    c.ImGui_EndGroup();
+    const height = c.ImGui_GetItemRectSize().y;
+
+    c.ImGui_SetCursorPos(.{ .x = button_x, .y = start.y });
+    const pressed = button(options.button, .{ .enabled = options.enabled, .width = 112 });
+    // Ends the button's line, whose height would move the text that comes next.
+    c.ImGui_NewLine();
+    c.ImGui_SetCursorPos(.{ .x = start.x, .y = start.y + @max(height, gui.px(button_height)) + gui.px(20) });
+    return pressed;
+}
+
+const button_height = 44;
+
 pub const ButtonKind = enum {
     /// The one action the screen is for.
     main,
@@ -42,6 +90,8 @@ pub const ButtonKind = enum {
 pub const ButtonOptions = struct {
     kind: ButtonKind = .other,
     enabled: bool = true,
+    /// In the design's pixels. By default the main button has its own, and another fits its words.
+    width: ?f32 = null,
 };
 
 /// A button, and whether the player pressed it. Buttons drawn one after the other stand side by
@@ -57,8 +107,8 @@ pub fn button(words: []const u8, options: ButtonOptions) bool {
         c.ImGui_PushStyleColor(c.ImGuiCol_Text, theme.on_accent);
     }
     defer if (colored) c.ImGui_PopStyleColorEx(4);
-    const width: f32 = if (options.kind == .main) gui.px(160) else 0;
-    const pressed = c.ImGui_ButtonEx(gui.z(words), .{ .x = width, .y = gui.px(44) });
+    const width = options.width orelse if (options.kind == .main) @as(f32, 160) else 0;
+    const pressed = c.ImGui_ButtonEx(gui.z(words), .{ .x = gui.px(width), .y = gui.px(button_height) });
     c.ImGui_SameLine();
     return pressed;
 }

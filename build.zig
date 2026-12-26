@@ -55,6 +55,7 @@ pub fn build(b: *std.Build) void {
     launcher.addOptions("build_options", build_options);
     if (macos_sdk) |sdk| addMacosSdk(b, launcher, sdk);
     addFonts(b, launcher);
+    installNotice(b, b.dependency("plex_sans", .{}).path("LICENSE.txt"), "LICENSE-ibm-plex.txt");
 
     const exe = b.addExecutable(.{ .name = program, .root_module = launcher });
     if (target.result.os.tag == .windows) {
@@ -69,7 +70,27 @@ pub fn build(b: *std.Build) void {
     run.addPassthruArgs();
     b.step("run", "Run the launcher").dependOn(&run.step);
 
-    const tests = b.addTest(.{ .root_module = launcher });
+    // A program that plays recorded replies, which the tests run in place of the engine. Only the
+    // tests know where it is, so that building the launcher doesn't build it.
+    const stand_in = b.addExecutable(.{ .name = "stand-in", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/core/stand_in_program.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    const test_options = b.addOptions();
+    test_options.addOptionPath("path", stand_in.getEmittedBin());
+    const tested = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "c", .module = translator.mod }},
+    });
+    tested.addOptions("build_options", build_options);
+    tested.addOptions("stand_in_program", test_options);
+    if (macos_sdk) |sdk| addMacosSdk(b, tested, sdk);
+    addFonts(b, tested);
+
+    const tests = b.addTest(.{ .root_module = tested });
     const run_tests = b.addRunArtifact(tests);
     // `src/architecture.zig` reads the sources, so the tests run from the project's folder, and run
     // again even when what they are compiled from is the same.
@@ -78,7 +99,7 @@ pub fn build(b: *std.Build) void {
     b.step("test", "Run the tests").dependOn(&run_tests.step);
 
     const check = b.step("check", "Check that the program and the tests compile, without writing binaries");
-    check.dependOn(&b.addTest(.{ .root_module = launcher }).step);
+    check.dependOn(&b.addTest(.{ .root_module = tested }).step);
     check.dependOn(&b.addExecutable(.{ .name = program, .root_module = launcher }).step);
 }
 
@@ -170,7 +191,6 @@ fn addFonts(b: *std.Build, module: *std.Build.Module) void {
     for ([_][]const u8{ "IBMPlexSans-Regular.ttf", "IBMPlexSans-SemiBold.ttf" }) |file| {
         module.addAnonymousImport(file, .{ .root_source_file = plex.path(b.fmt("fonts/complete/ttf/{s}", .{file})) });
     }
-    installNotice(b, plex.path("LICENSE.txt"), "LICENSE-ibm-plex.txt");
 }
 
 /// Puts a library's licence beside the program, which it has to go with.
