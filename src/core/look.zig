@@ -340,12 +340,13 @@ pub const Wardrobe = struct {
             wardrobe.asked = true;
             if (wardrobe.cache != null) return wardrobe.start(description, null);
         }
-        const path = disc orelse return;
         if (wardrobe.disc) |last| {
-            if (std.mem.eql(u8, last, path)) return;
+            if (disc) |path| if (std.mem.eql(u8, last, path)) return;
+            // Another disc may come in the same drive.
             wardrobe.gpa.free(last);
             wardrobe.disc = null;
         }
+        const path = disc orelse return;
         wardrobe.disc = try wardrobe.gpa.dupe(u8, path);
         try wardrobe.start(description, path);
     }

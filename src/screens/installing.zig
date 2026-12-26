@@ -3,6 +3,7 @@
 
 const std = @import("std");
 
+const driveWords = @import("../core/discs.zig").driveWords;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Flow = @import("../core/flow.zig").Flow;
 const Problem = @import("../core/problem.zig").Problem;
@@ -45,8 +46,9 @@ pub const Installing = struct {
                 const mark = flow.markOf(index);
                 const state, const color = switch (mark) {
                     .ahead => .{ "", theme.text_off },
-                    .runs => .{ texts.runs, theme.text_strong },
+                    .runs => .{ if (launcher.awaited() == null) texts.runs else texts.waits, theme.text_strong },
                     .stopped => .{ texts.stopped, theme.problem },
+                    .passed => .{ texts.passed, theme.text_muted },
                     .over => .{ texts.over, theme.text_muted },
                 };
                 widgets.step(step.label, state, color);
@@ -69,7 +71,10 @@ pub const Installing = struct {
                 .failed, .canceled => if (widgets.button(texts.again, .{ .kind = .main, .enabled = launcher.canPick() })) {
                     view.go = .install;
                 },
-                .running, .waiting => {},
+                .waiting => |medium| if (launcher.awaited() != null) {
+                    if (widgets.button(gui.fill(strings.drives.without, .{ .medium = launcher.game.media[medium].name }), .{})) view.install_without = true;
+                },
+                .running => {},
             }
             if (widgets.button(strings.common.back, .{})) view.go = .home;
             if (widgets.button(if (screen.log) texts.show_steps else texts.show_log, .{})) screen.log = !screen.log;
@@ -87,7 +92,15 @@ pub const Installing = struct {
                 strings.home.canceling
             else
                 gui.fill(texts.running, .{ .game = game.name, .folder = installing.folder })),
-            .waiting => |medium| widgets.text(gui.fill(texts.waiting, .{ .medium = game.media[medium].name })),
+            .waiting => |medium| if (launcher.awaited() == null) widgets.text(strings.home.canceling) else {
+                widgets.text(gui.fill(strings.drives.insert, .{ .medium = game.media[medium].name }));
+                // Such as the disc before, or one that can't be read.
+                for (launcher.drives.found orelse &.{}) |drive| {
+                    const words = driveWords(gui.frameArena(), game, drive) catch @panic("out of memory");
+                    const line = gui.fill(texts.file, .{ .step = gui.fill(strings.drives.drive, .{ .drive = drive.path }), .file = words });
+                    if (drive.found == .unreadable) widgets.problem(line) else widgets.note(line);
+                }
+            },
             .done => {
                 widgets.text(gui.fill(texts.done, .{ .game = game.name, .folder = installing.folder }));
                 for (flow.warnings.items) |warning| switch (warning) {
@@ -113,8 +126,8 @@ pub fn drawProgress(installing: *const Launcher.Installing) void {
     const step = flow.steps[flow.step].label;
     const progress = flow.progress orelse {
         // Without a size to go by, the last file tells that it goes on.
-        const lines = flow.lines.items;
-        return widgets.progress(0, if (lines.len == 0) step else gui.fill(texts.file, .{ .step = step, .file = trim(lines[lines.len - 1]) }));
+        const line = if (flow.phase == .waiting) null else flow.lastLine();
+        return widgets.progress(0, if (line) |file| gui.fill(texts.file, .{ .step = step, .file = trim(file) }) else step);
     };
     widgets.progress(flow.fraction() orelse 0, gui.fill(texts.progress, .{
         .step = step,

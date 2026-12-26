@@ -9,6 +9,7 @@ const Io = std.Io;
 const archives = @import("archive.zig");
 const Discs = @import("discs.zig").Discs;
 const downloads = @import("download.zig");
+const Drives = @import("drives.zig").Drives;
 const condition = @import("condition.zig");
 const copy = @import("copy.zig");
 const deletion = @import("delete.zig");
@@ -137,6 +138,11 @@ pub const Launcher = struct {
     removing: ?struct { job: *stores.Removal, asked: bool } = null,
     /// What the player gave to install the game from.
     discs: Discs,
+    /// The discs in the machine's drives. The program gives it the system's.
+    drives: Drives,
+    /// Whether the player prepares an install, so that the launcher looks in the drives. The window sets
+    /// it.
+    preparing: bool = false,
     /// Where the game goes. Null until the launcher has a folder to propose, or the player chose one.
     destination: ?Destination = null,
     destination_memory: std.heap.ArenaAllocator,
@@ -281,6 +287,7 @@ pub const Launcher = struct {
             .left_running = if (left_running) .{} else null,
             .discs = discs,
             .wardrobe = wardrobe,
+            .drives = .init(gpa, io, wake, game),
             .destination_memory = .init(gpa),
             .notice_memory = .init(gpa),
             .news = .init(gpa),
@@ -308,6 +315,7 @@ pub const Launcher = struct {
         launcher.mod_lists.deinit(launcher.gpa);
         if (launcher.game_settings) |*file| file.deinit();
         if (launcher.getting) |getting| getting.job.destroy();
+        launcher.drives.deinit();
         if (launcher.looking) |looking| looking.job.destroy();
         if (launcher.removing) |removing| removing.job.destroy();
         launcher.news.deinit();
@@ -1109,12 +1117,49 @@ pub const Launcher = struct {
     /// Looks at the file or folder `path`, given for the medium `index` of the game.
     pub fn pickDisc(launcher: *Launcher, index: usize, path: []const u8) Allocator.Error!void {
         launcher.notice = null;
+        // The folder of a drive is the disc in it, so that the install can ask for the one that follows.
+        for (launcher.drives.found orelse &.{}) |drive| if (std.mem.eql(u8, drive.path, path)) switch (drive.found) {
+            .medium => |found| if (launcher.discs.needs(found.medium)) return launcher.discs.take(drive),
+            .unreadable => {},
+        };
         try launcher.discs.pick(index, path, launcher.usableProgram());
     }
 
     /// Sets the option at `index` of the game's install options, for the next install.
     pub fn setOption(launcher: *Launcher, index: usize, value: Value) Allocator.Error!void {
         try launcher.discs.setOption(index, value);
+    }
+
+    /// Empties the field of the medium `index`.
+    pub fn clearDisc(launcher: *Launcher, index: usize) void {
+        launcher.discs.clear(index);
+    }
+
+    /// Takes the disc in a drive, by its place in what the drives hold, for the field of its medium.
+    pub fn takeDrive(launcher: *Launcher, index: usize) Allocator.Error!void {
+        const found = launcher.drives.found orelse return;
+        if (index < found.len) try launcher.discs.take(found[index]);
+    }
+
+    /// The medium that the install waits for, by its place in the game's `media`.
+    pub fn awaited(launcher: *const Launcher) ?usize {
+        const installing = launcher.installing orelse return null;
+        if (installing.over or installing.job.isCanceled()) return null;
+        return if (installing.flow.phase == .waiting) installing.flow.phase.waiting else null;
+    }
+
+    /// Looks in the drives while the player prepares an install, or while one waits for a disc, and at no
+    /// other time: an install may be reading them.
+    fn updateDrives(launcher: *Launcher) Allocator.Error!void {
+        const waited = launcher.awaited();
+        const starts = if (launcher.checking) |checking| checking.purpose == .install else false;
+        const prepares = launcher.preparing and !starts and !launcher.installRuns();
+        // What they held the last time may be gone.
+        if (prepares and launcher.drives.isStopped() and launcher.drives.mounted != null) try launcher.discs.offer(&.{});
+        if (!try launcher.drives.update(waited != null or prepares)) return;
+        if (waited) |medium| {
+            if (launcher.drives.pathOf(medium)) |path| try launcher.answerInstall(.{ .path = path });
+        } else if (prepares) try launcher.discs.offer(launcher.drives.found orelse &.{});
     }
 
     /// Adds the installed game that was given for the medium `index`, as `pickFolder` does.
@@ -1378,8 +1423,8 @@ pub const Launcher = struct {
             if (try list.update() or !same) try launcher.followMods();
         }
         if (launcher.checking) |*checking| {
-            // What the events point at is the job's.
-            while (checking.job.next()) |event| switch (event) {
+            // What the events point at is the job's. An install starts once nothing else reads the drives.
+            while (if (checking.purpose == .install and !launcher.drives.isStopped()) null else checking.job.next()) |event| switch (event) {
                 .unpacking => checking.unpacking = true,
                 .archive => |outcome| if (!checking.job.isCanceled()) try launcher.tookArchive(checking.path, outcome),
                 .archive_failed => |err| if (!checking.job.isCanceled()) {
@@ -1506,6 +1551,7 @@ pub const Launcher = struct {
                 launcher.copying = null;
             }
         }
+        try launcher.updateDrives();
         if (launcher.deleting) |deleting| {
             while (deleting.job.next()) |event| try launcher.tookDelete(deleting, event);
             if (deleting.job.isOver()) {
@@ -1620,7 +1666,7 @@ pub const Launcher = struct {
         var given = request;
         given.sources = sources;
         if (request.translation) |translation| given.translation = try arena.dupe(u8, translation);
-        const command: installs.Command = .{
+        var command: installs.Command = .{
             .game = launcher.game,
             .order = .{ .request = given, .engine = try arena.dupe(u8, used.program), .folder = folder },
             .engine = try std.fmt.allocPrint(arena, "{s} {f}", .{ used.engine.name, used.version }),
@@ -1629,6 +1675,7 @@ pub const Launcher = struct {
 
         const shown = launcher.installation();
         const there = try launcher.library.at(launcher.game, folder);
+        if (there) |known| command.order.unfinished = known.incomplete;
         const id = launcher.markIncomplete(there, folder, made, switch (used.kind) {
             .external => used.id,
             // It follows the version in use.
@@ -2077,6 +2124,7 @@ test "the look of a disc that the player gives is taken, and found again at the 
     try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc/DRESS.DLL", .data = try @import("pe_resources.zig").build(arena, &.{
         .{ .kind = "PNG", .name = "SKY", .data = try looks.stand_in.picture(arena, 6, 5, .{ 10, 20, 30 }) },
     }) });
+    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc/" ++ stand_in.disc_file, .data = "disc 1" });
     try testing.expectEqual(null, launcher.look());
     try launcher.pickDisc(0, try fixture.path("disc"));
     try fixture.waitLook();
@@ -3773,6 +3821,185 @@ test "an install that asks for a disc goes on with the answer" {
     try fixture.settle();
     try testing.expectEqualStrings("/discs/two", launcher.installing.?.flow.lines.items[1]);
     try fixture.expectState(.ready);
+}
+
+/// Lets the frames pass until the install waits for a disc, and returns which.
+fn waitQuestion(fixture: *Fixture) !usize {
+    for (0..2000) |_| {
+        try fixture.launcher.update();
+        if (fixture.launcher.awaited()) |medium| return medium;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    return error.TestTimedOut;
+}
+
+/// Lets the frames pass until the field `index` holds something, or nothing.
+fn waitField(fixture: *Fixture, index: usize, holds: bool) !void {
+    for (0..2000) |_| {
+        try fixture.launcher.update();
+        if ((fixture.launcher.discs.pathOf(index) != null) == holds) return;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    return error.TestTimedOut;
+}
+
+test "with one drive, the install asks for the second disc and goes on by itself once it is in" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    const launcher = &fixture.launcher;
+    launcher.drives.mounted = fake.mounted();
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .{ .step = 0 }, .make_game, .{ .step = 1 }, .{ .ask = 1 } } };
+    try prepareInstall(fixture, &.{});
+    // Nobody looks before the player prepares an install.
+    try testing.expectEqual(0, fake.lists.load(.monotonic));
+    try fake.insert("d", "disc 1");
+    launcher.preparing = true;
+    try waitField(fixture, 0, true);
+    try testing.expect(launcher.discs.isAskedLater(1));
+    try testing.expect(try launcher.canInstall());
+    try launcher.install();
+    launcher.preparing = false;
+    try testing.expectEqual(1, try waitQuestion(fixture));
+    try testing.expect(try isMarked(fixture));
+
+    // The disc that is still there isn't an answer.
+    while (launcher.drives.found == null) {
+        try launcher.update();
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expectEqual(1, launcher.awaited().?);
+    try fake.insert("d", "disc 2");
+    try fixture.settle();
+    try testing.expect(launcher.installing.?.flow.phase == .done);
+    try testing.expectEqualStrings(try fake.path("d"), launcher.installing.?.flow.lines.items[0]);
+    try fixture.expectState(.ready);
+    try launcher.update();
+    try testing.expect(launcher.drives.isStopped() or launcher.drives.leaving != null);
+}
+
+test "the player goes on without the second disc, and the game can be played" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    const launcher = &fixture.launcher;
+    launcher.drives.mounted = fake.mounted();
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .make_game, .{ .ask = 1 }, .{ .warn = .{ .without_medium = 1 } } } };
+    try prepareInstall(fixture, &.{});
+    try fake.insert("d", "disc 1");
+    launcher.preparing = true;
+    try waitField(fixture, 0, true);
+    try launcher.install();
+    launcher.preparing = false;
+    _ = try waitQuestion(fixture);
+    try launcher.answerInstall(.without);
+    try fixture.settle();
+    try testing.expectEqualStrings("without", launcher.installing.?.flow.lines.items[0]);
+    try testing.expectEqual(1, launcher.installing.?.flow.warnings.items.len);
+    try fixture.expectState(.ready);
+    try testing.expect(!try isMarked(fixture));
+    try testing.expect(launcher.canPlay());
+}
+
+test "the options of an install go with a disc in a drive, given as a folder" {
+    for ([_]bool{ false, true }) |without| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        var fake: stand_in.Drives = try .init();
+        defer fake.deinit();
+        const launcher = &fixture.launcher;
+        launcher.drives.mounted = fake.mounted();
+        defer stand_in.script = .{};
+        stand_in.script = .{ .acts = if (without) &.{ .tell_request, .make_game } else &.{ .tell_request, .make_game, .{ .ask = 1 } } };
+        try prepareInstall(fixture, &.{});
+        try fake.insert("d", "unknown");
+        launcher.preparing = true;
+        try waitField(fixture, 0, true);
+        try testing.expect(!try launcher.canInstall());
+        try launcher.setOption(stand_in.option.unknown_release, .{ .toggle = true });
+        try launcher.setOption(stand_in.option.translation, .{ .path = "/texts/es" });
+        try launcher.setOption(stand_in.option.without_disc_2, .{ .toggle = without });
+        // The player names the drive for the other field.
+        launcher.clearDisc(0);
+        try launcher.pickDisc(1, try fake.path("d"));
+        try testing.expect(launcher.discs.isInDrive(0));
+        try testing.expectEqual(!without, launcher.discs.isAskedLater(1));
+        try launcher.install();
+        launcher.preparing = false;
+        if (!without) {
+            try testing.expectEqual(1, try waitQuestion(fixture));
+            try fake.insert("d", "disc 2");
+        }
+        try fixture.settle();
+        try testing.expect(launcher.installing.?.flow.phase == .done);
+        try testing.expectEqualStrings("0 unknown, /texts/es", launcher.installing.?.flow.lines.items[0]);
+        try testing.expect(!launcher.discs.options.has(.unknown_release));
+    }
+}
+
+test "discs in two drives, or one that holds it all, are installed without a question" {
+    for ([_][]const []const u8{ &.{ "disc 1", "disc 2" }, &.{"whole"} }) |discs| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        var fake: stand_in.Drives = try .init();
+        defer fake.deinit();
+        const launcher = &fixture.launcher;
+        launcher.drives.mounted = fake.mounted();
+        try prepareInstall(fixture, &.{});
+        for (discs, "de"[0..discs.len]) |text, letter| try fake.insert(&.{letter}, text);
+        launcher.preparing = true;
+        try waitField(fixture, 0, true);
+        var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer memory.deinit();
+        const request = (try launcher.discs.request(memory.allocator())).?;
+        try testing.expect(!request.asks);
+        try testing.expectEqual(discs.len, request.sources.len);
+        try launcher.install();
+        while (launcher.installing == null) {
+            try launcher.update();
+            try testing.io.sleep(.fromMilliseconds(5), .awake);
+        }
+        // Nothing reads the drives while the install does.
+        try testing.expect(launcher.drives.isStopped());
+        launcher.preparing = false;
+        try fixture.settle();
+        try testing.expect(launcher.installing.?.flow.phase == .done);
+    }
+}
+
+test "the discs in the drives are followed while the player prepares an install" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    const launcher = &fixture.launcher;
+    launcher.drives.mounted = fake.mounted();
+    try prepareInstall(fixture, &.{});
+    try fake.insert("d", "disc 1");
+    launcher.preparing = true;
+    try waitField(fixture, 0, true);
+    try fake.eject("d");
+    try waitField(fixture, 0, false);
+    // An image that the player chose stays, and the drive's disc takes its place when asked to.
+    try prepareInstall(fixture, &.{"disc 1"});
+    try fake.insert("e", "disc 1");
+    while (if (launcher.drives.found) |found| found.len == 0 else true) {
+        try launcher.update();
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expect(!launcher.discs.isInDrive(0));
+    try launcher.takeDrive(0);
+    try testing.expect(launcher.discs.isInDrive(0));
+    // What was there may be gone when the player comes back.
+    launcher.preparing = false;
+    try launcher.update();
+    try fake.eject("e");
+    launcher.preparing = true;
+    try waitField(fixture, 0, false);
 }
 
 test "an install, a copy and a deletion never run together" {

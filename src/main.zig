@@ -5,6 +5,7 @@ const std = @import("std");
 
 const App = @import("app.zig").App;
 const cli = @import("cli.zig");
+const Place = @import("core/drives.zig").Place;
 const DataFolder = @import("core/data_folder.zig").DataFolder;
 const Http = @import("core/fetch.zig").Http;
 const Instance = @import("core/instance.zig").Instance;
@@ -13,6 +14,7 @@ const Settings = @import("core/settings.zig").Settings;
 const strings = @import("core/strings.zig");
 const games = @import("games/registry.zig");
 const dialog = @import("platform/dialog.zig");
+const drives = @import("platform/drives.zig");
 const user_folder = @import("platform/user_folder.zig");
 const window_file = @import("platform/window.zig");
 const Window = window_file.Window;
@@ -89,6 +91,7 @@ pub fn main(init: std.process.Init) !u8 {
     var launcher: Launcher = try .init(init.gpa, io, window_file.wake, &settings, &games.all);
     defer launcher.deinit();
     launcher.network = http.network();
+    launcher.drives.mounted = .{ .listFn = mountedDiscs };
     launcher.guarded = try guardedPlaces(arena, io);
     // A picture shows a screen, and does nothing else.
     if (options.screenshot == null) try launcher.begin();
@@ -128,6 +131,14 @@ pub fn main(init: std.process.Init) !u8 {
     // A search for a server that can't be stopped would keep it on the screen.
     if (options.screenshot == null) window.hide();
     return 0;
+}
+
+/// Gives the core what the system says of the drives.
+fn mountedDiscs(_: ?*anyopaque, arena: std.mem.Allocator, io: std.Io) (std.mem.Allocator.Error || std.Io.Cancelable)![]const Place {
+    const found = try drives.list(arena, io);
+    const places = try arena.alloc(Place, found.len);
+    for (places, found) |*place, disc| place.* = .{ .path = disc.path, .disc = disc.disc };
+    return places;
 }
 
 /// What the launcher must never delete, whatever its settings say: the user's folders, and itself.

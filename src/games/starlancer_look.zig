@@ -302,3 +302,45 @@ test "a layout in another form gives nothing, and never crashes" {
         };
     }
 }
+
+test "a disc with these names gives the whole look" {
+    const disc_image = @import("../core/disc_image.zig");
+    const resources = @import("../core/pe_resources.zig");
+    const wave = @import("../core/wave.zig");
+    const io = testing.io;
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var members: std.ArrayList(resources.Member) = .empty;
+    for (std.enums.values(Scene), 0..) |scene, index| {
+        const color: Color = .{ @intCast(10 * index), 0, 0 };
+        try members.append(arena, .{ .kind = "PNG", .name = backgrounds.get(scene), .data = try look.stand_in.picture(arena, page_width, page_height, color) });
+    }
+    try members.appendSlice(arena, &.{
+        .{ .kind = "PNG", .name = "BUTTON_MAIN", .data = try look.stand_in.picture(arena, 6 * button_size[0], button_size[1], .{ 1, 2, 3 }) },
+        .{ .kind = "WAVE", .name = "BUTTONCLICK.WAV", .data = wave.sample },
+        .{ .kind = "WAVE", .name = "500.WAV", .data = wave.sample },
+        .{ .kind = "TEXT", .name = "LAYOUTFILE", .data = corners_layout },
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = "one.nrg", .data = try disc_image.build(arena, .nero, &.{
+        .{ .name = "SETUPENU.DLL", .data = try resources.build(arena, members.items) },
+    }) });
+    const path = try tmp.dir.realPathFileAlloc(io, "one.nrg", arena);
+
+    var wardrobe: look.Wardrobe = try .init(testing.allocator, io, null, "test-game", &described, null);
+    defer wardrobe.deinit();
+    for (0..2_000) |_| {
+        try wardrobe.update(path);
+        if (!wardrobe.isReading()) break;
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    const found = wardrobe.look.?;
+    for (std.enums.values(Scene), 0..) |scene, index| {
+        try testing.expectEqual(10 * index, found.backgrounds.get(scene).?.picture.rgba[0]);
+    }
+    try testing.expect(found.backgrounds.get(.home).?.placement.slots.get(.title) != null);
+    try testing.expectEqual(button_size[0], found.button.?.width);
+    try testing.expect(found.click != null and found.music != null);
+}

@@ -88,3 +88,26 @@ pub const Player = struct {
 fn note(what: []const u8) void {
     std.log.scoped(.sdl).info("{s}: {s}", .{ what, c.SDL_GetError() });
 }
+
+test "music goes on for as long as it is asked for, beside the clicks" {
+    // Plays nothing, for a machine without a sound device.
+    _ = c.SDL_SetHint(c.SDL_HINT_AUDIO_DRIVER, "dummy");
+    defer _ = c.SDL_ResetHint(c.SDL_HINT_AUDIO_DRIVER);
+    defer c.SDL_QuitSubSystem(c.SDL_INIT_AUDIO);
+    var player: Player = .{};
+    defer player.close();
+    const silence: [2 * 8000 * 2]u8 = @splat(0);
+    const music: Sound = .{ .rate = 8000, .channels = 1, .bits = 16, .samples = &silence };
+    for (0..3) |_| player.playMusic(music);
+    try std.testing.expect(player.ready.?);
+    // It isn't put again while there is enough left.
+    const queued = c.SDL_GetAudioStreamQueued(player.music.?);
+    try std.testing.expect(queued > 0 and queued <= silence.len);
+    const click: Sound = .{ .rate = 11025, .channels = 2, .bits = 8, .samples = silence[0..400] };
+    for (0..2) |_| player.play(click);
+    try std.testing.expect(player.click != null);
+    player.stopMusic();
+    // Too short to be music.
+    player.playMusic(click);
+    try std.testing.expectEqual(null, player.music);
+}
