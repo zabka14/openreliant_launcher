@@ -358,6 +358,7 @@ pub const Script = struct {
         step: usize,
         say: []const u8,
         progress: installs.Progress,
+        whole: usize,
         /// Makes the game's file in the folder.
         make_game,
         warn: installs.Warning,
@@ -373,6 +374,7 @@ pub const Script = struct {
 fn install(run: *installs.Run, order: contract.Order) contract.InspectError!installs.Outcome {
     const io = run.job.io;
     try run.steps(&.{ .{ .label = "Unpack" }, .{ .label = "Copy" } });
+    for (order.whole) |medium| try run.line(try std.fmt.allocPrint(run.job.arena(), "medium {d} is there", .{medium}));
     for (script.acts) |act| switch (act) {
         .step => |index| try run.step(index),
         .say => |text| try run.line(text),
@@ -384,6 +386,7 @@ fn install(run: *installs.Run, order: contract.Order) contract.InspectError!inst
                 else => |other| .{ .failed = .{ .why = .{ .unwritable = other } } },
             };
         },
+        .whole => |medium| try run.whole(medium),
         .warn => |warning| try run.warn(warning),
         .tell_request => {
             var text: std.ArrayList(u8) = .empty;
@@ -427,7 +430,7 @@ fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8)
         if (std.mem.eql(u8, text, disc_scratched)) return .{ .unreadable = error.InputOutput };
         if (std.mem.cutPrefix(u8, text, describes)) |name| {
             const image = try std.fs.path.join(arena, &.{ std.fs.path.dirname(path).?, name });
-            const there = if (Io.Dir.cwd().access(io, image, .{})) |_| true else |_| false;
+            const there = try isThere(io, image);
             return .{ .nothing = .{ .description = if (there) .{ .image = image } else .{ .missing = name } } };
         }
         // An empty file is one that the test writes again at this moment.
@@ -437,20 +440,25 @@ fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8)
     return .{ .unreadable = error.TestTimedOut };
 }
 
+/// A cancel is told once, so one that comes here must go on to the job.
+fn isThere(io: Io, path: []const u8) Io.Cancelable!bool {
+    return if (Io.Dir.cwd().access(io, path, .{})) |_| true else |err| if (err == error.Canceled) error.Canceled else false;
+}
+
 fn inspect(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) contract.InspectError!contract.Inspection {
     if (Io.Dir.cwd().statFile(io, path, .{})) |stat| {
         if (stat.kind == .file) return inspectFile(arena, io, path, program);
-    } else |_| {}
+    } else |err| if (err == error.Canceled) return error.Canceled;
     const file = try std.fs.path.join(arena, &.{ path, "game.dat" });
     Io.Dir.cwd().access(io, file, .{}) catch |err| return switch (err) {
         error.Canceled => |canceled| canceled,
         error.FileNotFound => {
             const disc = try std.fs.path.join(arena, &.{ path, disc_file });
-            if (Io.Dir.cwd().access(io, disc, .{})) |_| {
+            if (try isThere(io, disc)) {
                 const found = try inspectFile(arena, io, disc, "");
                 return if (found == .nothing) .{ .missing = "game.dat" } else found;
-            } else |_| {}
-            return if (Io.Dir.cwd().access(io, path, .{})) |_| .{ .missing = "game.dat" } else |_| .no_folder;
+            }
+            return if (try isThere(io, path)) .{ .missing = "game.dat" } else .no_folder;
         },
         else => .{ .unreadable = err },
     };

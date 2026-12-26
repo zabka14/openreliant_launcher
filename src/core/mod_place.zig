@@ -19,8 +19,9 @@ const Description = mods.Description;
 const Digest = mods.Digest;
 const stand_in = @import("stand_in.zig");
 
-/// The corner, in the folder of the mods. The game leaves out names that start with a dot.
-const corner_name = ".launcher";
+/// The corner, in the folder of the mods. The game leaves out names that start with a dot, and a copy of
+/// the game leaves out this one.
+pub const corner_name = ".launcher";
 
 /// The folders in the corner.
 const Shelf = enum {

@@ -4,11 +4,13 @@
 const std = @import("std");
 
 const driveWords = @import("../core/discs.zig").driveWords;
+const Launcher = @import("../core/launcher.zig").Launcher;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const home = @import("home.zig");
+const pin = @import("pin.zig");
 const view_file = @import("view.zig");
 const View = view_file.View;
 
@@ -27,8 +29,7 @@ pub const Install = struct {
         {
             page.open(.text);
             defer page.close();
-            if (launcher.notice) |notice| widgets.problem(notice.text) else widgets.text(home.busy(launcher) orelse
-                if (launcher.getting != null) strings.install.getting else strings.install.about);
+            if (launcher.notice) |notice| widgets.problem(notice.text) else widgets.text(situation(launcher));
         }
         {
             page.open(.content);
@@ -36,7 +37,7 @@ pub const Install = struct {
             for (0..launcher.discs.game.media.len) |index| if (launcher.discs.needs(index)) drawField(view, index);
             drawDrives(view);
             drawDestination(view);
-            if (launcher.discs.options.list.len > 0) drawOptions(view);
+            if (launcher.discs.options.list.len > 0 or pin.row(launcher, .next_install, "") != null) drawOptions(view);
         }
         {
             page.open(.buttons);
@@ -45,6 +46,15 @@ pub const Install = struct {
             if (widgets.button(strings.install.start, .{ .kind = .main, .enabled = ready })) view.install = true;
             if (widgets.button(strings.common.back, .{})) view.go = .home;
         }
+    }
+
+    fn situation(launcher: *const Launcher) []const u8 {
+        const texts = strings.install;
+        if (launcher.resuming != null) return texts.resuming;
+        if (home.busy(launcher)) |words| return words;
+        if (launcher.getting != null) return texts.getting;
+        const resumes = if (launcher.destination) |place| place.found == .unfinished else false;
+        return if (resumes) texts.discs_needed else texts.about;
     }
 
     fn drawField(view: *View, index: usize) void {
@@ -101,6 +111,9 @@ pub const Install = struct {
         for (options.list, 0..) |option, index| if (options.isOn(index)) {
             labels.append(gui.frameArena(), option.field.label) catch @panic("out of memory");
         };
+        if (view.launcher.install_version) |version| {
+            labels.append(gui.frameArena(), gui.fill(strings.pin.stay, .{ .version = gui.print("{f}", .{version}) })) catch @panic("out of memory");
+        }
         if (labels.items.len == 0) return;
         const all = std.mem.join(gui.frameArena(), ", ", labels.items) catch @panic("out of memory");
         widgets.beside();
@@ -141,6 +154,7 @@ pub const Install = struct {
             .unfinished => gui.fill(texts.unfinished, .{ .game = game }),
             .filled => gui.fill(texts.filled, .{ .game = game }),
             .game => gui.fill(texts.holds_game, .{ .game = game }),
+            .reserved => texts.reserved,
             .unwritable => |err| gui.fill(texts.unwritable, .{ .reason = strings.reason(err) }),
             .no_room => |room| gui.fill(texts.no_room, .{ .game = game, .needed = gui.size(room.needed), .free = gui.size(room.free) }),
         } else null;

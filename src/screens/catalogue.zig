@@ -22,7 +22,7 @@ const View = @import("view.zig").View;
 
 const list_share = 0.55;
 const column_gap = 20;
-const picture_height = 160;
+const picture_height = 110;
 
 pub const Catalogue = struct {
     /// What the player looks for, with a NUL after it.
@@ -203,17 +203,18 @@ fn drawDetails(view: *View, entry: *const Entry, at: usize) void {
         c.ImGui_Image(.{ ._TexData = null, ._TexID = picture.texture }, catalogue_row.fit(picture, c.ImGui_GetContentRegionAvail().x, gui.px(picture_height)));
     }
     widgets.heading(entry.title());
-    if (entry.version) |version| widgets.note(gui.fill(strings.common.version, .{ .version = version }));
-    if (entry.author) |author| widgets.note(gui.fill(strings.mods.author, .{ .author = author }));
-    widgets.note(gui.fill(words.size, .{ .size = gui.smallSize(entry.size) }));
-    if (entry.engine) |version| widgets.note(gui.fill(strings.mods.engine_too_old, .{ .engine = launcher.game.engine.name, .version = gui.print("{f}", .{version}) }));
-    if (entry.category) |category| widgets.note(gui.fill(words.category, .{ .category = category }));
-    if (launcher.catalogue.repositories.len > 1) widgets.note(gui.fill(words.repository, .{ .name = entry.repository }));
-    widgets.gap();
+    const size = gui.fill(words.size, .{ .size = gui.smallSize(entry.size) });
+    widgets.note(if (entry.version) |version| gui.print("{s}, {s}", .{ gui.fill(strings.common.version, .{ .version = version }), size }) else size);
+    // Above the rest, where it needs no scrolling.
     if (launcher.actionOf(entry)) |action| drawAction(view, entry, action);
     if (entry.page) |page| {
         if (widgets.link(words.page, .{ .width = c.ImGui_GetContentRegionAvail().x })) view.open = .{ .page = page };
     }
+    if (entry.author) |author| widgets.note(gui.fill(strings.mods.author, .{ .author = author }));
+    if (entry.engine) |version| widgets.note(gui.fill(strings.mods.engine_too_old, .{ .engine = launcher.game.engine.name, .version = gui.print("{f}", .{version}) }));
+    if (entry.category) |category| widgets.note(gui.fill(words.category, .{ .category = category }));
+    if (launcher.catalogue.repositories.len > 1) widgets.note(gui.fill(words.repository, .{ .name = entry.repository }));
+    widgets.gap();
     if (entry.description) |description| widgets.text(description);
 }
 
@@ -252,6 +253,10 @@ fn drawRemedy(view: *View, needed: @import("../core/engines.zig").Version) void 
         .manage => {
             widgets.text(words.own_engine);
             if (widgets.button(gui.fill(strings.home.manage_engine, .{ .engine = engine }), .{ .enabled = launcher.canChangeEngines() })) view.manage_engine = true;
+        },
+        .follow => {
+            widgets.text(words.stays);
+            if (widgets.button(strings.pin.follow, .{ .enabled = launcher.canPick() })) view.manage_engine = true;
         },
         .look => {
             if (widgets.button(strings.versions.check, .{ .enabled = launcher.canLook() })) view.look_for_updates = true;

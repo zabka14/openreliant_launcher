@@ -151,6 +151,13 @@ pub const App = struct {
             try app.launcher.decide(answer);
             if (app.launcher.close_agreed) app.window.close_asked = true;
         }
+        if (view.resume_install) |what| if (app.launcher.canResume(what.id)) {
+            try app.launcher.resumeInstall(what.id, what.starts);
+            // It shows what the install needs, and gives way to the install once that starts.
+            app.screen = .install;
+        };
+        // The player went elsewhere.
+        if (app.screen != .install) app.launcher.resuming = null;
         if (view.set) |wish| try app.launcher.setGame(wish);
         if (view.set_preference) |change| try app.launcher.setPreference(change.name, change.value);
         if (view.set_launch_option) |change| try app.launcher.setLaunchOption(change.option, change.value);
@@ -165,6 +172,11 @@ pub const App = struct {
         if (view.look_for_updates) try app.launcher.lookForUpdates();
         if (view.use_engine) |id| try app.launcher.useVersion(id);
         if (view.manage_engine) try app.launcher.manageEngine();
+        if (view.stay_on) |version| try app.launcher.stayOn(version);
+        if (view.install_with) |choice| try app.launcher.installWith(switch (choice) {
+            .follow => null,
+            .stay => |version| version,
+        });
         if (view.go_back) try app.launcher.goBack();
         if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();
@@ -181,6 +193,7 @@ pub const App = struct {
         if (view.set_option) |change| try app.launcher.setOption(change.index, change.value);
         if (view.install) try app.launcher.install();
         if (view.add_from_destination) try app.launcher.addFromDestination();
+        if (view.cancel_install) app.launcher.cancelInstall();
         if (view.cancel_copy) app.launcher.cancelCopy();
         if (view.cancel_delete) app.launcher.cancelDelete();
         // An open dialog may be for the installation shown, so that one stays.

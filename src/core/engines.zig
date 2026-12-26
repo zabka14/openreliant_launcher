@@ -217,14 +217,22 @@ pub const Engines = struct {
         return null;
     }
 
+    /// The managed version `version` of `engine`. Null when it isn't there.
+    pub fn at(engines: *const Engines, engine: *const Engine, version: Version) ?Installed {
+        for (engines.items.items) |installed| {
+            if (installed.isManaged(engine) and installed.version.order(version) == .eq) return installed;
+        }
+        return null;
+    }
+
     /// Makes the engine `id` of the list the one for new installations.
     pub fn choose(engines: *Engines, id: []const u8) !void {
         try engines.settings.file.set(settings_file.own_section, chosen_key, id);
         engines.chosen = try engines.memory.allocator().dupe(u8, id);
     }
 
-    /// The managed version of `engine` in use, which every installation without an engine of its own
-    /// is played by: the one `use` was last told, or the latest one. Null when there is none.
+    /// The managed version of `engine` in use, which every installation that follows updates is played
+    /// by: the one `use` was last told, or the latest one. Null when there is none.
     pub fn inUse(engines: *const Engines, engine: *const Engine) ?Installed {
         return engines.noted(engine, versions_key.current) orelse {
             var latest: ?Installed = null;

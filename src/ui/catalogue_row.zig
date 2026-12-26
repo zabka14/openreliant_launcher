@@ -43,7 +43,9 @@ pub fn draw(row: Row) struct { pressed: bool, seen: bool } {
     const from = c.ImGui_GetItemRectMin();
     const to = c.ImGui_GetItemRectMax();
     const drawing = c.ImGui_GetWindowDrawList();
-    if (row.selected) c.ImDrawList_AddRectFilled(drawing, from, .{ .x = from.x + gui.px(3), .y = to.y }, theme.accent);
+    // The row starts a little out of sight.
+    const left = c.ImGui_GetWindowPos().x;
+    if (row.selected) c.ImDrawList_AddRectFilled(drawing, .{ .x = left, .y = from.y }, .{ .x = left + gui.px(2), .y = to.y }, theme.accent);
     drawPicture(row.picture, .{ .x = start.x + gui.px(pad), .y = start.y + gui.px(pad) }, gui.px(picture_width), gui.px(picture_height));
 
     fonts.push(.regular, fonts.size.small);
@@ -53,7 +55,7 @@ pub fn draw(row: Row) struct { pressed: bool, seen: bool } {
     const text_x = gui.px(pad + picture_width + 12);
     const top = start.y + (gui.px(height) - c.ImGui_GetTextLineHeight() - small_line) / 2;
     const state_x = width - gui.px(pad) - state_width;
-    c.ImGui_PushClipRect(.{ .x = from.x + text_x, .y = from.y }, .{ .x = from.x + state_x - gui.px(8), .y = to.y }, true);
+    c.ImGui_PushClipRect(.{ .x = left + text_x, .y = from.y }, .{ .x = left + state_x - gui.px(8), .y = to.y }, true);
     c.ImGui_SetCursorPos(.{ .x = start.x + text_x, .y = top });
     widgets.label(if (row.selected) theme.text_strong else theme.text, row.name);
     c.ImGui_SetCursorPos(.{ .x = start.x + text_x, .y = top + c.ImGui_GetTextLineHeight() });

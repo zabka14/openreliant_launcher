@@ -133,7 +133,7 @@ Before any was played, or once that one is off the list, it shows the one shown 
 
 The home screen shows the installation and its Play button. "Change" opens the list
 (`src/screens/library.zig`), which gives each installation's name, folder and state. Under the one
-selected are its buttons: rename it, duplicate it, open its folder, take it off the list, and delete its
+selected are the choice of its engine's version and its buttons: rename it, duplicate it, open its folder, take it off the list, and delete its
 files where the launcher made the folder. What its state asks for,
 such as finding a folder again, is on the home screen.
 
@@ -186,12 +186,12 @@ checks is that it is whole and that its program answers as the engine.
 way. It unpacks the archive in a temporary folder, checks that it holds the engine for this system in
 a version the launcher drives, asks the program for its version, and only then moves the folder to
 `engines/<engine>/<version>`. An archive that is refused leaves the store as it was. A version that
-is there already is replaced. The folder keeps all that the archive holds, such as the engine's tools
-beside its program.
+is there already is replaced, unless its folder holds something else. The folder keeps all that the
+archive holds, such as the engine's tools beside its program.
 
 Several jobs can use the store at once: each works in a folder of its own in `downloads/`, and only
 moving an engine to its place waits for the others. A launcher that is stopped meanwhile leaves its
-folders there, and the next download of another launcher deletes them. Their names have a number for
+folders there, and the next download or removal of another launcher deletes them. Their names have a number for
 each run of the launcher, which tells them from the ones in use.
 
 ### Unpacking
@@ -231,15 +231,56 @@ sets up isn't used.
 ### Which engine plays
 
 `Launcher.engineOf` is the one place that says which engine plays an installation. The player may
-have chosen an external engine for it, whose id is then in its entry. Otherwise the entry names none,
-and the installation follows the version in use: one managed version for each engine, which
-`Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
-installation that follows. A version that is only added to the list doesn't become the one in use.
+have chosen an external engine for it, whose id is then in its entry, or had it stay on a version.
+Otherwise the entry names none, and the installation follows the version in use: one managed version for
+each engine, which `Engines.use` sets and `[Versions <engine>]` keeps. That is the latest one installed,
+unless the player went back. So an update, or going back, is for every installation that follows. A version that is only added to the list doesn't become the one in use.
 
 The home screen shows the engine of the installation, and under it a link to each engine that it can
 be switched to at once, from `Launcher.otherEngines`: the version in use, for an installation with an
 external engine, and the external engines that can be used. When the launcher keeps no version, the
 link of the first is `Launcher.manageEngine`, which downloads the latest.
+
+### Staying on a version
+
+An installation can stay on one version, for instance a total conversion that needs it. Its entry then
+has the version (`Installation.pinned`), and not the id of an engine, so that the version is still known
+once it is gone. The list of installations has the choice under the one selected, and the advanced
+options have it for the next install (`src/screens/pin.zig`). It is among the managed versions on this
+computer.
+
+Going back and staying are two things, and the screens keep their words apart:
+
+| | Going back | Staying on a version |
+|---|---|---|
+| Whom it is for | Every installation that follows updates | One installation |
+| Where | The versions screen, "Go back to" | The list of installations or the options of an install, "Stay on" |
+| It ends | With the next version the player asks for | With "Follow updates again" |
+| In the code | `Launcher.goBack` | `Launcher.stayOn`, and `Launcher.manageEngine` to end it |
+
+What happens to an installation that stays on a version:
+
+- **An update, going back, or "Use" on the versions screen** changes the version in use for the others,
+  even when it is asked for while this one is shown. The home screen says that a newer version is out,
+  without a button.
+- **Tidying** old versions leaves its version alone, and the one chosen for the next install.
+- **Removing its version** is confirmed first, with the names of the installations that stay on it. No
+  other version takes its place.
+- **Duplicating** it gives a copy that stays on the same version. Moving it or finding it again changes
+  nothing.
+- **An engine picked for it** by hand, a program or an archive of another version, ends the stay. An
+  archive of the same version only puts that version back.
+- **The settings and the mods** go by the version it stays on, as `Launcher.sheet` and the list of mods ask
+  `engineOf`.
+
+When its version isn't there, the installation is without an engine (`State.no_version`). Nothing is
+downloaded by itself. The player can get that version back, which `Launcher.download` asks GitHub for by
+its tag and leaves the version in use alone, or follow updates again.
+
+`Launcher.installer` gives the engine that installs: the version chosen in the options, or else the one
+that will play the new installation, which doesn't take a stay from the installation shown. An install
+that is started again in the same folder keeps the version its installation stays on. The choice is
+forgotten once an install has succeeded, as the other options are.
 
 ### An engine that comes with a game
 
@@ -309,7 +350,8 @@ for a player who went back, whatever comes out, and it tries once a start.
 ### Going back and removing
 
 After an update the launcher keeps the version in use and `OlderVersions` older ones, first of all the
-one that was in use before. It removes the others, except one that plays an installation.
+one that was in use before. It removes the others, except one that plays an installation, whether that
+one follows the version in use or stays on its own.
 
 The versions screen lists the engines on this computer. A button goes back to the version before.
 `Engines.use` then notes the version that was left, until the player has one as recent again.
@@ -317,8 +359,15 @@ The versions screen lists the engines on this computer. A button goes back to th
 Any version can be removed. For one that plays an installation, the player first confirms, and is told
 which version plays next: the latest older one, or else the latest there is. `store.remove` deletes
 only the folder that `store.add` makes for the version, once links are followed. When the program is
-anywhere else, the version is taken off the list and its files are left alone. An external engine is
+anywhere else, the version is taken off the list and its files are left alone. A folder that holds
+anything but the engine stays, with the version ("Where a game can't go"). An external engine is
 only ever taken off the list.
+
+The launcher doesn't ask before it closes during a removal, since a version is whole or gone at every
+moment. Its folder leaves the store in one step, to a folder in `downloads/` where it is deleted. A launcher
+that closes takes a version that is gone off the list. One that is killed may leave it there, without its
+program, so it can't be used, and can be removed. What it left in `downloads/` goes with the next removal or
+download.
 
 ## The launcher's own version
 
@@ -571,7 +620,8 @@ picture. Nothing of it is ever run.
 
 `Launcher.addMod` adds a mod that the player gives, from the system's dialog or dropped anywhere on the
 screen, and `Launcher.removeMod` removes one. Both run in a job (`src/core/mod_change.zig`), one at a
-time, and never with an install, a copy or a deletion, nor while the game runs.
+time, and never with an install, a copy or a deletion, nor while the game runs or the engine lists
+something. `Launcher.canPick` and `Launcher.canChangeMods` see to it, both ways.
 
 **What can be given** (`src/core/mod_source.zig` finds the mod in it):
 
@@ -689,9 +739,10 @@ line that fits:
 | State | When | What it offers |
 |---|---|---|
 | Not found | The folder is gone, or the game isn't directly in it any more | Find it, remove from the list, and open the folder where there is one |
-| Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
+| Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Resume the install, delete the files where the launcher made the folder, open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
+| No engine, for one that stays on a version | That version isn't on the computer | Get the version back, follow updates again, choose an engine, open the folder |
 | Ready | | Play, change the settings, open the folder |
 
 `Launcher.state` is null until the job has looked at what decides it, and Play waits for that. When the
@@ -811,8 +862,8 @@ of the launcher until it does.
 `Launcher.install` installs the game shown from what `Discs.request` gives, in `Launcher.destination`:
 
 1. `src/core/destination.zig` looks at the folder again, and makes it if it isn't there. It refuses a
-   folder that holds the game, that can't be written to, or whose disk lacks the room that the game's
-   description asks for (`Game.room`) and a margin of 200 MB.
+   folder that holds the game, that is in the launcher's own data, that can't be written to, or whose disk
+   lacks the room that the game's description asks for (`Game.room`) and a margin of 200 MB.
 2. The installation goes on the list with its mark `Incomplete`, and the list is saved. If it can't be
    saved, nothing is installed. `Made` is `yes` only when step 1 made the folder: an empty folder that
    was there isn't the launcher's.
@@ -823,10 +874,40 @@ of the launcher until it does.
 The launcher proposes `games/<the game's folder>` in its data folder, with a number after it where that
 one is taken. A folder that holds other files gives a warning. The folder of an installation with the
 mark is installed over, and the installation keeps its entry, so installing there again is how an install
-is taken up.
+is resumed.
 
 While it runs, the installation stays selected, and nothing else may use its folder or the engine
 (`Launcher.canPick`). The player can go to the other screens.
+
+### Stopping and resuming
+
+`Launcher.cancelInstall` stops the installer. The installing screen and the home screen have its button.
+What was written stays, and so does the installation, with its mark.
+
+`Launcher.resumeInstall` takes an install up again, also after the launcher was closed. The settings keep
+the path of each disc that the install was given, and its advanced options, from before it starts until it has succeeded. The
+launcher looks at these discs and at the folder again, on the screen that installs. The install then starts
+by itself, over what is there. When a disc is gone or isn't the same any more, its field says so, and the
+player gives another one and starts the install. The same goes for an engine that is missing. An install
+isn't started by itself once the player has changed a disc or the folder, or left the screen. After an
+install that failed, "Try again" shows the same screen and waits for the player, since what the install was
+given may be what was wrong.
+
+The install goes over everything again, unless disc 1 was copied whole. The settings then keep `Whole1`,
+which is written once the install has stopped, so not when the launcher is killed. The next install is told
+(`Order.whole`) when it is given the same disc 1 and the same version of the engine. StarLancer's description makes sure
+that the game's files are still there, and that `CD1.HOG` has the size it has on the disc. It then gives
+the installer disc 2 alone, which the installer adds to the game. With one
+drive, it asks for disc 2 at once. Everything is copied again when the player takes back a translation, which
+may have replaced files. The files on their own wouldn't be
+enough: `CD1.HOG` may be one of a game that was in the folder before.
+
+An installation that stays on a version is resumed with that one, which `resumeInstall` chooses as the options
+would. When it is gone, the install waits: the player gets that version back, or chooses in the advanced
+options that the installation follows updates.
+
+An install that is resumed keeps what is known of who made the folder: `Made` stays `no` for a folder that
+was there before. The files of an incomplete installation are only offered for deletion where it is `yes`.
 
 ### What a game tells
 
@@ -839,6 +920,7 @@ it does, and returns how it ended.
 | `progress` | How far that part is, in bytes |
 | `line` | A line of the log, which also goes to the file |
 | `medium` | The install waits for a medium. `Launcher.answerInstall` gives it, or passes over it |
+| `whole` | All that a medium holds is in the folder |
 | `passed` | A step that isn't done, since the player passed over its medium |
 | `warning` | Something the player should know, which stops nothing |
 | `ended` | `done`, or a `Failure`: a reason that the launcher has words for, with the installer's own beside it |
@@ -906,6 +988,25 @@ or while a mod or an archive of the engine is added, the launcher asks first (`s
 `Launcher.unfinished` says what would stop halfway. The question goes away when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
 aren't applied are asked about after that ("The mods").
 
+## Where a game can't go
+
+The launcher replaces and deletes what is in its data folder, such as `engines/<engine>/<version>` when
+that version is added again. `DataFolder.reserves` (`src/core/data_folder.zig`) is the one place that tells
+whether a folder is in there. An install, a copy and a duplicate all ask it before they write anything, and
+refuse such a folder. `games/` is the exception.
+
+The folder is compared with the links followed, for the part of its path that is there. Each folder on its
+way up is compared by its path and by the number that the system gives it on its disk, so that a link, a
+junction, another case, a short name or a share of the same computer all lead to the same answer. The
+folders in the data folder may be links themselves. When this can't be told, the folder is refused.
+
+The store has a check of its own (`src/core/store.zig`), for a game that got there all the same. When it
+adds a version, it lists the files of the engine in `.launcher-files`, in the version's folder. It replaces
+or removes that folder only when all it holds is on the list, or in the archive that replaces it. It
+doesn't remove one with an installation of the list in it either, whatever is there. Otherwise nothing is
+moved, and the launcher names what isn't the engine's. When older versions are removed after an update, the
+version stays without a word, and is tried again after the next update.
+
 ## Copying a game
 
 `src/core/copy.zig` is a job that copies a folder into a new one, which it makes:
@@ -920,12 +1021,14 @@ aren't applied are asked about after that ("The mods").
   launcher that was killed deletes it, and so does the one after a copy that couldn't remove it. When
   the folder holds something else too, the launcher leaves it, says so once, and forgets it.
 - The copies get the rights of new files, so that a game copied from a disc can be written to.
+- The `.launcher` folder that a stopped change of the mods left ("Adding and removing a mod") isn't copied.
+  When a mod was being replaced, the copy lacks that mod: the original gets it back at its next change.
 - A link to a file is copied as the file. A link to a folder, such as a `mods` folder that several
   installations share, stops the copy and is named. Copying the link would make both installations write
   to the same files, and copying what it leads to could copy anything.
 
 After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was. After
-"Duplicate", the copy is an installation of its own, with the same engine, and is the one shown. An
+"Duplicate", the copy is an installation of its own, with the same engine or staying on the same version, and with the launch options for every start. It is the one shown. An
 incomplete installation can't be duplicated.
 
 ## Deleting an installation's files
@@ -1026,7 +1129,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Incomplete`: `yes` from before an install starts until it has succeeded, and `Option <id>` for each launch option that is kept |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Version` (the version it stays on, which it has in place of `Engine`), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Option <id>` for each launch option that is kept, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media, and `Whole1`, `Whole2`: the engine and its version, for one that it had copied whole when it stopped, and `Option-` with an option's id: the advanced options that aren't at their default |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |

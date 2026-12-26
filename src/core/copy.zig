@@ -6,8 +6,11 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const DataFolder = @import("data_folder.zig").DataFolder;
 const disk = @import("disk.zig");
 const Job = @import("job.zig").Job;
+const corner_name = @import("mod_place.zig").corner_name;
+const Mods = @import("mods.zig").Description;
 const paths = @import("paths.zig");
 const stand_in = @import("stand_in.zig");
 
@@ -39,6 +42,11 @@ pub const Command = struct {
     from: []const u8,
     /// The folder to make the copy in. It is made if it isn't there.
     parent: []const u8,
+    /// The launcher's own folder, or null when it has none. No copy goes in what it reserves.
+    data: ?DataFolder,
+    /// How the game has mods, or null when it has none. What the launcher left in their folder isn't
+    /// copied.
+    mods: ?*const Mods = null,
     /// The name of the copy's own folder. When it is taken, the copy gets a number after it.
     name: []const u8,
     /// The room to leave on the disk, in bytes: the disk may hold the files in larger pieces than
@@ -119,6 +127,7 @@ const Work = struct {
 
         work.at = command.parent;
         if (try paths.isIn(job.gpa, command.parent, command.from)) return error.InsideItself;
+        if (command.data) |data| if (try data.reserves(arena, io, command.parent)) return error.Reserved;
         try cwd.createDirPath(io, command.parent);
         if (try disk.free(job.gpa, command.parent)) |free| {
             const needed = work.progress.total +| command.margin;
@@ -166,12 +175,16 @@ const Work = struct {
     fn list(work: *Work, from: Io.Dir, folders: *std.ArrayList([]const u8), files: *std.ArrayList(File)) !void {
         const arena = work.job.arena();
         const io = work.job.io;
-        var walker = try from.walk(work.job.gpa);
+        const corner = if (work.command.mods) |mods| try std.fs.path.join(arena, &.{ mods.folder, corner_name }) else null;
+        var walker = try from.walkSelectively(work.job.gpa);
         defer walker.deinit();
         while (try walker.next(io)) |entry| {
             try work.job.check();
             const path = try arena.dupe(u8, entry.path);
+            // The folder of the mods can be spelled in another case.
+            if (corner) |left_out| if (std.ascii.eqlIgnoreCase(path, left_out)) continue;
             if (entry.kind == .directory) {
+                try walker.enter(io, entry);
                 try folders.append(arena, path);
                 continue;
             }
@@ -277,7 +290,7 @@ const Fixture = struct {
     }
 
     fn start(fixture: *Fixture, parent: []const u8, margin: u64) !void {
-        try fixture.job.start(run, .{Command{ .from = try fixture.path("game"), .parent = try fixture.path(parent), .name = "game", .margin = margin }});
+        try fixture.job.start(run, .{Command{ .from = try fixture.path("game"), .parent = try fixture.path(parent), .data = .{ .path = try fixture.path("data") }, .name = "game", .margin = margin }});
     }
 
     /// The next event that is neither progress nor the question, or null once the job is over.
@@ -355,6 +368,19 @@ test "a copy has every file and folder, and says how far it is in bytes" {
     try testing.expectEqual(old.nanoseconds, copied.mtime.nanoseconds);
     try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "other/place/game/game.dat", .data = "changed" });
     try fixture.expectFile("game/game.dat", "the game");
+}
+
+test "what a change of the mods left isn't copied" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    for ([_][]const u8{ "game/mods/.launcher/new/two", "game/other/.launcher" }) |name| try fixture.tmp.dir.createDirPath(testing.io, name);
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "game/mods/.launcher/new/two/a.shp", .data = "half a mod" });
+    var mods = stand_in.game.mods.?.*;
+    mods.folder = "MODS";
+    try fixture.job.start(run, .{Command{ .from = try fixture.path("game"), .parent = try fixture.path("copies"), .data = null, .mods = &mods, .name = "game", .margin = 0 }});
+    try testing.expect((try fixture.wait()).? == .done);
+    try fixture.expectEntries("copies/game/mods", &.{ "empty", "one.txt" });
+    try fixture.expectEntries("copies/game/other", &.{".launcher"});
 }
 
 test "a copy never goes over what is there" {

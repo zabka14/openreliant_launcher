@@ -4,6 +4,7 @@
 
 const std = @import("std");
 
+const Version = @import("../core/engines.zig").Version;
 const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
@@ -12,6 +13,7 @@ const Listing = @import("../core/listing.zig").Description;
 const LaunchOption = @import("../core/launch_options.zig").Option;
 const sheets = @import("../core/sheet.zig");
 const catalogue_row = @import("../ui/catalogue_row.zig");
+const pin = @import("pin.zig");
 const Screen = @import("screens.zig").Screen;
 
 pub const View = struct {
@@ -48,8 +50,13 @@ pub const View = struct {
     look_for_updates: bool = false,
     /// Set to play with the engine that has this id.
     use_engine: ?[]const u8 = null,
-    /// Set to have the launcher look after the engine of the installation shown.
+    /// Set to have the launcher look after the engine of the installation shown, which then follows
+    /// updates.
     manage_engine: bool = false,
+    /// Set to have the installation shown stay on this version of the engine.
+    stay_on: ?Version = null,
+    /// Set to choose the version that the next install uses and stays on, or none.
+    install_with: ?pin.Choice = null,
     /// Set to play with the version before the one in use.
     go_back: bool = false,
     /// Set to remove an engine.
@@ -77,6 +84,11 @@ pub const View = struct {
     set_option: ?struct { index: usize, value: Value } = null,
     /// Set to install the game from the discs given.
     install: bool = false,
+    /// Set to stop the install that runs.
+    cancel_install: bool = false,
+    /// Set to take up the install of the installation `id`. With `starts`, it starts by itself when
+    /// nothing is missing.
+    resume_install: ?struct { id: []const u8, starts: bool } = null,
     /// Set to add the game that the folder to install in holds already.
     add_from_destination: bool = false,
     /// Set to the id of another installation, to show that one.

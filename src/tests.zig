@@ -68,9 +68,11 @@ test {
     _ = @import("core/words.zig");
     _ = @import("core/options.zig");
     _ = @import("screens/options.zig");
+    _ = @import("screens/pin.zig");
     _ = @import("core/problem.zig");
     _ = @import("core/launcher.zig");
     _ = @import("core/paths.zig");
+    _ = @import("core/place.zig");
     _ = @import("core/process.zig");
     _ = @import("core/profile.zig");
     _ = @import("core/stand_in.zig");

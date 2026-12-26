@@ -5,8 +5,11 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const Condition = @import("condition.zig").Condition;
-const Game = @import("game.zig").Game;
+const Version = @import("engines.zig").Version;
+const contract = @import("game.zig");
+const Game = contract.Game;
 const launch_options = @import("launch_options.zig");
+const Options = @import("options.zig").Options;
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
 const Settings = settings_file.Settings;
@@ -27,10 +30,18 @@ pub const Installation = struct {
     /// The id of the external engine that was chosen for it (`engines.Installed.id`), which may be
     /// gone. Null when it follows the version in use: `Launcher.engineOf` says which engine plays it.
     engine: ?[]const u8,
+    /// The managed version that the player had it stay on, which may be gone. Null when it follows the
+    /// version in use, or has an external engine.
+    pinned: ?Version = null,
     /// Whether an install into the folder started and didn't end well. The settings keep it from
     /// before the install starts until it has succeeded, so that a launcher that stops in between
     /// leaves it.
     incomplete: bool = false,
+    /// While it is incomplete, what that install was given: a path, or null, for each of the game's
+    /// media. Empty when none was kept.
+    discs: []const ?[]const u8 = &.{},
+    /// The engine, with its version, that had copied each of them whole when it stopped, or null.
+    whole: []const ?[]const u8 = &.{},
     /// What the folder was like when the launcher last looked, which the settings don't keep. Null
     /// until it has looked.
     condition: ?Condition = null,
@@ -70,9 +81,16 @@ pub const Library = struct {
         const name = "Name";
         const made = "Made";
         const engine = "Engine";
+        const version = "Version";
         const incomplete = "Incomplete";
         /// Before the id of a launch option.
         const option = "Option ";
+        /// With the number of a medium after it, from 1.
+        const disc = "Disc";
+        /// The same.
+        const whole = "Whole";
+        /// With the id of an advanced option of the install after it.
+        const install_option = "Option-";
     };
     /// In the launcher's own section: the installation shown, and the one played last.
     const selected_key = "Installation";
@@ -120,8 +138,11 @@ pub const Library = struct {
             .name = try arena.dupe(u8, file.get(section, key.name) orelse game.name),
             .made = std.ascii.eqlIgnoreCase(file.get(section, key.made) orelse no, yes),
             .engine = if (file.get(section, key.engine)) |engine| try arena.dupe(u8, engine) else null,
+            .pinned = if (file.get(section, key.version)) |version| Version.parse(try arena.dupe(u8, version)) catch null else null,
             .incomplete = std.ascii.eqlIgnoreCase(file.get(section, key.incomplete) orelse no, yes),
             .options = try library.readOptions(section, game),
+            .discs = try library.readMedia(section, key.disc, game.media.len),
+            .whole = try library.readMedia(section, key.whole, game.media.len),
         };
     }
 
@@ -139,6 +160,22 @@ pub const Library = struct {
 
     fn optionKey(arena: Allocator, option: *const launch_options.Option) Allocator.Error![]const u8 {
         return std.mem.concat(arena, u8, &.{ key.option, option.field.id });
+    }
+
+    /// The value of the key `name` for each of `count` media. Empty when none has one.
+    fn readMedia(library: *Library, section: []const u8, name: []const u8, count: usize) Allocator.Error![]const ?[]const u8 {
+        const arena = library.memory.allocator();
+        const values = try arena.alloc(?[]const u8, count);
+        var kept = false;
+        for (values, 0..) |*value, medium| {
+            value.* = if (library.settings.file.get(section, try mediumKey(arena, name, medium))) |text| try arena.dupe(u8, text) else null;
+            if (value.* != null) kept = true;
+        }
+        return if (kept) values else &.{};
+    }
+
+    fn mediumKey(arena: Allocator, name: []const u8, medium: usize) Allocator.Error![]const u8 {
+        return std.fmt.allocPrint(arena, "{s}{d}", .{ name, medium + 1 });
     }
 
     fn indexOf(library: *const Library, id: []const u8) ?usize {
@@ -187,6 +224,8 @@ pub const Library = struct {
         folder: []const u8,
         made: bool,
         engine: ?[]const u8,
+        /// The version it stays on, in place of an engine of its own.
+        pinned: ?Version = null,
         incomplete: bool = false,
         /// Another installation's launch options, of which it gets those that last.
         options: []const launch_options.Chosen = &.{},
@@ -218,6 +257,7 @@ pub const Library = struct {
             .incomplete = new.incomplete,
         });
         for (try launch_options.only(arena, new.options, .installation)) |one| try library.setOption(id, one.option, one.value);
+        if (new.pinned) |version| try library.pin(id, version);
         try library.show(library.items.items.len - 1);
     }
 
@@ -299,13 +339,82 @@ pub const Library = struct {
         installation.made = made;
     }
 
-    /// Marks the installation `id` as one whose install didn't end, or takes the mark off.
+    /// Keeps what the install of the installation `id` was given, to resume it. A path that the
+    /// settings can't hold is left out, and the player asked for it again. None of them is copied yet.
+    pub fn setDiscs(library: *Library, id: []const u8, sources: []const contract.Request.Source) Allocator.Error!void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const file = &library.settings.file;
+        const section = try Settings.sectionOf(arena, section_kind, installation.id);
+        const discs = try arena.alloc(?[]const u8, installation.game.media.len);
+        @memset(discs, null);
+        for (sources) |source| discs[source.medium] = try arena.dupe(u8, source.path);
+        for (discs, 0..) |*disc, medium| {
+            const name = try mediumKey(arena, key.disc, medium);
+            try file.remove(section, try mediumKey(arena, key.whole, medium));
+            if (disc.*) |path| if (file.set(section, name, path)) |_| continue else |err| switch (err) {
+                error.OutOfMemory => |other| return other,
+                error.Unwritable => disc.* = null,
+            };
+            try file.remove(section, name);
+        }
+        installation.discs = if (sources.len > 0) discs else &.{};
+        installation.whole = &.{};
+    }
+
+    /// Keeps the advanced options that the install of the installation `id` was given, to resume it: null for none.
+    pub fn setInstallOptions(library: *Library, id: []const u8, options: ?*const Options) !void {
+        const installation = library.find(id) orelse return;
+        const arena = library.memory.allocator();
+        const file = &library.settings.file;
+        const section = try Settings.sectionOf(arena, section_kind, installation.id);
+        for (installation.game.options, 0..) |option, index| {
+            const name = try std.mem.concat(arena, u8, &.{ key.install_option, option.field.id });
+            if (options) |given| if (given.isOn(index)) {
+                try file.set(section, name, switch (given.values[index]) {
+                    .path => |path| path,
+                    else => yes,
+                });
+                continue;
+            };
+            try file.remove(section, name);
+        }
+    }
+
+    /// The value of the option at `index` of the game's that the install of the installation `id` was
+    /// given. Null when it was left at its default.
+    pub fn installOptionOf(library: *Library, id: []const u8, index: usize) Allocator.Error!?Value {
+        const installation = library.find(id) orelse return null;
+        const arena = library.memory.allocator();
+        const option = installation.game.options[index];
+        const text = library.settings.file.get(try Settings.sectionOf(arena, section_kind, installation.id), try std.mem.concat(arena, u8, &.{ key.install_option, option.field.id })) orelse return null;
+        return switch (option.field.kind) {
+            .path => .{ .path = text },
+            else => .{ .toggle = std.ascii.eqlIgnoreCase(text, yes) },
+        };
+    }
+
+    /// Keeps which media the install of the installation `id` had copied whole with `engine` when it
+    /// stopped.
+    pub fn setWhole(library: *Library, id: []const u8, media: []const usize, engine: []const u8) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const section = try Settings.sectionOf(arena, section_kind, installation.id);
+        for (media) |medium| try library.settings.file.set(section, try mediumKey(arena, key.whole, medium), engine);
+        installation.whole = try library.readMedia(section, key.whole, installation.game.media.len);
+    }
+
+    /// Marks the installation `id` as one whose install didn't end, or takes the mark off, and with it
+    /// what that install was given.
     pub fn setIncomplete(library: *Library, id: []const u8, incomplete: bool) !void {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         const section = try Settings.sectionOf(library.memory.allocator(), section_kind, installation.id);
         const file = &library.settings.file;
         if (incomplete) try file.set(section, key.incomplete, yes) else try file.remove(section, key.incomplete);
         installation.incomplete = incomplete;
+        if (incomplete) return;
+        try library.setDiscs(id, &.{});
+        try library.setInstallOptions(id, null);
     }
 
     /// Sets a launch option of the installation `id`, which must take the value.
@@ -335,13 +444,27 @@ pub const Library = struct {
         installation.condition = try condition.dupe(library.memory.allocator());
     }
 
-    /// Gives the installation `id` the engine whose id is `engine`, or none of its own.
+    /// Gives the installation `id` the engine whose id is `engine`, or none of its own. It doesn't stay
+    /// on a version any more.
     pub fn setEngine(library: *Library, id: []const u8, engine: ?[]const u8) !void {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         const arena = library.memory.allocator();
         const section = try Settings.sectionOf(arena, section_kind, installation.id);
         if (engine) |given| try library.settings.file.set(section, key.engine, given) else try library.settings.file.remove(section, key.engine);
         installation.engine = if (engine) |given| try arena.dupe(u8, given) else null;
+        try library.settings.file.remove(section, key.version);
+        installation.pinned = null;
+    }
+
+    /// Has the installation `id` stay on the managed version `version`, in place of an engine of its own.
+    /// The version is kept and not the engine's id, so that it is known once that engine is gone.
+    pub fn pin(library: *Library, id: []const u8, version: Version) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const text = try std.fmt.allocPrint(arena, "{f}", .{version});
+        try library.setEngine(id, null);
+        try library.settings.file.set(try Settings.sectionOf(arena, section_kind, installation.id), key.version, text);
+        installation.pinned = Version.parse(text) catch unreachable;
     }
 
     /// Takes the engine `id` from every installation that has it.
@@ -605,6 +728,34 @@ test "the engine is given to one installation alone" {
     try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Engine"));
 }
 
+test "an installation stays on a version, or has an engine of its own" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    try library.add(.{ .game = &stand_in.game, .folder = "/games/one", .made = false, .engine = "engine-1" });
+    try library.pin("stand-in-1", try .parse("1.1.0-rc.9"));
+    try library.add(.{ .game = &stand_in.game, .folder = "/games/two", .made = false, .engine = null, .pinned = try .parse("1.2.0") });
+    // Written by hand.
+    try library.add(newInstallation("/games/three"));
+    try settings.file.set("Installation stand-in-3", "Version", "latest");
+    {
+        var again: Library = try .load(testing.allocator, &settings, &test_games);
+        defer again.deinit();
+        for ([_]Library{ library, again }) |list| {
+            try testing.expectEqual(null, list.items.items[0].engine);
+            try testing.expectFmt("1.1.0-rc.9", "{f}", .{list.items.items[0].pinned.?});
+            try testing.expectFmt("1.2.0", "{f}", .{list.items.items[1].pinned.?});
+            try testing.expectEqual(null, list.items.items[2].pinned);
+        }
+    }
+    try library.setEngine("stand-in-1", "engine-1");
+    try library.setEngine("stand-in-2", null);
+    for (library.items.items) |installation| try testing.expectEqual(null, installation.pinned);
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-1", "Version"));
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Version"));
+}
+
 test "an engine that is gone is taken from every installation that has it" {
     var settings: Settings = try .load(testing.allocator, testing.io, null);
     defer settings.deinit();
@@ -647,4 +798,37 @@ test "a folder the settings can't hold is refused, and nothing is added" {
     try testing.expectError(error.Unwritable, library.add(newInstallation("/two\nlines")));
     try testing.expectEqual(null, library.current());
     try testing.expectEqualStrings("", settings.file.text());
+}
+
+test "the discs of an install are kept until it succeeds" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    {
+        var library: Library = try .load(testing.allocator, &settings, &test_games);
+        defer library.deinit();
+        for ([_][]const u8{ "/games/one", "/games/two" }) |folder| {
+            try library.add(newInstallation(folder));
+            const id = library.current().?.id;
+            try library.setIncomplete(id, true);
+            try library.setDiscs(id, &.{ .{ .medium = 0, .path = "/discs/old" }, .{ .medium = 1, .path = "/discs/two" } });
+        }
+        // The settings can't hold the first one.
+        try library.setDiscs("stand-in-1", &.{ .{ .medium = 0, .path = "/discs\n/one" }, .{ .medium = 1, .path = "/discs/three" } });
+        for ([_][]const u8{ "stand-in-1", "stand-in-2" }) |id| try library.setWhole(id, &.{1}, "Engine 1.1.0");
+        try library.setIncomplete("stand-in-2", false);
+    }
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    const discs = library.find("stand-in-1").?.discs;
+    try testing.expectEqual(null, discs[0]);
+    try testing.expectEqualStrings("/discs/three", discs[1].?);
+    try testing.expectEqual(null, library.find("stand-in-1").?.whole[0]);
+    try testing.expectEqualStrings("Engine 1.1.0", library.find("stand-in-1").?.whole[1].?);
+    try testing.expectEqual(0, library.find("stand-in-2").?.discs.len);
+    try testing.expectEqual(0, library.find("stand-in-2").?.whole.len);
+    // An install that starts again has copied nothing yet.
+    try library.setDiscs("stand-in-1", &.{.{ .medium = 1, .path = "/discs/three" }});
+    try testing.expectEqual(0, library.find("stand-in-1").?.whole.len);
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-1", "Whole2"));
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Disc1"));
 }
