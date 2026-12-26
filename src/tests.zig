@@ -108,6 +108,7 @@ test {
     _ = @import("screens/beside.zig");
     _ = @import("screens/chosen_options.zig");
     _ = @import("screens/confirm.zig");
+    _ = @import("screens/busy.zig");
     _ = @import("screens/home.zig");
     _ = @import("screens/first.zig");
     _ = @import("screens/engine_line.zig");

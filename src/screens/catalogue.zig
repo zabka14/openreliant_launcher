@@ -15,6 +15,7 @@ const layout = @import("../ui/layout.zig");
 const Page = @import("../ui/page.zig").Page;
 const theme = @import("../ui/theme.zig");
 const widgets = @import("../ui/widgets.zig");
+const busy = @import("busy.zig");
 const home = @import("home.zig");
 const mods = @import("mods.zig");
 const progress = @import("progress.zig");
@@ -66,7 +67,7 @@ pub const Catalogue = struct {
         }
         page.open(.buttons);
         defer page.close();
-        if (!home.drawCancel(view)) {
+        if (!busy.drawCancel(view)) {
             const count = launcher.countUpdates();
             const update_all = gui.fill(words.update_all, .{ .count = gui.print("{d}", .{count}) });
             if (count > 0) if (widgets.button(update_all, .{ .kind = .main, .enabled = launcher.canGetMod() })) {
@@ -102,7 +103,7 @@ pub const Catalogue = struct {
             const active = screen.updates_only == only;
             if (active) c.ImGui_PushStyleColor(c.ImGuiCol_Text, theme.accent);
             defer if (active) c.ImGui_PopStyleColor();
-            if (c.ImGui_Button(gui.z(name))) screen.updates_only = only;
+            if (widgets.smallButton(name)) screen.updates_only = only;
             c.ImGui_SameLine();
         }
         c.ImGui_SetNextItemWidth(@max(gui.px(80), c.ImGui_GetContentRegionAvail().x));

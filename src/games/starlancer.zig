@@ -202,6 +202,7 @@ const no_mods: LaunchOption = once("no-mods", "Without mods", "To tell whether a
 const mods: LaunchOption = names: {
     var option = once("mods", "Only these mods", "Their names in the mods folder, with commas between, in the order to load them. An archive's ends with .hog.", .{ .text = "" }, refuseMods);
     option.names_mods = true;
+    option.idle_with = &no_mods;
     break :names option;
 };
 const mission: LaunchOption = once("mission", "Start a mission", "Its number. 0 is OpenReliant's sandbox.", .{ .text = "" }, refuseMission);

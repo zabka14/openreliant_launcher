@@ -9,6 +9,7 @@ const Launcher = @import("../core/launcher.zig").Launcher;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
 const widgets = @import("../ui/widgets.zig");
+const busy = @import("busy.zig");
 const home = @import("home.zig");
 const progress = @import("progress.zig");
 const view_file = @import("view.zig");
@@ -51,7 +52,7 @@ pub fn draw(view: *View) void {
     const engine = launcher.game.engine;
     if (launcher.isCheckLong()) {
         const checking = launcher.checking.?;
-        widgets.progress(0, home.busy(launcher).?);
+        widgets.progress(0, busy.words(launcher).?);
         if (widgets.linkAfter(strings.common.cancel, !checking.job.isCanceled())) view.cancel_check = true;
         return;
     }

@@ -15,9 +15,10 @@ pub const Answer = enum { confirm, cancel };
 
 /// Asks whether the files of `installation` are deleted, with the folder's full path. Null until the
 /// player answers.
-pub fn deletion(installation: Installation) ?Answer {
+pub fn deletion(launcher: *const Launcher, installation: Installation) ?Answer {
     widgets.text(gui.fill(strings.library.confirm, .{ .folder = installation.folder }));
     widgets.problem(strings.library.confirm_what);
+    if (launcher.mods()) |list| if (list.hasChanges()) widgets.problem(strings.library.confirm_mods);
     return buttons(strings.common.cancel, strings.library.delete);
 }
 

@@ -11,6 +11,7 @@ const form = @import("../ui/form.zig");
 const gui = @import("../ui/gui.zig");
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const busy = @import("busy.zig");
 const home = @import("home.zig");
 const View = @import("view.zig").View;
 
@@ -32,7 +33,7 @@ pub const Complete = struct {
         {
             page.open(.text);
             defer page.close();
-            if (launcher.notice) |notice| widgets.problem(notice.text) else widgets.text(home.busy(launcher) orelse
+            if (launcher.notice) |notice| widgets.problem(notice.text) else widgets.text(busy.words(launcher) orelse
                 if (launcher.getting != null) strings.complete.getting else texts.about);
         }
         // The installation may have changed under the screen, such as when its folder went away.

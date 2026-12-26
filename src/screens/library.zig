@@ -14,6 +14,7 @@ const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const add = @import("add.zig");
 const confirm = @import("confirm.zig");
+const busy = @import("busy.zig");
 const home = @import("home.zig");
 const pin = @import("pin.zig");
 const View = @import("view.zig").View;
@@ -47,7 +48,7 @@ pub const Library = struct {
             if (launcher.notice) |notice|
                 widgets.problem(notice.text)
             else
-                widgets.text(home.busy(launcher) orelse
+                widgets.text(busy.words(launcher) orelse
                     if (launcher.installation() == null) gui.fill(strings.home.no_game, .{ .game = launcher.game.name }) else strings.library.about);
         }
         {
@@ -63,7 +64,7 @@ pub const Library = struct {
         {
             page.open(.buttons);
             defer page.close();
-            _ = home.drawCancel(view);
+            _ = busy.drawCancel(view);
             if (widgets.button(strings.common.back, .{})) view.go = .home;
             add.buttons(view);
         }
@@ -131,7 +132,7 @@ pub const Library = struct {
         }
         if (screen.confirming) {
             // What is asked about may have changed since.
-            const answer = if (launcher.canPick() and installation.isDeletable()) confirm.deletion(installation) orelse return else .cancel;
+            const answer = if (launcher.canPick() and installation.isDeletable()) confirm.deletion(launcher, installation) orelse return else .cancel;
             if (answer == .confirm) view.delete = true;
             screen.confirming = false;
             return;

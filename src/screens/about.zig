@@ -79,7 +79,7 @@ pub const About = struct {
         widgets.gap();
 
         widgets.heading(strings.about.links);
-        if (launcher.log) |log| if (widgets.row(.{ .id = "log", .label = strings.about.log, .detail = log.path, .buttons = &.{.{ .words = strings.about.open_page }} }) != null) {
+        if (launcher.log) |log| if (widgets.row(.{ .id = log.path, .label = strings.about.log, .detail = log.path, .buttons = &.{.{ .words = strings.about.open_page }} }) != null) {
             view.open = .{ .file = log.path };
         };
         for ([_]struct { []const u8, []const u8 }{

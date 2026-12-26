@@ -19,6 +19,7 @@ pub fn draw(view: *View) void {
     const changed = launcher.unapplied(gui.frameArena()) catch @panic("out of memory");
     switch (question) {
         .play => widgets.text(gui.fill(strings.unapplied.play, .{ .game = launcher.game.name })),
+        .remove => widgets.text(gui.fill(strings.unapplied.remove, .{ .name = launcher.installation().?.name })),
         .close => {
             widgets.text(strings.unapplied.close);
             for (changed) |installation| widgets.note(installation.name);
@@ -31,6 +32,7 @@ pub fn draw(view: *View) void {
     if (widgets.button(switch (question) {
         .play => strings.unapplied.play_without,
         .close => strings.unapplied.close_without,
+        .remove => strings.unapplied.remove_without,
     }, .{})) view.answer = .without;
     if (widgets.button(strings.common.cancel, .{}) or modal.escaped()) view.answer = .back;
 }

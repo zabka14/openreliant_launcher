@@ -33,6 +33,8 @@ pub const Option = struct {
     /// Whether its text names mods, as `words.names` reads them, so that a list of the installed mods
     /// can fill it.
     names_mods: bool = false,
+    /// The option that makes this one count for nothing while it is on.
+    idle_with: ?*const Option = null,
     /// Why the option can't be set to this text, in words for the player, or null when it can.
     refuse: ?*const fn (text: []const u8) ?[]const u8 = null,
 

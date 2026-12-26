@@ -233,6 +233,8 @@ pub const Launcher = struct {
     left_running: ?Pace = null,
     /// The look of the game's original installer. `look` gives it, when the player wants one.
     wardrobe: Wardrobe,
+    /// The disc that has the look, of an install that is over.
+    look_left: ?[]const u8 = null,
     turn: ?Turn = null,
     /// Set while the game is about to start as the launcher opens, without a click on Play.
     starting: ?Starting = null,
@@ -399,7 +401,7 @@ pub const Launcher = struct {
     };
 
     /// What the player asked for that would leave changes to the mods behind.
-    pub const Question = enum { play, close };
+    pub const Question = enum { play, close, remove };
 
     pub const Answer = enum {
         /// Apply the changes, then do it.
@@ -492,6 +494,7 @@ pub const Launcher = struct {
         launcher.own.deinit();
         launcher.discs.deinit();
         launcher.wardrobe.deinit();
+        if (launcher.look_left) |path| launcher.gpa.free(path);
         launcher.completion.deinit();
         launcher.library.deinit();
         launcher.engines.deinit();
@@ -644,11 +647,21 @@ pub const Launcher = struct {
             .found => |found| if (found == .medium) return discs.pathOf(described.medium),
             else => {},
         };
-        return null;
+        // An install that is over has forgotten its discs.
+        return launcher.look_left;
     }
 
-    /// Whether that disc is in a drive that an install or a completion uses or is about to use, or that the player is asked to put another disc
-    /// in.
+    /// Remembers the disc that has the look before the discs of an install are forgotten: an install that
+    /// started first had its drive for itself.
+    fn keepLookDisc(launcher: *Launcher) Allocator.Error!void {
+        const path = launcher.lookDisc() orelse return;
+        const own = try launcher.gpa.dupe(u8, path);
+        if (launcher.look_left) |old| launcher.gpa.free(old);
+        launcher.look_left = own;
+    }
+
+    /// Whether that disc is in a drive that an install or a completion uses or is about to use, or that the
+    /// player is asked to put another disc in.
     fn needsLookDisc(launcher: *const Launcher) bool {
         const described = launcher.game.look orelse return false;
         const starts = if (launcher.checking) |*checking| checking.startsInstaller() else false;
@@ -1278,6 +1291,7 @@ pub const Launcher = struct {
         switch (question) {
             .play => try launcher.start(),
             .close => launcher.close_agreed = true,
+            .remove => if (launcher.canPick()) try launcher.takeOff(launcher.installation().?.id),
         }
     }
 
@@ -1586,6 +1600,11 @@ pub const Launcher = struct {
         launcher.removing = .{ .job = job, .asked = asked };
     }
 
+    /// Asks the removal of a version to stop. One that has left the store by then is gone all the same.
+    pub fn cancelRemoval(launcher: *Launcher) void {
+        if (launcher.removing) |removing| removing.job.cancel();
+    }
+
     /// Takes in what came of removing a version. One that stays though the launcher doesn't keep it is
     /// tried again after the next update, so the player isn't told unless they asked.
     fn tookRemoval(launcher: *Launcher, asked: bool, event: stores.RemovalEvent) Allocator.Error!void {
@@ -1752,6 +1771,14 @@ pub const Launcher = struct {
     /// Takes the installation `id` off the list, and leaves its files alone.
     pub fn remove(launcher: *Launcher, id: []const u8) Allocator.Error!void {
         if (!launcher.canPick()) return;
+        for (launcher.mod_lists.items) |list| if (list == launcher.mods() and std.mem.eql(u8, list.id, id) and list.hasChanges()) {
+            launcher.question = .remove;
+            return;
+        };
+        try launcher.takeOff(id);
+    }
+
+    fn takeOff(launcher: *Launcher, id: []const u8) Allocator.Error!void {
         launcher.notice = null;
         launcher.library.remove(id) catch |err| return launcher.report(.{ .not_kept = err });
         try launcher.shownChanged();
@@ -2416,6 +2443,7 @@ pub const Launcher = struct {
         var missing: std.ArrayList([]const u8) = .empty;
         for (launcher.installation().?.options) |one| {
             if (!one.option.names_mods) continue;
+            if (one.option.idle_with) |other| if (launch_options.valueOf(launcher.installation().?.options, other).toggle) continue;
             var names = typed.names(one.value.text);
             while (names.next()) |name| {
                 const there = for (list.listing.mods) |mod| {
@@ -3056,6 +3084,7 @@ pub const Launcher = struct {
             if (installing.flow.log) |path| launcher.notice.?.log = try launcher.notice_memory.allocator().dupe(u8, path);
             return;
         }
+        try launcher.keepLookDisc();
         if (installing.completes) return launcher.completion.reset();
         launcher.library.setIncomplete(installing.id, false) catch |err| return launcher.report(.{ .not_kept = err });
         // The next install starts from nothing.
@@ -3129,6 +3158,12 @@ pub const Launcher = struct {
     }
 
     /// Adds the engine at `path` to the list, and puts it in use for the installation `id`.
+    /// The engine is another one, or was chosen again: the discs that it couldn't read are read again.
+    fn retryDiscs(launcher: *Launcher) void {
+        launcher.discs.retry();
+        launcher.completion.discs.retry();
+    }
+
     fn useEngine(launcher: *Launcher, kind: engines.Kind, path: []const u8, version: engines.Version, id: ?[]const u8) !void {
         try launcher.putInUse(try launcher.engines.add(launcher.game.engine, kind, path, version), id);
     }
@@ -3144,6 +3179,7 @@ pub const Launcher = struct {
     /// the version in use, which the installation follows from then on.
     fn putInUse(launcher: *Launcher, installed: engines.Installed, id: ?[]const u8) !void {
         launcher.managed_due = false;
+        launcher.retryDiscs();
         try launcher.engines.choose(installed.id);
         if (installed.kind == .managed) try launcher.engines.use(installed.id);
         if (id) |given| try launcher.library.setEngine(given, switch (installed.kind) {
@@ -3512,6 +3548,26 @@ test "without an engine the launcher downloads it by itself, and Play uses it" {
     try testing.expectEqual(1, launcher.engines.items.items.len);
 }
 
+test "a disc that the engine's tool couldn't read is read again once the engine is chosen again" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    const beside = std.fs.path.dirname(fixture.program.path).?;
+    const broken = try std.fs.path.join(fixture.program.arena(), &.{ beside, stand_in.broken_tool });
+    try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = broken, .data = "" });
+    try files.writeFile(testing.io, .{ .sub_path = "disc.img", .data = "disc 1" });
+    try launcher.pickEngine(fixture.program.path);
+    try fixture.settle();
+    try launcher.pickDisc(0, try fixture.path("disc.img"));
+    try fixture.settle();
+    try testing.expect(launcher.discs.status(0).found.nothing == .no_tool);
+    try Io.Dir.cwd().deleteFile(testing.io, broken);
+    try launcher.pickEngine(fixture.program.path);
+    try fixture.settle();
+    try testing.expectEqual(0, launcher.discs.status(0).found.medium.medium);
+}
+
 test "a disc waits for the engine, and an installed game given for one is added" {
     const fixture: *Fixture = try .create();
     defer fixture.destroy();
@@ -3537,12 +3593,16 @@ test "a disc waits for the engine, and an installed game given for one is added"
 
 /// Makes the folder "disc", which holds a disc 1 with a look.
 fn writeLookDisc(fixture: *Fixture) !void {
-    const arena = fixture.program.arena();
     try fixture.program.tmp.dir.createDirPath(testing.io, "disc");
-    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc/DRESS.DLL", .data = try @import("pe_resources.zig").build(arena, &.{
-        .{ .kind = "PNG", .name = "SKY", .data = try looks.stand_in.picture(arena, 6, 5, .{ 10, 20, 30 }) },
-    }) });
+    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc/DRESS.DLL", .data = try lookLibrary(fixture.program.arena()) });
     try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc/" ++ stand_in.disc_file, .data = "disc 1" });
+}
+
+/// The library of a disc that has the look, with one picture.
+fn lookLibrary(arena: Allocator) ![]const u8 {
+    return @import("pe_resources.zig").build(arena, &.{
+        .{ .kind = "PNG", .name = "SKY", .data = try looks.stand_in.picture(arena, 6, 5, .{ 10, 20, 30 }) },
+    });
 }
 
 test "the look of a disc that completes an installation is taken" {
@@ -3557,6 +3617,31 @@ test "the look of a disc that completes an installation is taken" {
     try launcher.pickAddedDisc(0, try fixture.path("disc"));
     try fixture.waitLook();
     try testing.expect(!launcher.needsLookDisc());
+}
+
+test "the look of a disc in a drive is read after an install that had the drive for itself" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    const launcher = &fixture.launcher;
+    launcher.drives.mounted = fake.mounted();
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{.make_game} };
+    try prepareInstall(fixture, &.{});
+    try fake.insert("d", "whole");
+    try fake.tmp.dir.writeFile(testing.io, .{ .sub_path = "d/DRESS.DLL", .data = try lookLibrary(fixture.program.arena()) });
+    // It isn't read during the install.
+    try launcher.setPreference(.disc_look, .{ .toggle = false });
+    launcher.preparing = true;
+    try waitField(fixture, 0, true);
+    try launcher.install();
+    launcher.preparing = false;
+    try fixture.settle();
+    try fixture.expectState(.ready);
+    try testing.expectEqual(null, launcher.discs.pathOf(0));
+    try launcher.setPreference(.disc_look, .{ .toggle = true });
+    try fixture.waitLook();
 }
 
 test "the look of a disc that the player gives is taken, and found again at the next start" {
@@ -5236,6 +5321,7 @@ test "changes to the mods wait, and are written at once" {
     try launcher.mods().?.toggle("two");
     try testing.expect(!launcher.askClose());
     try launcher.remove(launcher.installation().?.id);
+    try launcher.decide(.without);
     try testing.expect(launcher.askClose());
 }
 
@@ -5472,6 +5558,27 @@ test "a mod changes only when nothing else works on the game, and the other way 
     try expectNoModChange(fixture);
     try fixture.settle();
     try testing.expectEqualStrings(settings, try files.readFileAlloc(testing.io, "game/game.ini", fixture.program.arena(), .unlimited));
+}
+
+test "taking an installation off the list asks about the changes to its mods first" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    try files.createDirPath(testing.io, "game/mods/one");
+    try launcher.readMods();
+    try fixture.settle();
+    try launcher.mods().?.toggle("one");
+    try testing.expect(launcher.mods().?.hasChanges());
+    try launcher.remove(launcher.installation().?.id);
+    try testing.expectEqual(.remove, launcher.question.?);
+    try launcher.decide(.back);
+    try testing.expect(launcher.installation() != null);
+    try testing.expect(launcher.mods().?.hasChanges());
+    try launcher.remove(launcher.installation().?.id);
+    try launcher.decide(.without);
+    try testing.expectEqual(null, launcher.installation());
 }
 
 /// Nothing comes of adding a mod or removing one now.
@@ -7483,6 +7590,11 @@ test "a mod named for one start that isn't in the game's folder is known before 
     try testing.expectEqualDeep(@as([]const []const u8, &.{ "two", "five.pak" }), try launcher.missingMods(arena));
     // It doesn't hold the game back.
     try testing.expect(launcher.canPlay());
+    // Without any mod, none is missing.
+    try launcher.setLaunchOption(&stand_in.bare, .{ .toggle = true });
+    try testing.expectEqual(0, (try launcher.missingMods(arena)).len);
+    try launcher.setLaunchOption(&stand_in.bare, .{ .toggle = false });
+    try testing.expectEqual(2, (try launcher.missingMods(arena)).len);
 
     // Another installation names none, and the first still does.
     const id = try arena.dupe(u8, launcher.installation().?.id);

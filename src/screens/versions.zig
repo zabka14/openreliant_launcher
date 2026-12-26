@@ -9,6 +9,7 @@ const gui = @import("../ui/gui.zig");
 const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const busy = @import("busy.zig");
 const progress = @import("progress.zig");
 const View = @import("view.zig").View;
 
@@ -159,6 +160,9 @@ pub const Versions = struct {
             const words = gui.fill(strings.versions.go_back, .{ .version = gui.print("{f}", .{before.version}) });
             if (widgets.button(words, .{ .enabled = launcher.canChangeEngines() })) view.go_back = true;
         }
+        if (launcher.removing) |removing| if (removing.asked) {
+            if (widgets.button(strings.common.cancel, .{ .enabled = !removing.job.isCanceled() })) view.cancel_removal = true;
+        };
         if (launcher.getting) |getting| {
             if (widgets.button(strings.home.cancel_download, .{ .enabled = !getting.job.isCanceled() })) view.cancel_download = true;
         } else if (launcher.offer()) |offer| {
@@ -180,6 +184,7 @@ pub const Versions = struct {
         const texts = strings.versions;
         if (launcher.gameRuns()) return gui.fill(strings.home.playing, .{ .game = launcher.game.name });
         if (launcher.removing != null) return texts.removing;
+        if (busy.words(launcher)) |what| return what;
         if (launcher.looking != null) return texts.checking;
         if (launcher.offer()) |offer| return gui.fill(switch (offer.kind) {
             .update => strings.update.available,

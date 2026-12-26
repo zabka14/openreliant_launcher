@@ -124,12 +124,16 @@ pub const Form = struct {
         const start = c.ImGui_GetCursorPos();
         const width = c.ImGui_GetContentRegionAvail().x;
         // In a narrow window the control takes half of the row.
-        const control = @min(gui.px(control_width), width / 2);
-        const control_x = start.x + width - control;
+        const beside = @min(gui.px(control_width), width / 2);
+        const needed = shownWidth(row);
+        // One that wouldn't show its words there goes under the label.
+        const under = needed > beside;
+        const control = if (under) @min(needed, width - gui.px(indent)) else beside;
+        const control_x = if (under) start.x + gui.px(indent) else start.x + width - control;
 
         c.ImGui_SetCursorPosX(start.x + gui.px(indent));
         c.ImGui_BeginGroup();
-        c.ImGui_PushTextWrapPos(control_x - gui.px(24));
+        c.ImGui_PushTextWrapPos(if (under) start.x + width else control_x - gui.px(24));
         widgets.label(if (row.enabled) theme.text else theme.text_off, row.field.label);
         if (row.field.explanation.len > 0) widgets.note(row.field.explanation);
         for (row.remarks) |remark| widgets.remark(remark.words, remark.wrong);
@@ -137,7 +141,8 @@ pub const Form = struct {
         c.ImGui_EndGroup();
         const height = c.ImGui_GetItemRectSize().y;
 
-        c.ImGui_SetCursorPos(.{ .x = control_x, .y = start.y });
+        const control_y = if (under) start.y + height + gui.px(4) else start.y;
+        c.ImGui_SetCursorPos(.{ .x = control_x, .y = control_y });
         c.ImGui_SetNextItemWidth(control);
         c.ImGui_BeginDisabled(!row.enabled);
         c.ImGui_BeginGroup();
@@ -146,16 +151,27 @@ pub const Form = struct {
         c.ImGui_EndDisabled();
         var control_height = c.ImGui_GetItemRectSize().y;
         if (row.put_back) |value| {
-            const button_y = start.y + control_height + gui.px(4);
+            const button_y = control_y + control_height + gui.px(4);
             c.ImGui_SetCursorPos(.{ .x = control_x, .y = button_y });
             reset.* = widgets.link(resetWords(row.field, value), .{ .enabled = row.can_put_back, .width = control });
-            control_height = button_y - start.y + c.ImGui_GetItemRectSize().y;
+            control_height = button_y - control_y + c.ImGui_GetItemRectSize().y;
         }
-        const row_height = @max(height, control_height);
+        const row_height = @max(height, control_y - start.y + control_height);
         if (row.put_back != null) widgets.mark(start, row_height);
         c.ImGui_SetCursorPos(.{ .x = start.x, .y = start.y + row_height + gui.px(row_gap) });
         endRow();
         return changed;
+    }
+
+    /// The width that shows the whole of what a choice is set to, or 0 for what fits any width.
+    fn shownWidth(row: Row) f32 {
+        const choice = switch (row.field.kind) {
+            .choice => |choice| choice,
+            else => return 0,
+        };
+        const words = gui.z(choice.labelOf(row.value.choice) orelse row.value.choice);
+        // The arrow at its end is as wide as the frame is high.
+        return c.ImGui_CalcTextSize(words).x + 2 * c.ImGui_GetStyle().*.FramePadding.x + c.ImGui_GetFrameHeight();
     }
 
     fn resetWords(field: *const Field, value: Value) []const u8 {

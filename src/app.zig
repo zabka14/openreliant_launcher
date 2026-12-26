@@ -208,6 +208,7 @@ pub const App = struct {
         if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();
         if (view.cancel_check) app.launcher.cancelCheck();
+        if (view.cancel_removal) app.launcher.cancelRemoval();
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.drop_disc) |first| if (dropped) |drop| {
             const count = app.launcher.discs.game.media.len;

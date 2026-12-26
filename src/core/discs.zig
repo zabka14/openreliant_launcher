@@ -269,6 +269,14 @@ pub const Discs = struct {
         }
     }
 
+    /// Has what the engine's program couldn't be run for looked at again: the engine is another one, or was
+    /// repaired.
+    pub fn retry(discs: *Discs) void {
+        for (discs.fields) |*field| if (field.*) |*given| if (given.found) |found| if (found == .nothing and found.nothing == .no_tool) {
+            given.found = .{ .nothing = .no_engine };
+        };
+    }
+
     /// Moves what was found in the field `index` to its own, which gives in exchange what it holds.
     /// Returns whether it moved.
     fn place(discs: *Discs, index: usize) bool {

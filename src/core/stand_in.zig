@@ -261,7 +261,7 @@ pub const game: Game = .{
     .install = install,
     .completion = .{ .lacks = "the films", .text_medium = 0, .missing = missing, .run = complete },
     .arguments = arguments,
-    .launch_options = &.{ &quick, &more, &level, &only },
+    .launch_options = &.{ &quick, &more, &level, &bare, &only },
     .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = listThings }},
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
     .mods = &mods,
@@ -346,10 +346,17 @@ pub const level: launch_options.Option = .{
     .refuse = refuseLevel,
 };
 
+/// The game without its mods.
+pub const bare: launch_options.Option = .{
+    .lasts = .start,
+    .field = .{ .id = "bare", .group = launch_options.Lasts.start.heading(), .label = "Bare", .kind = .{ .toggle = false } },
+};
+
 /// Names mods.
 pub const only: launch_options.Option = .{
     .lasts = .start,
     .names_mods = true,
+    .idle_with = &bare,
     .field = .{ .id = "only", .group = launch_options.Lasts.start.heading(), .label = "Only", .kind = .{ .text = "" } },
 };
 
@@ -474,10 +481,15 @@ const disc_texts = std.StaticStringMap(contract.Medium.Found).initComptime(.{
     .{ "disc 2", contract.Medium.Found{ .medium = 1, .edition = .untold } },
 });
 
+/// The file beside the engine that stands for a tool of it that can't be started.
+pub const broken_tool = "broken";
+
 const describes = "describes ";
 
 fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) contract.InspectError!contract.Inspection {
-    if (program == null) return .{ .nothing = .no_engine };
+    const own = program orelse return .{ .nothing = .no_engine };
+    const broken = try std.fs.path.join(arena, &.{ std.fs.path.dirname(own) orelse ".", broken_tool });
+    if (try isThere(io, broken)) return .{ .nothing = .{ .no_tool = .{ .program = broken, .err = error.AccessDenied } } };
     for (0..2000) |_| {
         const text = disk.readFile(io, Io.Dir.cwd(), path, arena, .limited(4096)) catch |err| return switch (err) {
             error.Canceled => |canceled| canceled,

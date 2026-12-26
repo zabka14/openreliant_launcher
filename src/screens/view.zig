@@ -67,6 +67,8 @@ pub const View = struct {
     cancel_download: bool = false,
     /// Set to stop looking at what the player picked, or adding the archive that it is.
     cancel_check: bool = false,
+    /// Keep the version of the engine that is being removed, if it is still there.
+    cancel_removal: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
     /// What the player dropped on the window during this frame, and where: in ImGui's pixels.

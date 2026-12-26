@@ -20,6 +20,7 @@ const mod_row = @import("../ui/mod_row.zig");
 const Page = @import("../ui/page.zig").Page;
 const theme = @import("../ui/theme.zig");
 const widgets = @import("../ui/widgets.zig");
+const busy = @import("busy.zig");
 const home = @import("home.zig");
 const mod_questions = @import("mod_questions.zig");
 const view_file = @import("view.zig");
@@ -36,6 +37,8 @@ pub const Mods = struct {
     search: [128]u8 = @splat(0),
     /// The mod that the player is asked to confirm the removal of, and whether what it saved goes too.
     removing: ?Name = null,
+    /// The mod that was picked at the last frame.
+    shown: ?Name = null,
     saved: bool = false,
 
     /// The list is read again while the question is there.
@@ -99,7 +102,7 @@ pub const Mods = struct {
             page.open(.buttons);
             defer page.close();
             // What runs is over before anything is applied.
-            if (home.drawCancel(view)) {
+            if (busy.drawCancel(view)) {
                 if (widgets.button(strings.common.back, .{})) view.go = .home;
                 return;
             }
@@ -140,13 +143,13 @@ pub const Mods = struct {
             drawDetails(view, list, at);
             const mod = list.modOf(list.items[at]);
             if (launcher.updateOf(mod)) |entry| {
-                const update = gui.z(gui.fill(strings.update.install, .{ .version = entry.version.? }));
+                const update = gui.fill(strings.update.install, .{ .version = entry.version.? });
                 c.ImGui_BeginDisabled(!launcher.canGetMod());
                 defer c.ImGui_EndDisabled();
-                if (c.ImGui_Button(update)) view.catalogue = .{ .install = entry.id };
+                if (widgets.smallButton(update)) view.catalogue = .{ .install = entry.id };
             }
             if (mod.manifest.url) |page| if (isPage(page)) {
-                if (c.ImGui_Button(strings.catalogue.page)) view.open = .{ .page = page };
+                if (widgets.smallButton(strings.catalogue.page)) view.open = .{ .page = page };
             };
             screen.drawRemove(view, list.items[at].name);
         }
@@ -159,7 +162,7 @@ pub const Mods = struct {
         const description = launcher.installation().?.game.mods.?;
         c.ImGui_BeginDisabled(!launcher.canChangeMods());
         defer c.ImGui_EndDisabled();
-        if (c.ImGui_Button(words.add)) view.pick = .{
+        if (widgets.smallButton(words.add)) view.pick = .{
             .what = .mod,
             .kind = .file,
             .filters = gui.frameArena().dupe(view_file.Pick.Filter, &.{
@@ -168,18 +171,18 @@ pub const Mods = struct {
             }) catch @panic("out of memory"),
         };
         c.ImGui_SameLine();
-        if (c.ImGui_Button(words.add_folder)) view.pick = .{ .what = .mod, .kind = .folder };
+        if (widgets.smallButton(words.add_folder)) view.pick = .{ .what = .mod, .kind = .folder };
         const count = launcher.countUpdates();
         if (count == 0) return;
         c.ImGui_SameLine();
-        if (c.ImGui_Button(gui.z(gui.fill(strings.catalogue.update_all, .{ .count = gui.print("{d}", .{count}) })))) view.catalogue = .update_all;
+        if (widgets.smallButton(gui.fill(strings.catalogue.update_all, .{ .count = gui.print("{d}", .{count}) }))) view.catalogue = .update_all;
     }
 
     fn drawRemove(screen: *Mods, view: *View, name: []const u8) void {
         c.ImGui_Dummy(.{ .x = 0, .y = gui.px(8) });
         c.ImGui_BeginDisabled(!view.launcher.canChangeMods());
         defer c.ImGui_EndDisabled();
-        if (!c.ImGui_Button(words.remove)) return;
+        if (!widgets.smallButton(words.remove)) return;
         screen.removing = .of(name);
         screen.saved = false;
     }
@@ -189,14 +192,14 @@ pub const Mods = struct {
             const active = screen.filter == filter;
             if (active) c.ImGui_PushStyleColor(c.ImGuiCol_Text, theme.accent);
             defer if (active) c.ImGui_PopStyleColor();
-            if (c.ImGui_Button(@field(words.filters, @tagName(filter)))) screen.filter = filter;
+            if (widgets.smallButton(@field(words.filters, @tagName(filter)))) screen.filter = filter;
             c.ImGui_SameLine();
         }
         c.ImGui_SetNextItemWidth(@max(gui.px(80), c.ImGui_GetContentRegionAvail().x));
         _ = c.ImGui_InputTextWithHint("##search", words.search, &screen.search, screen.search.len, c.ImGuiInputTextFlags_EscapeClearsAll);
     }
 
-    fn drawRows(screen: *const Mods, view: *View, list: *const ModList) void {
+    fn drawRows(screen: *Mods, view: *View, list: *const ModList) void {
         const search = std.mem.trim(u8, std.mem.sliceTo(&screen.search, 0), " ");
         // An arrow goes past the rows that are seen, so that each press shows.
         const shown = gui.frameArena().alloc(usize, list.items.len) catch @panic("out of memory");
@@ -206,24 +209,33 @@ pub const Mods = struct {
             shown[count] = at;
             count += 1;
         }
+        const before = if (screen.shown) |*kept| kept.buffer[0..kept.length] else "";
+        const changed = list.chosen != null and !std.mem.eql(u8, list.chosen.?, before);
         for (shown[0..count], 0..) |at, place| {
             const item = list.items[at];
             const mod = list.modOf(item);
             const status = list.statuses[at];
             const above = nearest(list, shown[0..place], .last);
             const below = nearest(list, shown[place + 1 .. count], .first);
+            const selected = list.chosen != null and std.mem.eql(u8, list.chosen.?, item.name);
             const event = mod_row.draw(.{
                 .id = item.name,
                 .name = mod.title(list.description),
                 .detail = if (status.isProblem()) reasonOf(view.launcher, status) else detailOf(view.launcher, list, at),
                 .alert = status.isProblem(),
                 .on = item.isOn() or !item.canBeListed(),
-                .selected = list.chosen != null and std.mem.eql(u8, list.chosen.?, item.name),
+                .selected = selected,
                 .can_change = item.canChange(),
                 .can_rise = above != null,
                 .can_sink = below != null,
-            }) orelse continue;
-            view.mods = switch (event) {
+            });
+            if (selected and changed) {
+                // One that was just added may be out of sight.
+                if (!c.ImGui_IsItemVisible()) c.ImGui_SetScrollHereY(1);
+                screen.shown = .of(item.name);
+            }
+            const done = event orelse continue;
+            view.mods = switch (done) {
                 .pick => .{ .choose = item.name },
                 .toggle => .{ .toggle = item.name },
                 .rise => .{ .move = .{ .name = item.name, .to = above.? } },
@@ -287,7 +299,7 @@ pub fn situation(launcher: *const Launcher) ?Said {
     if (launcher.notice) |notice| return .{ .words = notice.text, .problem = true };
     const installation = launcher.installation() orelse return .{ .words = gui.fill(strings.home.no_game, .{ .game = launcher.game.name }) };
     if (launcher.gameRuns()) return .{ .words = gui.fill(words.playing, .{ .game = launcher.game.name }) };
-    if (home.busy(launcher)) |busy| return .{ .words = busy };
+    if (busy.words(launcher)) |what| return .{ .words = what };
     const state = launcher.state() orelse return .{ .words = strings.home.checking };
     if (!state.allows(.change_mods)) return .{ .words = state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory") };
     if (launcher.game_settings) |file| if (file.unread) |err| {

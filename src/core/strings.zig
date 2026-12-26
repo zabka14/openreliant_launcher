@@ -435,6 +435,7 @@ pub const library = struct {
     pub const delete = "Delete files";
     /// The question before the files are deleted.
     pub const confirm = "Delete {folder}?";
+    pub const confirm_mods = "Changes to its mods aren't applied yet.";
     pub const confirm_what = "Everything in this folder is deleted, saved games included. It can't be undone.";
 };
 
@@ -571,10 +572,12 @@ pub const unapplied = struct {
     pub const title = "Changes to the mods aren't applied";
     pub const play = "{game} would start with the mods as they were.";
     pub const close = "They are lost when the launcher closes. They are for:";
+    pub const remove = "They are lost once {name} is off the list.";
     pub const cannot = "They can't be applied now. Cancel, and see the Mods screen for the reason.";
     pub const apply = "Apply";
     pub const play_without = "Play without them";
     pub const close_without = "Close without them";
+    pub const remove_without = "Remove without them";
 };
 
 /// The states of an installation in a word or two, for a list of them.

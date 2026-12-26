@@ -11,6 +11,7 @@ const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const engine_line = @import("engine_line.zig");
+const busy = @import("busy.zig");
 const home = @import("home.zig");
 const pin = @import("pin.zig");
 const view_file = @import("view.zig");
@@ -72,9 +73,9 @@ pub const Install = struct {
             return if (engine_line.isNeeded(launcher)) gui.fill(texts.waits, .{ .engine = engine.name }) else texts.starts_soon;
         }
         // The engine's line tells a long check already.
-        const busy = if (launcher.isCheckLong()) null else home.busy(launcher);
+        const waiting = if (launcher.isCheckLong()) null else busy.words(launcher);
         if (launcher.resuming != null) return texts.resuming;
-        if (busy) |words| return words;
+        if (waiting) |words| return words;
         if (launcher.destination) |place| if (place.found == .unfinished) return texts.discs_needed;
         return switch (screen.source) {
             .any => texts.about,

@@ -374,6 +374,19 @@ pub const ButtonOptions = struct {
     id: usize = 0,
 };
 
+/// A button for a line of its own in a list or beside one: small, and placed by the caller.
+pub fn smallButton(words: []const u8) bool {
+    const shown = gui.z(words);
+    const padding = c.ImGui_GetStyle().*.FramePadding;
+    const size: c.ImVec2 = .{ .x = c.ImGui_CalcTextSizeEx(shown, null, true, -1).x + 2 * padding.x, .y = c.ImGui_GetFrameHeight() };
+    // A row of buttons that is off is dimmed as a whole.
+    const dress: skin.Dress = .begin(size, true, false);
+    defer dress.end();
+    const pressed = c.ImGui_ButtonEx(shown, size);
+    if (pressed) skin.notePress();
+    return pressed;
+}
+
 /// A button, and whether the player pressed it. Buttons drawn one after the other stand side by
 /// side in the slot, and go on under the line when it is full.
 pub fn button(words: []const u8, options: ButtonOptions) bool {

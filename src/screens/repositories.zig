@@ -15,6 +15,7 @@ const words = strings.repositories;
 const gui = @import("../ui/gui.zig");
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const busy = @import("busy.zig");
 const home = @import("home.zig");
 const Said = @import("mods.zig").Said;
 const View = @import("view.zig").View;
@@ -161,7 +162,7 @@ fn shownOf(launcher: *const Launcher) ?Repositories.Shown {
 fn situation(launcher: *const Launcher) Said {
     if (launcher.notice) |notice| return .{ .words = notice.text, .problem = true };
     const installation = launcher.installation() orelse return .{ .words = gui.fill(strings.home.no_game, .{ .game = launcher.game.name }) };
-    if (home.busy(launcher)) |busy| return .{ .words = busy };
+    if (busy.words(launcher)) |what| return .{ .words = what };
     const state = launcher.state() orelse return .{ .words = strings.home.checking };
     if (!state.allows(.change_settings)) return .{ .words = state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory") };
     if (launcher.game_settings) |file| if (file.unread) |err| {

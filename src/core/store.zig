@@ -396,6 +396,25 @@ const Fixture = struct {
     }
 };
 
+test "a removal that is cancelled before the version left the store keeps it whole" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const added = (try fixture.addEngine(.{})).added;
+    const job: *Removal = try .create(testing.allocator, testing.io, null);
+    defer job.destroy();
+    const installed: engines.Installed = .{ .id = "one", .engine = &stand_in.engine, .kind = .managed, .program = added.program, .version = added.version };
+    {
+        // The version leaves the store under this lock.
+        try lock.lock(testing.io);
+        defer lock.unlock(testing.io);
+        try job.start(removeAll, .{ fixture.store, &.{installed}, &.{} });
+        job.cancel();
+    }
+    while (!job.isOver()) try testing.io.sleep(.fromMilliseconds(1), .awake);
+    try testing.expectEqual(null, job.next());
+    try Io.Dir.cwd().access(testing.io, added.program, .{});
+}
+
 test "an archive becomes an engine in a folder of its version, with all it holds" {
     var fixture: Fixture = try .create();
     defer fixture.destroy();

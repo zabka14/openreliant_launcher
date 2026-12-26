@@ -429,6 +429,9 @@ anywhere else, the version is taken off the list and its files are left alone. A
 anything but the engine stays, with the version ("Where a game can't go"). An external engine is
 only ever taken off the list.
 
+The versions screen has a button that stops a removal (`Launcher.cancelRemoval`). A version that hasn't left
+the store then stays whole. One that has is gone all the same.
+
 The launcher doesn't ask before it closes during a removal, since a version is whole or gone at every
 moment. Its folder leaves the store in one step, to a folder in `downloads/` where it is deleted. A launcher
 that closes takes a version that is gone off the list. One that is killed may leave it there, without its
@@ -667,8 +670,9 @@ nothing.
 **Changes** wait in the `ModList` until the player applies them. They are kept by the names of the mods:
 when the folder or the file is read again, what the player changed is made again on what is there now.
 A mod that goes away keeps its change in case it comes back. The launcher keeps the changes of the
-installations that aren't shown too. It asks what becomes of them before it starts the game or closes
-(`Launcher.question`, `src/screens/unapplied.zig`). Removing an installation from the list drops its changes.
+installations that aren't shown too. It asks what becomes of them before it starts the game, closes, or
+takes the installation off the list (`Launcher.question`, `src/screens/unapplied.zig`). The question before
+the files of an installation are deleted says that there are some.
 
 **Applying** reads the settings file again and writes all the lines in one go. The file then has a line
 for each mod, as the game's screen writes them. Lines that are in order already keep their place, and
@@ -1271,6 +1275,8 @@ can't be read, is left to the neutral look. Without any picture there is no look
 
 The disc 1 that the player gives to complete an installation is read for its look too.
 
+An install that is over leaves the path of the disc that has the look (`look_left`), so that one it had
+the drive for is read after it.
 A disc in a drive isn't read while an install or a completion runs, and neither starts before the reading has stopped: a drive reads one thing at a time, and doesn't let go of
 a disc that has a file open. The reading also stops when the disc leaves, and starts
 again once the disc is free. An image on the disk is read during an install too.

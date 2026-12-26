@@ -10,6 +10,7 @@ const gui = @import("../ui/gui.zig");
 const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const busy = @import("busy.zig");
 const chosen_options = @import("chosen_options.zig");
 const Add = @import("add.zig").Add;
 const confirm = @import("confirm.zig");
@@ -99,7 +100,7 @@ pub const Home = struct {
         // What is asked about may have changed since.
         const installation = view.launcher.installation() orelse return false;
         if (!view.launcher.canPick() or !installation.isDeletable()) return false;
-        const answer = confirm.deletion(installation) orelse {
+        const answer = confirm.deletion(view.launcher, installation) orelse {
             home.confirming = true;
             return true;
         };
@@ -110,7 +111,7 @@ pub const Home = struct {
     /// The buttons of what the installation's state offers.
     fn drawActions(home: *Home, view: *View) void {
         const launcher = view.launcher;
-        if (drawCancel(view)) return;
+        if (busy.drawCancel(view)) return;
         if (launcher.installRuns()) {
             if (widgets.button(strings.home.show_install, .{ .kind = .main })) view.go = .installing;
             installing.drawCancel(view, &launcher.installing.?);
@@ -295,7 +296,7 @@ pub const Home = struct {
 
     /// Where the player is, when nothing went wrong.
     fn situation(launcher: *const Launcher) []const u8 {
-        if (busy(launcher)) |words| return words;
+        if (busy.words(launcher)) |what| return what;
         const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = launcher.game.name });
         const state = launcher.state() orelse return strings.home.checking;
         if (launcher.getting) |getting| if (state == .no_engine or !state.needsCare() or (state == .no_version and getting.version != null)) return strings.home.getting;
@@ -303,60 +304,3 @@ pub const Home = struct {
         return state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory");
     }
 };
-
-/// The button that stops the copy, the deletion, the mod being added, or the look at what the player picked. Returns whether
-/// one does.
-pub fn drawCancel(view: *View) bool {
-    if (view.launcher.copying) |copying| {
-        if (widgets.button(strings.common.cancel, .{ .enabled = !copying.job.isCanceled() })) view.cancel_copy = true;
-        return true;
-    }
-    if (view.launcher.deleting) |deleting| {
-        if (widgets.button(strings.common.cancel, .{ .enabled = !deleting.job.isCanceled() })) view.cancel_delete = true;
-        return true;
-    }
-    if (view.launcher.changing_mods) |changing| if (changing.what.canStop()) {
-        if (widgets.button(strings.common.cancel, .{ .enabled = !changing.job.isCanceled() })) view.mods = .stop;
-        return true;
-    };
-    if (view.launcher.isCheckLong()) {
-        if (widgets.button(strings.common.cancel, .{ .enabled = !view.launcher.checking.?.job.isCanceled() })) view.cancel_check = true;
-        return true;
-    }
-    return false;
-}
-
-/// What the launcher waits for the end of, which holds back most of what the player can do. Null when
-/// it waits for nothing.
-pub fn busy(launcher: *const Launcher) ?[]const u8 {
-    const game = launcher.game.name;
-    if (launcher.gameRuns()) return gui.fill(strings.home.playing, .{ .game = game });
-    if (launcher.installRuns()) {
-        const running = &launcher.installing.?;
-        if (running.job.isCanceled()) return strings.home.canceling;
-        if (launcher.awaited()) |medium| return gui.fill(strings.drives.insert, .{ .medium = launcher.game.media[medium].name });
-        return gui.fill(installing.runningWords(running), .{ .game = game, .folder = running.folder });
-    }
-    if (launcher.copying) |copying| {
-        if (copying.job.isCanceled()) return strings.home.stopping;
-        return gui.fill(strings.home.copying, .{ .game = game, .folder = copying.parent });
-    }
-    if (launcher.deleting) |deleting| {
-        return if (deleting.job.isCanceled()) strings.home.canceling else gui.fill(strings.home.deleting, .{ .folder = deleting.folder });
-    }
-    if (launcher.changing_mods) |changing| {
-        if (changing.job.isCanceled()) return strings.home.canceling;
-        return switch (changing.what) {
-            .adding => |path| gui.fill(strings.mods.adding, .{ .file = std.fs.path.basename(path) }),
-            .getting => |name| if (launcher.mods_due.items.len == 0)
-                gui.fill(strings.mods.downloading, .{ .name = name })
-            else
-                gui.fill(strings.mods.downloading_more, .{ .name = name, .count = gui.print("{d}", .{launcher.mods_due.items.len}) }),
-            .removing => |name| gui.fill(strings.mods.removing, .{ .name = name }),
-        };
-    }
-    const checking = launcher.checking orelse return null;
-    if (!checking.unpacking) return strings.home.checking;
-    if (checking.job.isCanceled()) return strings.home.canceling;
-    return gui.fill(strings.home.importing, .{ .file = std.fs.path.basename(checking.path) });
-}
