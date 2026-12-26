@@ -80,6 +80,10 @@ for each game.
 | `src/core/mod_list.zig` | The mods of one installation as shown, with the changes that aren't applied |
 | `src/core/hog.zig`, `src/core/refpack.zig` | Reading a mod's archive, and the compression of the files in it |
 | `src/core/png.zig` | Reading a picture |
+| `src/core/look.zig` | The look of a game's original installer: reading it from the disc, keeping it, reading it again |
+| `src/core/disc_image.zig` | Reading one file of a disc image |
+| `src/core/pe_resources.zig` | Finding the resources of a Windows library, as data |
+| `src/core/wave.zig` | Reading a sound |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
@@ -89,6 +93,8 @@ for each game.
 | `src/core/install.zig` | An install as a job: what a game's description tells of it, and its log |
 | `src/core/flow.zig` | The course of an install, made from those events alone |
 | `src/core/kept.zig` | The files kept in the folder of logs: their names, and how many stay |
+| `src/core/completion.zig` | What the player gives to add to an installed game |
+| `src/core/stage.zig` | Where the files for an installed game are made before they take their places |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
 | `src/core/leftovers.zig` | The folders of copies that aren't whole yet, named in the settings |
 | `src/core/delete.zig` | Deleting a folder the launcher made |
@@ -148,7 +154,7 @@ it where there is one. Escape, or its last button, goes back to the screen that 
 |---|---|
 | The engine can't be downloaded, and there is none to use | Try again, or choose a file. When no release is recent enough: choose a file, or see the releases |
 | The version the installation stays on is gone, and it isn't on the computer | Choose a file, or follow updates again |
-| The install failed | Try again |
+| The install failed, or nothing could be added to the game | Try again |
 | The game ended with an error | Play again |
 | The game's program can't be started | Choose the engine, or download it |
 | A copy or a deletion failed | Go back |
@@ -749,7 +755,8 @@ line that fits:
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
 | No engine, for one that stays on a version | That version isn't on the computer | Get the version back, follow updates again, choose an engine, open the folder |
-| Ready | | Play, change the settings, open the folder |
+| Without the movies | The folder lacks the part of a medium, which the game can do without. The words are the game's own | Play, add them, change the settings, change the mods, open the folder |
+| Ready | | Play, change the settings, change the mods, open the folder |
 
 `Launcher.state` is null until the job has looked at what decides it, and Play waits for that. When the
 folder of an install that stopped lacks files, the installation is incomplete, not lost.
@@ -759,6 +766,9 @@ folder of an install that stopped lacks files, the installation is incomplete, n
   or mods, so Play is still offered.
 - **An external engine** is asked for its version again, since the player may have replaced its program.
   A new version is kept in the settings. A managed engine only has to be there.
+- **What the folder lacks** (`Installation.missing`) is worked out from the folder each time, also for a
+  folder the player added, and never kept in the settings. For StarLancer, an archive counts as there when
+  its size is the one that its header gives, so one that is half copied counts as missing.
 - **`Incomplete`** is for the install to set before it starts (`Library.New.incomplete` or
   `Library.setIncomplete`), and to take off once it has succeeded. Deleting the files sets it too.
 - **Finding it** gives the installation another folder and keeps the rest. It then counts as a folder
@@ -834,8 +844,8 @@ one disc from the next in the same drive:
 
 `Drives` (`src/core/drives.zig`) asks for that list every 2 seconds, in a job of its own, and gives each new
 disc to the game's `inspect`, as a folder. That is done once, or up to 3 times when it can't be read,
-and nothing on the disc stays open between two looks. It looks while the install screen or its options are
-shown and while an install waits for a disc, and at no other time. An install starts once the looking has
+and nothing on the disc stays open between two looks. It looks while the install screen, its options or
+the screen that completes an installation are shown and while an install waits for a disc, and at no other time. An install starts once the looking has
 stopped.
 
 On the install screen, a disc of the game goes in its field when that is empty, and leaves it with the
@@ -849,8 +859,8 @@ With the first disc in a drive and no second one, the second field says that it 
    launcher shows the screen that asks and makes its window call for attention.
 3. `Launcher.updateDrives` answers when a drive holds disc 2, and the installer runs again with it alone.
    The player can also go on without it, which is a success with a warning.
-4. A translation goes to a last run of its own, without a disc: OpenReliant leaves it out, without a word,
-   when it adds disc 2 to a game.
+4. A translation goes to the last run, without a disc: OpenReliant leaves it out, without a word, when it
+   adds disc 2 to a game.
 
 The options of an install count here too. An unknown release that the player accepts is installed from its
 drive, and its disc 2 is asked for. A disc that the player leaves out isn't asked for, and one that is in
@@ -930,6 +940,8 @@ it does, and returns how it ended.
 | `whole` | All that a medium holds is in the folder |
 | `passed` | A step that isn't done, since the player passed over its medium |
 | `warning` | Something the player should know, which stops nothing |
+| `making`, `left` | A folder is about to be made, for the settings to name it, or couldn't be removed |
+| `missing` | The media whose part the folder lacks at the end |
 | `ended` | `done`, or a `Failure`: a reason that the launcher has words for, with the installer's own beside it |
 
 `Flow` (`src/core/flow.zig`) takes these in and holds what a screen shows. It does no work of its own, so
@@ -959,14 +971,16 @@ For a release the launcher doesn't know, the field shows the size it found, with
 list of issues of the engine (`Engine.issues`).
 
 OpenReliant reads the program of a translation and never runs it, and the launcher only passes its path
-on. It is added last, so the launcher looks at a translation's folder before the
-install starts: one that lacks a file is refused then. A program that OpenReliant can't read is refused
-only at the end, after the discs were copied.
+on. It is added last, so the launcher looks at a translation's folder before the install starts: one that
+lacks a file is refused then. A program that OpenReliant can't read is refused only at the end, after the
+discs were copied. The game is then installed all the same with its own text, and the player is told why
+the translation isn't there (`Warning.without_translation`). They can add one later.
 
 ### OpenReliant's installer
 
 `src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes.
-It adds `--force` for an unknown release, and `--translation <path>` for a translation.
+It adds `--force` for an unknown release. A translation always has a last run of its own,
+`openreliant install --translation <path> <folder>`.
 
 - It writes a line for each file, once the file is whole. The line that announces disc 2's archive comes
   only when that archive is copied, so the line `CD1.HOG` starts that step.
@@ -988,9 +1002,48 @@ leaves the installer to finish, and the installation keeps its mark.
 **Unverified:** the messages were recorded from OpenReliant 1.1.0-rc.9 with discs made by hand. A full
 disk, the Russian release and real discs weren't tried.
 
+## Completing an installation
+
+`Launcher.complete` adds to the installation shown what `Completion.request` gives: a disc that its install
+left out, a translation, or the game's own text. A game that allows it says how in `Game.completion`. The
+screen, `src/screens/complete.zig`, opens from "Add the movies" on the home screen, and from "Discs
+and text" in the list of installations. A disc whose part is there can be given again, to repair it.
+
+A disc in a drive goes in its field by itself only when the installation lacks its part, or when the original
+text is asked for.
+
+It runs with the engine that plays the installation, which may not be the one a new install would use.
+
+It runs as an install does, with the same events, log and screen, but the installation stays one that can be
+played, so **it never gets the mark `Incomplete`**, and whatever stops it leaves the game as it was:
+
+1. The launcher looks at the folder again: the game has to be there, the folder writable, and the disk
+   needs the room of what is added and the margin of an install.
+2. `Stage` makes the folder `launcher.partial` in the game's folder, so on the same disk, and the settings
+   name it as they do the folder of a copy ("Copying a game"). A launcher that is killed leaves only that
+   folder, which the next start deletes.
+3. OpenReliant's installer writes there. It adds disc 2 or a translation to any folder that has the game's
+   files, whatever they hold, so the stage has empty ones. The translation goes first: one that is wrong
+   stops it before the discs are read.
+4. The files that were asked for are moved into the game's folder, each in one step, once all are whole.
+   When one can't be moved, those before it are put back. A cancel waits for the end of this.
+
+Only those files change: the archives of the discs given, and the text for a translation or for the game's
+own text. The settings, the mods, the saved games and the rest are never opened. `Made` stays as it was, so
+a folder that the player added is still theirs.
+
+A translation replaces the game's text, and OpenReliant keeps no copy of it. **The original text comes back
+only from disc 1**, which the screen says and asks for. The whole disc is unpacked on the stage for it, so
+this takes the time and the room of an install. The text is that of the disc given: the launcher doesn't know
+which release was installed.
+
+**Unverified:** real discs and real translations weren't tried. OpenReliant 1.1.0-rc.9 writes a translation to
+`LANGUAGE.DLL`, and reads `RANGUAGE.DLL` first where there is one, so a translation is expected to change
+nothing in the Russian release.
+
 ## Closing the launcher
 
-When the window is asked to close during an install, a copy, a deletion or a download,
+When the window is asked to close during an install, a completion, a copy, a deletion or a download,
 or while a mod or an archive of the engine is added, the launcher asks first (`src/screens/confirm.zig`).
 `Launcher.unfinished` says what would stop halfway. The question goes away when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
 aren't applied are asked about after that ("The mods").
@@ -1028,7 +1081,8 @@ version stays without a word, and is tried again after the next update.
   launcher that was killed deletes it, and so does the one after a copy that couldn't remove it. When
   the folder holds something else too, the launcher leaves it, says so once, and forgets it.
 - The copies get the rights of new files, so that a game copied from a disc can be written to.
-- The `.launcher` folder that a stopped change of the mods left ("Adding and removing a mod") isn't copied.
+- What a launcher that was stopped left of a completion, `launcher.partial`, isn't copied. Neither is the
+  `.launcher` folder that a stopped change of the mods left ("Adding and removing a mod").
   When a mod was being replaced, the copy lacks that mod: the original gets it back at its next change.
 - A link to a file is copied as the file. A link to a folder, such as a `mods` folder that several
   installations share, stops the copy and is named. Copying the link would make both installations write
@@ -1059,7 +1113,7 @@ The job looks at the folder itself before anything is deleted, and refuses when:
 - the game isn't in the folder any more, unless the installation is incomplete;
 - one of these can't be told.
 
-An install, a copy, a deletion and adding an archive of the engine never run together (`Launcher.canPick`),
+An install, a completion, a copy, a deletion and adding an archive of the engine never run together (`Launcher.canPick`),
 and no install starts while what a copy left is deleted. The folder of an install that runs has to stay too.
 A download can end meanwhile: its engine goes in the data folder, which has to stay.
 
@@ -1091,8 +1145,86 @@ Buttons that don't fit on a line go on under it. The page keeps how many lines t
 slot that much height at the next frame, at the cost of what is above it (`layout.raiseButtons`).
 
 The screen never places a control in the window. `src/ui/layout.zig` gives each slot its rectangle in
-the neutral look, in the design's pixels, and another look can give its own. The design is for a
-window of 960 by 600. `gui.px` scales the design's pixels to the display.
+the neutral look, in the design's pixels, and another look can give its own (below). The design is for
+a window of 960 by 600. `gui.px` scales the design's pixels to the display.
+
+## The original installer's look
+
+Once the player has given the disc that has it, the launcher can take the pictures and the sounds of
+the game's original installer. Nothing of them comes with the launcher. The launcher's
+settings can turn the look off, which brings the neutral one back at once, and nothing is read then.
+
+### Reading it
+
+A game's description says where its look is (`Description` in `src/core/look.zig`). For StarLancer
+(`src/games/starlancer_look.zig`) it is in the resources of `SETUPENU.DLL`, in the disc's own folder:
+
+| Resource | Used for |
+|---|---|
+| `SCREEN_AUTORUN` | The background of the home screen |
+| `SCREEN_INSTALL` | What comes before an install |
+| `SCREEN_FILECOPY` | An install that runs, or that failed |
+| `SCREEN_COMPLETE` | An install that succeeded |
+| `SCREEN_WELCOME` | Every other screen |
+| `BUTTON_MAIN` | The buttons |
+| `BUTTONCLICK.WAV` | A click on a button |
+| `500.WAV` | The music, for as long as an install runs |
+| `TEXT/LAYOUTFILE` | The places and the colours |
+
+`Wardrobe` reads them in a job when the disc is recognised, and keeps the parts as they are on the disc
+in one file, `cache/<game>-look`. The next starts read that file. Another disc with a look replaces it.
+A disc without one changes nothing, and the player is told nothing: a part that is missing, or that
+can't be read, is left to the neutral look. Without any picture there is no look.
+
+The disc 1 that the player gives to complete an installation is read for its look too.
+
+A disc in a drive isn't read while an install or a completion runs, and neither starts before the reading has stopped: a drive reads one thing at a time, and doesn't let go of
+a disc that has a file open. The reading also stops when the disc leaves, and starts
+again once the disc is free. An image on the disk is read during an install too.
+
+OpenReliant's tools can't give one file of an image, so the launcher reads it itself, from an image of
+the disc's data (`.iso`), one of its whole sectors (`.bin`, `.img`), a Nero image (`.nrg`) written a
+disc at once, or a folder that holds the disc's files. Other images, such as `.cdi`, install the game
+all the same and give no look.
+
+None of it is trusted, the cache included. The library is read as data: the system never loads it, and
+nothing of it is run. Each place and size is checked against the file before it is used, and there are
+limits: 64 MiB for the library, 16 MiB for a part, 1 MiB for the disc's list of files and for the
+layout, 2 million pixels for a picture. A sound has to be plain samples of 8 or 16 bits. The tests
+give each of these readers thousands of damaged files.
+
+### Drawing it
+
+The program sets the background and the buttons before each frame (`App.wearLook`), and
+`src/ui/skin.zig` draws them. The screens know nothing of it.
+
+- The picture is shown whole, in the middle of the window.
+- A dark panel stands behind each slot. It is dark enough for each text to have a contrast of 4.5 to 1
+  over any picture, white included. A colour of the look that would have less is left out.
+- The picture of a button is stretched in its middle alone. The panel between the picture and its words
+  is as dark as its lightest pixel asks for. Magenta is clear.
+- The look's rectangles are used when the screen can do with them. When a slot would be too small, out
+  of the window or over another one, the whole screen has the neutral look's places. A slot without a
+  rectangle has its neutral place, and the content takes what is left between the others. The buttons
+  take only the height of theirs, since the launcher's stand side by side.
+
+### What isn't known
+
+The names above, the sizes and the clear colour were seen on the French disc 1 alone.
+
+- **Unverified:** the look on a real disc. All of it was tried with files made by hand.
+- **Unknown:** whether the English, German and Russian discs have these resources. One without them
+  keeps the neutral look.
+- **Unverified:** the form of `TEXT/LAYOUTFILE`. It is known to give, page by page, the background, the
+  rectangles of the texts, the places of the buttons and the colours, but not how. The reader takes
+  only what a line says without doubt, with the rules that `place` gives in
+  `src/games/starlancer_look.zig`. It uses rectangles only when the file itself tells whether their
+  numbers are two corners, or a corner and a size.
+- **Unknown:** the order of the button's six states. Only the first is used, as the button at rest, and
+  the launcher draws the others itself.
+- **Unknown:** the names of the progress bar and of the eight panels shown during the copy. They aren't
+  used.
+- **Unknown:** whether the sounds are plain samples. Compressed ones are left out.
 
 ## Long operations
 
@@ -1122,12 +1254,13 @@ the user (`src/platform/user_folder.zig`).
 | `launcher.call` | Nothing. There while a second start asks for the window of the first |
 | `game.running` | Nothing. Held by the game while it runs, and there after |
 | `logs/crash-<date>-<time>.txt` | What was set aside when the game stopped with an error, named after the time in UTC |
-| `logs/install-<date>-<time>.txt` | The log of an install. The last 10 stay |
+| `logs/install-<date>-<time>.txt` | The log of an install or a completion. The last 10 stay |
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
 | `engines/` | The engines the launcher downloaded, as `<engine>/<version>/` |
 | `downloads/` | What isn't finished yet. Deleted when it is empty |
 | `cache/openreliant-launcher-releases.json` | GitHub's last answer about the launcher's latest release |
 | `cache/<engine>-releases.json` | GitHub's last answer about the engine's latest release. With pre-releases, `cache/<engine>-prereleases.json` |
+| `cache/<game>-look` | The original installer's look, read from the player's disc. It is made from the game's files, so it is never shared |
 | `games/` | The games installed where the launcher proposes |
 
 The launcher also writes the game's settings file, in the game's folder.
@@ -1143,7 +1276,7 @@ The settings have these sections:
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
 | `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Version` (the version it stays on, which it has in place of `Engine`), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Option <id>` for each launch option that is kept, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media, and `Whole1`, `Whole2`: the engine and its version, for one that it had copied whole when it stopped, and `Option-` with an option's id: the advanced options that aren't at their default |
-| `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
+| `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet, or the stage of a completion |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |
 
@@ -1160,6 +1293,7 @@ of `Preferences`, its key, its words and a line of that list.
 | `OlderVersions` | `1` | How many versions older than the one in use are kept, up to 255. The screen goes up to 10. A lower number holds from the next update on |
 | `WhilePlaying` | `minimize` | What the window does when the game starts: `stay`, `minimize` or `close` |
 | `StartGame` | `no` | The launcher starts the game as it opens |
+| `DiscLook` | `yes` | The launcher takes the look of the game's original installer, once a disc gave one |
 
 An entry that this version doesn't understand stays in the file, and its id isn't given again.
 
@@ -1167,7 +1301,8 @@ An entry that this version doesn't understand stays in the file, and its id isn'
 
 The tests run a stand-in in place of the engine, `src/core/stand_in_program.zig`, which the build
 makes for them alone. `stand_in.Program` (`src/core/stand_in.zig`) puts a copy of it in a temporary
-folder and gives it its replies: what it writes, its exit code, and whether it stays running.
+folder and gives it its replies: what it writes, the files it makes, its exit code, and whether it stays
+running.
 
 `stand_in_network.zig` stands in for the network: it answers each address with what the test gave,
 and `publish` puts out a release of the stand-in engine. `stand_in_archive.zig` makes the archives.

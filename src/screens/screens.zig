@@ -14,6 +14,7 @@ pub const Screens = struct {
     versions: @import("versions.zig").Versions = .{},
     install: @import("install.zig").Install = .{},
     options: @import("options.zig").Options = .{},
+    complete: @import("complete.zig").Complete = .{},
     installing: @import("installing.zig").Installing = .{},
     settings: @import("settings.zig").Settings = .{},
     library: @import("library.zig").Library = .{},

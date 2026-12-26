@@ -59,6 +59,14 @@ pub const Problem = union(enum) {
     /// What this is couldn't be deleted after a mod was added or removed.
     mod_left: []const u8,
     install_failed: Failure,
+    /// Nothing was added to an installed game.
+    completion_failed: Failure,
+    /// The game was installed without the translation.
+    translation_refused: Failure,
+    /// Nothing was added to the game in `folder`: its disk lacks room, both in bytes.
+    no_room_to_add: struct { folder: []const u8, needed: u64, free: u64 },
+    /// Or its folder changed since. Null when the game isn't in it any more.
+    no_folder_to_add: struct { folder: []const u8, err: ?anyerror },
     /// Nothing was installed, since the settings can't tell that it started.
     install_unkept: anyerror,
     /// The system opened no program for this file or page, for this reason of its own.
@@ -127,6 +135,21 @@ pub const Problem = union(enum) {
             .mod_has_folders => |name| strings.fill(arena, texts.mod_has_folders, .{ .name = name, .game = game.name }),
             .mod_left => |path| strings.fill(arena, texts.mod_left, .{ .path = path }),
             .install_failed => |failure| installWords(arena, game, failure.why),
+            .completion_failed => |failure| switch (failure.why) {
+                .unwritable => |err| strings.fill(arena, strings.install_problems.unwritable_added, .{ .reason = strings.reason(err) }),
+                .full => strings.install_problems.full_added,
+                else => |why| installWords(arena, game, why),
+            },
+            .translation_refused => |failure| strings.fill(arena, strings.installing.without_translation, .{ .reason = try installWords(arena, game, failure.why) }),
+            .no_room_to_add => |what| strings.fill(arena, texts.no_room_to_add, .{
+                .folder = what.folder,
+                .needed = try strings.size(arena, what.needed),
+                .free = try strings.size(arena, what.free),
+            }),
+            .no_folder_to_add => |what| if (what.err) |err|
+                strings.fill(arena, texts.no_folder_to_add, .{ .folder = what.folder, .reason = strings.reason(err) })
+            else
+                strings.fill(arena, texts.no_game_to_add, .{ .folder = what.folder, .game = game.name }),
             .install_unkept => |err| strings.fill(arena, texts.install_unkept, .{ .reason = strings.reason(err) }),
             .not_opened => |what| strings.fill(arena, texts.not_opened, .{ .what = what.what, .reason = what.why }),
             .no_dialog => |why| strings.fill(arena, texts.no_dialog, .{ .reason = why }),
@@ -165,6 +188,7 @@ pub const Problem = union(enum) {
         return try strings.fill(arena, switch (problem) {
             .download_failed, .no_release, .release_gone, .release_too_old, .release_unready, .digest_wrong => if (has_engine) return null else texts.engine,
             .install_failed, .install_unkept => texts.install,
+            .completion_failed => texts.complete,
             .game_failed => texts.crash,
             .game_unstartable => texts.start,
             .copy_failed, .no_room => texts.copy,
@@ -189,6 +213,10 @@ pub const Problem = union(enum) {
             .version_not_removed,
             .version_elsewhere,
             .version_holds,
+            // The game can be played, and the screen of the install says so.
+            .translation_refused,
+            .no_room_to_add,
+            .no_folder_to_add,
             .one_mod_at_a_time,
             .mod_refused,
             .mod_not_added,
@@ -305,6 +333,11 @@ test "a problem says what happened, why, and what to do" {
     try std.testing.expectEqualStrings(
         "Disc 2 can't be read to its end: the install stopped after game.dat. Its image is damaged or incomplete. Copy it or make it again.",
         try cut.words(arena, &stand_in.game),
+    );
+    const added: Problem = .{ .completion_failed = .{ .why = .{ .unwritable = error.AccessDenied } } };
+    try std.testing.expectEqualStrings(
+        "The game's folder can't be written, so nothing was added: access is denied. Close the programs that use it, and try again.",
+        try added.words(arena, &stand_in.game),
     );
     const twin: Problem = .{ .mod_refused = .{ .file = "viper.zip", .why = .{ .twin = "viper.pak" } } };
     try std.testing.expectEqualStrings(

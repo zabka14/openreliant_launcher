@@ -28,6 +28,12 @@ pub const game: Game = .{
     .folder = suggested_folder,
     .room = installer.room,
     .install = installer.install,
+    .completion = .{
+        .lacks = "the movies",
+        .text_medium = 0,
+        .missing = installer.missing,
+        .run = installer.complete,
+    },
     .arguments = arguments,
     .launch_options = &.{ &no_intro, &developer_mode, &others, &original, &no_mods, &mods, &mission },
     .listings = &.{
@@ -36,6 +42,7 @@ pub const game: Game = .{
     },
     .settings = @import("starlancer_settings.zig").described,
     .mods = &openreliant.mods,
+    .look = &@import("starlancer_look.zig").described,
 };
 
 const options = [_]Option{
@@ -97,7 +104,7 @@ fn mediumOf(io: Io, disc: Disc) !?contract.Medium.Found {
 
 /// The files a folder needs to count as the game, which are the ones OpenReliant looks for before it
 /// starts, in its order. Each comes with the other names it goes by.
-const needed = [_][]const []const u8{
+pub const needed = [_][]const []const u8{
     &.{"resource.hog"},
     &.{"tcachehw.dat"},
     &.{"shipstats.bin"},
@@ -284,6 +291,11 @@ pub const own_words = [_][]const u8{
     "starlancer",
     "lancer.cab",
     "setupenu.dll",
+    "layoutfile",
+    "screen_autorun",
+    "button_main",
+    "buttonclick.wav",
+    "500.wav",
     "tcachehw.dat",
     "language.dll",
     "ranguage.dll",

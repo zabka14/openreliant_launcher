@@ -30,6 +30,7 @@ pub fn draw(view: *View, notice: Launcher.Notice) void {
         defer page.close();
         widgets.problem(notice.text);
         if (notice.said) |said| widgets.text(gui.fill(strings.installing.said, .{ .engine = engine.name, .text = said }));
+        if (notice.kind == .completion_failed) widgets.text(gui.fill(strings.complete.kept, .{ .game = launcher.game.name }));
         if (notice.kind == .game_failed) widgets.text(gui.fill(texts.crash_advice, .{ .engine = engine.name }));
     }
     page.open(.buttons);
@@ -44,6 +45,10 @@ pub fn draw(view: *View, notice: Launcher.Notice) void {
                 view.resume_install = .{ .id = installing.id, .starts = false };
             };
             view.go = .install;
+            view.dismiss = true;
+        },
+        .completion_failed => if (widgets.button(strings.installing.again, .{ .kind = .main, .enter = true, .enabled = launcher.canPick() })) {
+            view.go = .complete;
             view.dismiss = true;
         },
         .game_failed => if (widgets.button(strings.home.again, .{ .kind = .main, .enter = true, .enabled = launcher.canPlay() })) {

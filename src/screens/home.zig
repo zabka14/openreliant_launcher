@@ -50,6 +50,10 @@ pub const Home = struct {
             if (home.drawQuestion(view)) return;
             drawChoices(view);
             drawOffer(launcher);
+            if (launcher.state()) |state| if (state.allows(.complete)) {
+                const words = gui.fill(strings.actions.complete, .{ .lacks = launcher.game.completion.?.lacks });
+                if (widgets.link(words, .{ .enabled = launcher.canPick(), .width = c.ImGui_GetContentRegionAvail().x })) view.go = .complete;
+            };
             drawOptions(view);
             // A folder that is gone can't be opened.
             first.drawFooter(view, if (launcher.state()) |state| state.allows(.open_folder) else true);
@@ -72,6 +76,10 @@ pub const Home = struct {
             page.open(.buttons);
             defer page.close();
             home.drawActions(view);
+            // The game can be played, so there is no screen for it. The one of the install says more.
+            if (launcher.notice) |notice| if (notice.kind == .translation_refused and launcher.installing != null) {
+                if (widgets.button(strings.home.show_install, .{})) view.go = .installing;
+            };
         }
     }
 
@@ -111,8 +119,8 @@ pub const Home = struct {
         // Before the launcher has looked at the installation, Play waits.
         const actions: []const Action = if (launcher.state()) |state| state.actions() else &.{.play};
         for (actions, 0..) |action, index| {
-            // It has a link, away from Play.
-            if (action == .open_folder) continue;
+            // These have a link, away from Play.
+            if (action == .open_folder or action == .complete) continue;
             if (action == .change_settings and launcher.game.settings == null) continue;
             if (action == .delete and !launcher.installation().?.isDeletable()) continue;
             if (action == .change_mods and launcher.game.mods == null) continue;
@@ -131,14 +139,14 @@ pub const Home = struct {
                 .follow_updates => strings.actions.follow_updates,
                 .choose_engine => gui.fill(strings.actions.choose_engine, .{ .engine = launcher.game.engine.name }),
                 .remove => strings.actions.remove,
-                .open_folder => unreachable,
+                .open_folder, .complete => unreachable,
             };
             const enabled = switch (action) {
                 .play => launcher.canPlay(),
                 .download_engine => launcher.canDownload(),
                 .change_settings, .change_mods => true,
                 .resume_install, .delete, .locate, .copy, .follow_updates, .choose_engine, .remove => launcher.canPick(),
-                .open_folder => unreachable,
+                .open_folder, .complete => unreachable,
             };
             // An update stands next to Play.
             defer if (action == .play) drawUpdate(view);
@@ -157,7 +165,7 @@ pub const Home = struct {
                 .follow_updates => view.manage_engine = true,
                 .choose_engine => view.pick = engine_line.pick(launcher),
                 .remove => view.remove = true,
-                .open_folder => unreachable,
+                .open_folder, .complete => unreachable,
             }
         }
     }
@@ -290,8 +298,8 @@ pub const Home = struct {
         if (busy(launcher)) |words| return words;
         const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = launcher.game.name });
         const state = launcher.state() orelse return strings.home.checking;
-        if (launcher.getting) |getting| if (state == .no_engine or state == .ready or (state == .no_version and getting.version != null)) return strings.home.getting;
-        if (state == .ready) if (launcher.mods()) |list| if (list.hasChanges()) return strings.home.mods_waiting;
+        if (launcher.getting) |getting| if (state == .no_engine or !state.needsCare() or (state == .no_version and getting.version != null)) return strings.home.getting;
+        if (!state.needsCare()) if (launcher.mods()) |list| if (list.hasChanges()) return strings.home.mods_waiting;
         return state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory");
     }
 };
@@ -327,7 +335,7 @@ pub fn busy(launcher: *const Launcher) ?[]const u8 {
         const running = &launcher.installing.?;
         if (running.job.isCanceled()) return strings.home.canceling;
         if (launcher.awaited()) |medium| return gui.fill(strings.drives.insert, .{ .medium = launcher.game.media[medium].name });
-        return gui.fill(strings.installing.running, .{ .game = game, .folder = running.folder });
+        return gui.fill(installing.runningWords(running), .{ .game = game, .folder = running.folder });
     }
     if (launcher.copying) |copying| {
         if (copying.job.isCanceled()) return strings.home.stopping;

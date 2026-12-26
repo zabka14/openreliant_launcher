@@ -3,6 +3,7 @@
 
 const std = @import("std");
 
+const Game = @import("../core/game.zig").Game;
 const driveWords = @import("../core/discs.zig").driveWords;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Flow = @import("../core/flow.zig").Flow;
@@ -37,7 +38,7 @@ pub const Installing = struct {
         {
             page.open(.title);
             defer page.close();
-            widgets.title(gui.fill(strings.install.title, .{ .game = launcher.game.name }));
+            widgets.title(gui.fill(if (installing.completes) strings.complete.title else strings.install.title, .{ .game = launcher.game.name }));
         }
         {
             page.open(.text);
@@ -73,11 +74,14 @@ pub const Installing = struct {
                     view.go = .home;
                 },
                 // What it was given may be what is wrong, so the player sees it first.
-                .failed => if (widgets.button(texts.again, .{ .kind = .main, .enabled = launcher.canResume(installing.id) })) {
-                    view.resume_install = .{ .id = installing.id, .starts = false };
-                },
-                .canceled => if (widgets.button(strings.actions.resume_install, .{ .kind = .main, .enabled = launcher.canResume(installing.id) })) {
-                    view.resume_install = .{ .id = installing.id, .starts = true };
+                .failed, .canceled => if (installing.completes) {
+                    if (widgets.button(texts.again, .{ .kind = .main, .enabled = launcher.canPick() })) view.go = .complete;
+                } else {
+                    const canceled = installing.flow.phase == .canceled;
+                    const words = if (canceled) strings.actions.resume_install else texts.again;
+                    if (widgets.button(words, .{ .kind = .main, .enabled = launcher.canResume(installing.id) })) {
+                        view.resume_install = .{ .id = installing.id, .starts = canceled };
+                    }
                 },
                 .waiting => |medium| if (launcher.awaited() != null) {
                     if (widgets.button(gui.fill(strings.drives.without, .{ .medium = launcher.game.media[medium].name }), .{})) view.install_without = true;
@@ -101,7 +105,7 @@ pub const Installing = struct {
             .running => widgets.text(if (installing.job.isCanceled())
                 strings.home.canceling
             else
-                gui.fill(texts.running, .{ .game = game.name, .folder = installing.folder })),
+                gui.fill(runningWords(installing), .{ .game = game.name, .folder = installing.folder })),
             .waiting => |medium| if (launcher.awaited() == null) widgets.text(strings.home.canceling) else {
                 widgets.text(gui.fill(strings.drives.insert, .{ .medium = game.media[medium].name }));
                 // Such as the disc before, or one that can't be read.
@@ -112,22 +116,32 @@ pub const Installing = struct {
                 }
             },
             .done => {
-                widgets.text(gui.fill(texts.done, .{ .game = game.name, .folder = installing.folder }));
+                widgets.text(gui.fill(if (installing.completes) strings.complete.done else texts.done, .{ .game = game.name, .folder = installing.folder }));
                 for (flow.warnings.items) |warning| switch (warning) {
                     .without_medium => |medium| widgets.text(gui.fill(texts.without, .{ .medium = game.media[medium].name })),
+                    .without_translation => |failure| drawFailure(game, .{ .translation_refused = failure }, failure.said),
                 };
-                // Such as a log that didn't open.
-                if (launcher.notice) |notice| widgets.problem(notice.text);
+                // Such as a log that didn't open. The home screen shows why the translation was refused.
+                if (launcher.notice) |notice| if (notice.kind != .translation_refused) widgets.problem(notice.text);
             },
             .failed => |failure| {
-                const problem: Problem = .{ .install_failed = failure };
-                widgets.problem(problem.words(gui.frameArena(), game) catch @panic("out of memory"));
-                if (failure.said) |said| widgets.text(gui.fill(texts.said, .{ .engine = game.engine.name, .text = said }));
+                drawFailure(game, if (installing.completes) .{ .completion_failed = failure } else .{ .install_failed = failure }, failure.said);
+                if (installing.completes) widgets.text(gui.fill(strings.complete.kept, .{ .game = game.name }));
             },
-            .canceled => widgets.text(gui.fill(texts.canceled, .{ .game = game.name })),
+            .canceled => widgets.text(gui.fill(if (installing.completes) strings.complete.canceled else texts.canceled, .{ .game = game.name })),
         }
     }
 };
+
+fn drawFailure(game: *const Game, problem: Problem, said: ?[]const u8) void {
+    widgets.problem(problem.words(gui.frameArena(), game) catch @panic("out of memory"));
+    if (said) |words| widgets.text(gui.fill(texts.said, .{ .engine = game.engine.name, .text = words }));
+}
+
+/// What the launcher is doing, with places for the game and the folder.
+pub fn runningWords(installing: *const Launcher.Installing) []const u8 {
+    return if (installing.completes) strings.complete.running else texts.running;
+}
 
 /// The button that stops the install. The home screen has it too.
 pub fn drawCancel(view: *View, installing: *const Launcher.Installing) void {

@@ -15,6 +15,7 @@ const c = @import("c");
 const gui = @import("gui.zig");
 const layout = @import("layout.zig");
 const widgets = @import("widgets.zig");
+const skin = @import("skin.zig");
 const Slot = layout.Slot;
 const Slots = layout.Slots;
 
@@ -39,11 +40,10 @@ pub const Page = struct {
         c.ImGui_SetNextWindowPos(viewport.*.Pos, 0);
         c.ImGui_SetNextWindowSize(size, 0);
         _ = c.ImGui_Begin(shown.ptr, null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings | c.ImGuiWindowFlags_NoBringToFrontOnFocus);
-        var page: Page = .{ .layout = layout.neutral(size.x / gui.scale, size.y / gui.scale, used) };
         // Buttons that don't fit on a line go on under it.
-        const lines = c.ImGuiStorage_GetInt(c.ImGui_GetStateStorage(), c.ImGui_GetID(lines_kept), 1);
-        if (used.contains(.buttons) and lines > 1) layout.raiseButtons(&page.layout, @as(f32, @floatFromInt(lines - 1)) * widgets.button_line);
-        return page;
+        const lines = if (used.contains(.buttons)) c.ImGuiStorage_GetInt(c.ImGui_GetStateStorage(), c.ImGui_GetID(lines_kept), 1) else 1;
+        const extra = @as(f32, @floatFromInt(lines - 1)) * widgets.button_line;
+        return .{ .layout = skin.begin(size.x / gui.scale, size.y / gui.scale, used, extra) };
     }
 
     pub fn end(_: Page) void {

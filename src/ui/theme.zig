@@ -21,6 +21,44 @@ pub fn fade(color: Color, opacity: f32) Color {
     return (color & 0x00ff_ffff) | alpha << 24;
 }
 
+/// The opaque colour of these amounts of red, green and blue.
+pub fn fromBytes(bytes: [3]u8) Color {
+    return @as(u32, bytes[0]) | @as(u32, bytes[1]) << 8 | @as(u32, bytes[2]) << 16 | 0xff << 24;
+}
+
+/// The opaque colour that `color` makes over `under`, with an alpha of `opacity`.
+pub fn over(color: Color, opacity: f32, under: Color) Color {
+    var bytes: [3]u8 = undefined;
+    for (&bytes, 0..) |*byte, index| {
+        const shift: u5 = @intCast(8 * index);
+        const top: f32 = @floatFromInt((color >> shift) & 0xff);
+        const bottom: f32 = @floatFromInt((under >> shift) & 0xff);
+        byte.* = @intFromFloat(@round(top * opacity + bottom * (1 - opacity)));
+    }
+    return fromBytes(bytes);
+}
+
+/// How light an opaque colour is, from 0 to 1, as the web's accessibility guidelines (WCAG) count it.
+pub fn luminance(color: Color) f32 {
+    var sum: f32 = 0;
+    for ([_]f32{ 0.2126, 0.7152, 0.0722 }, 0..) |part, index| {
+        const shift: u5 = @intCast(8 * index);
+        const level = @as(f32, @floatFromInt((color >> shift) & 0xff)) / 255;
+        sum += part * if (level <= 0.04045) level / 12.92 else std.math.pow(f32, (level + 0.055) / 1.055, 2.4);
+    }
+    return sum;
+}
+
+/// How well a text of the colour `a` stands out on `b`, from 1 to 21, by the same guidelines.
+pub fn contrast(a: Color, b: Color) f32 {
+    const first = luminance(a);
+    const second = luminance(b);
+    return (@max(first, second) + 0.05) / (@min(first, second) + 0.05);
+}
+
+/// What the guidelines ask of a text of any size.
+pub const least_contrast = 4.5;
+
 pub fn vec4(color: Color) c.ImVec4 {
     return .{
         .x = @as(f32, @floatFromInt(color & 0xff)) / 255,
@@ -44,10 +82,30 @@ pub const row_hover = rgb(0x171b26);
 pub const scroll_grab = rgb(0x1d2230);
 pub const scroll_grab_hover = rgb(0x2c3446);
 
-pub const text = rgb(0xe8eaf0);
-pub const text_strong = rgb(0xf3f4f7);
-pub const text_muted = rgb(0x9aa3b5);
-pub const text_off = rgb(0x5d6679);
+/// The colours of the texts, which a look can change.
+pub const Texts = struct {
+    normal: Color = rgb(0xe8eaf0),
+    strong: Color = rgb(0xf3f4f7),
+    muted: Color = rgb(0x9aa3b5),
+    off: Color = rgb(0x5d6679),
+};
+
+const neutral_texts: Texts = .{};
+pub var text = neutral_texts.normal;
+pub var text_strong = neutral_texts.strong;
+pub var text_muted = neutral_texts.muted;
+pub var text_off = neutral_texts.off;
+
+/// Gives the texts that follow the colours `texts`.
+pub fn setTexts(texts: Texts) void {
+    text = texts.normal;
+    text_strong = texts.strong;
+    text_muted = texts.muted;
+    text_off = texts.off;
+    const colors = &c.ImGui_GetStyle().*.Colors;
+    colors[@intCast(c.ImGuiCol_Text)] = vec4(text);
+    colors[@intCast(c.ImGuiCol_TextDisabled)] = vec4(text_off);
+}
 
 /// What went wrong.
 pub const problem = rgb(0xf0827a);
@@ -119,4 +177,10 @@ pub fn apply(scale: f32) void {
 test fade {
     try std.testing.expectEqual(0xff33_2211, rgb(0x112233));
     try std.testing.expectEqual(0x8033_2211, fade(rgb(0x112233), 0.5));
+}
+
+test contrast {
+    try std.testing.expectApproxEqAbs(21, contrast(rgb(0xffffff), rgb(0x000000)), 0.01);
+    try std.testing.expectApproxEqAbs(4.54, contrast(rgb(0x767676), rgb(0xffffff)), 0.01);
+    try std.testing.expectEqual(rgb(0x804000), over(rgb(0xff8000), 0.5, rgb(0x000000)));
 }

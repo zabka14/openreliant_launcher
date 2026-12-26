@@ -7,8 +7,11 @@ const Allocator = std.mem.Allocator;
 
 const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
+const looks = @import("core/look.zig");
+const Sound = @import("core/wave.zig").Sound;
 const dialogs = @import("platform/dialog.zig");
 const open = @import("platform/open.zig");
+const sound = @import("platform/sound.zig");
 const Window = @import("platform/window.zig").Window;
 const beside = @import("screens/beside.zig");
 const confirm = @import("screens/confirm.zig");
@@ -16,6 +19,7 @@ const screens = @import("screens/screens.zig");
 const Screen = screens.Screen;
 const views = @import("screens/view.zig");
 const gui = @import("ui/gui.zig");
+const skin = @import("ui/skin.zig");
 
 pub const App = struct {
     launcher: *Launcher,
@@ -34,6 +38,16 @@ pub const App = struct {
     asked: bool = false,
     /// The picture of the mod shown, as the window has it, and the number the list gives it.
     picture: ?struct { number: u32, shown: ?views.Picture } = null,
+    /// The pictures of the look, as the window has them, and the number of that look.
+    dress: Dress = .{},
+    player: sound.Player = .{},
+
+    const Dress = struct {
+        /// 0 for none.
+        number: u32 = 0,
+        backgrounds: std.EnumArray(looks.Scene, ?skin.Texture) = .initFill(null),
+        button: ?skin.Button = null,
+    };
 
     /// Takes in what happened since the last frame, even when there is no frame to draw.
     pub fn update(app: *App) Allocator.Error!void {
@@ -43,6 +57,7 @@ pub const App = struct {
             .failed => |why| try app.launcher.report(.{ .no_dialog = why }),
         };
         app.launcher.preparing = app.screen == .install or app.screen == .options;
+        app.launcher.adding = app.screen == .complete;
         try app.launcher.update();
         const asks = app.launcher.awaited() != null;
         if (asks and !app.asked) {
@@ -92,12 +107,16 @@ pub const App = struct {
             .install_folder => try app.launcher.pickDestination(path),
             .mod => try app.launcher.addMod(&.{path}),
             .disc => |index| try app.launcher.pickDisc(index, path),
+            .added_disc => |index| try app.launcher.pickAddedDisc(index, path),
+            .added_translation => try app.launcher.completion.giveTranslation(path),
             .install_option => |index| try app.launcher.setOption(index, .{ .path = path }),
         }
     }
 
     /// Draws the current screen, then does what it asked for.
     pub fn frame(app: *App) Allocator.Error!void {
+        app.wearLook();
+        defer app.playSounds();
         if (app.closing) if (app.launcher.unfinished()) |unfinished| {
             const answer = confirm.closing(app.launcher, unfinished) orelse return;
             app.closing = false;
@@ -175,6 +194,13 @@ pub const App = struct {
             const count = app.launcher.discs.game.media.len;
             for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
         };
+        if (view.drop_added) |first| if (dropped) |drop| {
+            const count = app.launcher.completion.discs.game.media.len;
+            for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickAddedDisc(index % count, path);
+        };
+        if (view.set_text) |text| try app.launcher.setText(text);
+        if (view.clear_translation) try app.launcher.completion.giveTranslation("");
+        if (view.complete) try app.launcher.complete();
         if (view.clear_disc) |index| app.launcher.clearDisc(index);
         if (view.take_drive) |index| try app.launcher.takeDrive(index);
         if (view.install_without) try app.launcher.answerInstall(.without);
@@ -228,6 +254,68 @@ pub const App = struct {
         }
     }
 
+    /// Has the screen drawn with the look that the player has, or with the neutral one.
+    fn wearLook(app: *App) void {
+        const look = app.launcher.look();
+        const number = if (look != null) app.launcher.wardrobe.number else 0;
+        if (app.dress.number != number) {
+            app.dropLook();
+            app.dress.number = number;
+            if (look) |worn| {
+                for (std.enums.values(looks.Scene)) |scene| {
+                    const background = worn.backgrounds.get(scene) orelse continue;
+                    app.dress.backgrounds.set(scene, app.makeTexture(background.picture.width, background.picture.height, background.picture.rgba));
+                }
+                if (worn.button) |button| if (app.makeTexture(button.width, button.height, button.rgba)) |texture| {
+                    app.dress.button = .{ .texture = texture, .veil = skin.veilFor(button.rgba) };
+                };
+            }
+        }
+        const worn = look orelse return skin.wear(null, null);
+        const scene = app.sceneShown();
+        const background: ?skin.Background = if (app.dress.backgrounds.get(scene)) |texture|
+            .{ .texture = texture, .placement = worn.backgrounds.get(scene).?.placement }
+        else
+            null;
+        skin.wear(background, app.dress.button);
+    }
+
+    fn makeTexture(app: *App, width: u32, height: u32, rgba: []const u8) ?skin.Texture {
+        const texture = app.window.makeTexture(width, height, rgba) orelse return null;
+        return .{ .id = @intFromPtr(texture), .width = width, .height = height };
+    }
+
+    fn dropLook(app: *App) void {
+        for (&app.dress.backgrounds.values) |given| if (given) |texture| app.window.dropTexture(@ptrFromInt(@as(usize, @intCast(texture.id))));
+        if (app.dress.button) |button| app.window.dropTexture(@ptrFromInt(@as(usize, @intCast(button.texture.id))));
+        app.dress = .{};
+    }
+
+    /// What the current screen is for a look.
+    fn sceneShown(app: *const App) looks.Scene {
+        return switch (app.screen) {
+            .home => .home,
+            .install, .options, .complete => .prepare,
+            .installing => if (app.launcher.installing) |installing| if (installing.flow.phase == .done) .installed else .installing else .other,
+            // The countdown before the game starts stands in for the home screen.
+            .starting => .home,
+            .versions, .settings, .library, .mods, .preferences, .about, .launch_options, .listing => .other,
+        };
+    }
+
+    /// Plays the look's sounds: a click for each button, and its music for as long as an install runs.
+    fn playSounds(app: *App) void {
+        const pressed = skin.takePress();
+        const look = app.launcher.look() orelse return app.player.stopMusic();
+        if (pressed) if (look.click) |click| app.player.play(soundOf(click));
+        const music = look.music orelse return app.player.stopMusic();
+        if (app.launcher.installRuns()) app.player.playMusic(soundOf(music)) else app.player.stopMusic();
+    }
+
+    fn soundOf(given: Sound) sound.Sound {
+        return .{ .rate = given.rate, .channels = given.channels, .bits = given.bits, .samples = given.samples };
+    }
+
     /// The picture of the mod the player looks at, given to the window when it changed.
     fn modPicture(app: *App) ?views.Picture {
         const list = app.launcher.mods() orelse return null;
@@ -246,6 +334,7 @@ pub const App = struct {
     /// Whether nothing is being read that the screen shows.
     pub fn isSettled(app: *const App) bool {
         if (app.launcher.surveying != null) return false;
+        if (app.launcher.preferences().disc_look and app.launcher.wardrobe.isReading()) return false;
         return if (app.screen == .mods) if (app.launcher.mods()) |list| !list.isBusy() else true else true;
     }
 
