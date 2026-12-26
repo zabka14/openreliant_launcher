@@ -19,6 +19,8 @@ pub const Flow = struct {
     progress: ?install.Progress = null,
     lines: std.ArrayList([]const u8) = .empty,
     warnings: std.ArrayList(install.Warning) = .empty,
+    /// The place in `steps` of one that failed without stopping the install.
+    refused: ?usize = null,
     /// The file that keeps the lines.
     log: ?[]const u8 = null,
 
@@ -63,7 +65,10 @@ pub const Flow = struct {
             .progress => |progress| flow.progress = .{ .done = @min(progress.done, progress.total), .total = progress.total },
             .line => |line| try flow.lines.append(flow.gpa, line),
             .medium => |medium| flow.phase = .{ .waiting = medium },
-            .warning => |warning| try flow.warnings.append(flow.gpa, warning),
+            .warning => |warning| {
+                if (warning == .without_translation) flow.refused = flow.step;
+                try flow.warnings.append(flow.gpa, warning);
+            },
             .log => |path| flow.log = path,
             // These are for the launcher.
             .making, .left, .missing => {},
@@ -85,6 +90,7 @@ pub const Flow = struct {
     }
 
     pub fn markOf(flow: *const Flow, index: usize) Mark {
+        if (index == flow.refused) return .stopped;
         if (flow.phase == .done or index < flow.step) return .over;
         if (index > flow.step) return .ahead;
         return if (flow.phase.isEnd()) .stopped else .runs;
@@ -110,6 +116,12 @@ fn play(events: []const Event) !Flow {
 
 fn expectMarks(expected: [test_steps.len]Flow.Mark, flow: *const Flow) !void {
     for (expected, 0..) |mark, index| try testing.expectEqual(mark, flow.markOf(index));
+}
+
+test "a translation that is refused stops its step alone" {
+    var flow = try play(&.{ .{ .steps = &test_steps }, .{ .step = 2 }, .{ .warning = .{ .without_translation = .{ .why = .busy } } }, .{ .ended = .done } });
+    defer flow.deinit();
+    try expectMarks(.{ .over, .over, .stopped }, &flow);
 }
 
 test "the steps follow one another to the end" {

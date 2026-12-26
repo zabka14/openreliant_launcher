@@ -322,7 +322,7 @@ pub const states = struct {
 /// What the player can do with an installation, on buttons.
 pub const actions = struct {
     pub const change_settings = "Settings";
-    pub const complete = "Add what is missing";
+    pub const complete = "Add {lacks}";
     pub const change_mods = "Mods";
     pub const locate = "Find it";
     pub const copy = "Copy elsewhere";
@@ -361,7 +361,7 @@ pub const problems = struct {
     pub const already_listed = "{folder} is another installation in the list. Choose the folder this one is in now, or remove it from the list.";
     pub const no_room = "The disk of {folder} doesn't have enough room: the copy needs {needed}, and {free} is free. Choose a folder on another disk.";
     pub const copy_failed = "{game} wasn't copied, because of {path}: {reason}.";
-    pub const copy_left = "What was copied of {game} couldn't be removed. Delete {folder} yourself.";
+    pub const copy_left = "The launcher couldn't remove its unfinished files of {game}. Delete {folder} yourself.";
     pub const delete_refused = "{folder} wasn't deleted, because {reason}. You can still remove it from the list, which leaves its files alone.";
     pub const delete_failed = "{folder} wasn't deleted, because of {path}: {reason}. Close the programs that use it, and try again.";
     pub const delete_stopped = "Only a part of {folder} was deleted, because of {path}: {reason}. Close the programs that use it, and delete the files again.";

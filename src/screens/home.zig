@@ -108,7 +108,7 @@ pub const Home = struct {
             const words = switch (action) {
                 .play => strings.common.play,
                 .change_settings => strings.actions.change_settings,
-                .complete => strings.actions.complete,
+                .complete => gui.fill(strings.actions.complete, .{ .lacks = launcher.game.completion.?.lacks }),
                 .change_mods => strings.actions.change_mods,
                 .locate => strings.actions.locate,
                 .copy => strings.actions.copy,

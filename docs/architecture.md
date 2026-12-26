@@ -447,7 +447,7 @@ line that fits:
 | Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
-| Without the movies | The folder lacks the part of a medium, which the game can do without. The words are the game's own | Play, add what is missing, change the settings, change the mods, open the folder |
+| Without the movies | The folder lacks the part of a medium, which the game can do without. The words are the game's own | Play, add them, change the settings, change the mods, open the folder |
 | Ready | | Play, change the settings, change the mods, open the folder |
 
 `Launcher.state` is null until the job has looked at what decides it, and Play waits for that. When the
@@ -622,7 +622,7 @@ disk, the Russian release and real discs weren't tried.
 
 `Launcher.complete` adds to the installation shown what `Completion.request` gives: a disc that its install
 left out, a translation, or the game's own text. A game that allows it says how in `Game.completion`. The
-screen, `src/screens/complete.zig`, opens from "Add what is missing" on the home screen, and from "Discs
+screen, `src/screens/complete.zig`, opens from "Add the movies" on the home screen, and from "Discs
 and text" in the list of installations. A disc whose part is there can be given again, to repair it.
 
 It runs as an install does, with the same events, log and screen, but the installation can be played
