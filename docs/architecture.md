@@ -471,12 +471,12 @@ one disc from the next in the same drive:
 | System | What counts | What tells the disc |
 |---|---|---|
 | Windows | Drives of the type CD-ROM with a disc in them. A disc image that Windows mounts is one too | Its serial number and label |
-| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A disc that isn't mounted isn't found | The date and number of its root |
+| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A disc that isn't mounted isn't found | The date of its root and the names there |
 | macOS | The folders in `/Volumes` | The same |
 
 `Drives` (`src/core/drives.zig`) asks for that list every 2 seconds, in a job of its own, and gives each new
-disc to the game's `inspect`, as a folder. A disc is read once, or up to 3 times when it can't be read,
-and nothing on it stays open between two looks. It looks while the install screen is shown and while
+disc to the game's `inspect`, as a folder. That is done once, or up to 3 times when it can't be read,
+and nothing on the disc stays open between two looks. It looks while the install screen is shown and while
 an install waits for a disc, and at no other time. An install starts once the looking has stopped.
 
 On the install screen, a disc of the game goes in its field when that is empty, and leaves it with the

@@ -1,5 +1,5 @@
 //! The drives that hold a disc: where the system shows its files. Only the system's own list is asked
-//! for, and nothing is opened on the discs.
+//! for, and the root of a disc where the list doesn't tell one disc from another.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -63,7 +63,7 @@ extern "kernel32" fn GetVolumeInformationW(root: [*:0]const u16, label: ?[*]u16,
 
 /// The mounted systems that a disc has.
 fn mounts(arena: Allocator, io: Io) Error![]const Place {
-    const table = Io.Dir.cwd().readFileAlloc(io, "/proc/self/mounts", arena, .unlimited) catch |err| return switch (err) {
+    const table = readTable(arena, io) catch |err| return switch (err) {
         error.Canceled, error.OutOfMemory => |other| other,
         else => &.{},
     };
@@ -71,6 +71,25 @@ fn mounts(arena: Allocator, io: Io) Error![]const Place {
     var places: std.ArrayList(Place) = .empty;
     for (paths) |path| if (try placeAt(io, path)) |place| try places.append(arena, place);
     return places.items;
+}
+
+fn readTable(arena: Allocator, io: Io) ![]const u8 {
+    const file = try Io.Dir.cwd().openFile(io, "/proc/self/mounts", .{});
+    defer file.close(io);
+    // The system gives the file a size of 0, at which any other way of reading stops.
+    var reader = file.readerStreaming(io, &.{});
+    return reader.interface.allocRemaining(arena, .unlimited) catch |err| switch (err) {
+        error.ReadFailed => reader.err.?,
+        else => |other| other,
+    };
+}
+
+test readTable {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const table = try readTable(memory.allocator(), std.testing.io);
+    try std.testing.expect(std.mem.find(u8, table, " / ") != null);
 }
 
 /// The mount points of the discs in `table`, which is what Linux writes in `/proc/self/mounts`.
@@ -120,10 +139,25 @@ fn volumes(arena: Allocator, io: Io, path: []const u8) Error![]const Place {
     return places.items;
 }
 
-/// The disc shown at `path`, told from others by when its root was written. Null when it has just gone.
+/// The disc shown at `path`, told from others by the date of its root and the names there: neither is
+/// enough alone, since the discs of a set can have the same date. Null when it has just gone.
 fn placeAt(io: Io, path: []const u8) Io.Cancelable!?Place {
-    const root = Io.Dir.cwd().statFile(io, path, .{}) catch |err| return if (err == error.Canceled) error.Canceled else null;
-    return .{ .path = path, .disc = std.hash.Wyhash.hash(@truncate(@as(u128, @bitCast(@as(i128, root.mtime.nanoseconds)))), std.mem.asBytes(&root.inode)) };
+    const disc = hashRoot(io, path) catch |err| return if (err == error.Canceled) error.Canceled else null;
+    return .{ .path = path, .disc = disc };
+}
+
+fn hashRoot(io: Io, path: []const u8) !u64 {
+    var root = try Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
+    defer root.close(io);
+    var hash: std.hash.Wyhash = .init(0);
+    const stat = try root.stat(io);
+    hash.update(std.mem.asBytes(&stat.mtime.nanoseconds));
+    var entries = root.iterate();
+    while (try entries.next(io)) |entry| {
+        hash.update(entry.name);
+        hash.update("/");
+    }
+    return hash.final();
 }
 
 test discMounts {
@@ -158,6 +192,14 @@ test volumes {
     try std.testing.expectEqualStrings("A disc", std.fs.path.basename(places[0].path));
     // It stays the same disc.
     try std.testing.expectEqual(places[0].disc, (try volumes(arena, io, root))[0].disc);
+    // One with other files isn't, even from the same day.
+    var disc = try tmp.dir.openDir(io, "A disc", .{});
+    defer disc.close(io);
+    const day = (try disc.stat(io)).mtime;
+    try disc.writeFile(io, .{ .sub_path = "another", .data = "" });
+    // The standard library can't set a date on Windows, where the folder has a new one.
+    if (builtin.os.tag != .windows) try tmp.dir.setTimestamps(io, "A disc", .{ .modify_timestamp = .{ .new = day } });
+    try std.testing.expect(places[0].disc != (try volumes(arena, io, root))[0].disc);
     try std.testing.expectEqual(0, (try volumes(arena, io, "/no/such/folder")).len);
 }
 
