@@ -121,6 +121,8 @@ pub const App = struct {
         };
         if (app.screen == .mods) view.picture = app.modPicture();
         app.screens.draw(if (app.launcher.starting != null) .starting else app.screen, &view);
+        // First, so that a problem with what the player asks for instead is told.
+        if (view.dismiss) app.launcher.dismiss();
         if (view.go) |screen| {
             // The file may have changed since the launcher read it.
             if (screen == .settings) try app.launcher.readGameSettings();
@@ -151,6 +153,11 @@ pub const App = struct {
         if (view.look_for_updates) try app.launcher.lookForUpdates();
         if (view.use_engine) |id| try app.launcher.useVersion(id);
         if (view.manage_engine) try app.launcher.manageEngine();
+        if (view.stay_on) |version| try app.launcher.stayOn(version);
+        if (view.install_with) |choice| try app.launcher.installWith(switch (choice) {
+            .follow => null,
+            .stay => |version| version,
+        });
         if (view.go_back) try app.launcher.goBack();
         if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();
@@ -167,7 +174,6 @@ pub const App = struct {
         if (view.set_option) |change| try app.launcher.setOption(change.index, change.value);
         if (view.install) try app.launcher.install();
         if (view.stop_waiting) app.launcher.stopWaiting();
-        if (view.dismiss) app.launcher.dismiss();
         if (view.add_from_destination) try app.launcher.addFromDestination();
         if (view.cancel_copy) app.launcher.cancelCopy();
         if (view.cancel_delete) app.launcher.cancelDelete();

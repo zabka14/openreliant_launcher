@@ -55,6 +55,15 @@ pub fn draw(view: *View, notice: Launcher.Notice) void {
             drawChooseEngine(view, false);
             back = texts.not_now;
         },
+        // The installation stays on that version.
+        .release_gone => {
+            drawChooseEngine(view, true);
+            if (widgets.button(strings.actions.follow_updates, .{ .enabled = launcher.canPick() })) {
+                view.manage_engine = true;
+                view.dismiss = true;
+            }
+            back = texts.not_now;
+        },
         .no_release, .release_too_old => {
             drawChooseEngine(view, true);
             if (widgets.button(texts.releases, .{})) view.open = .{ .page = engine.releases(gui.frameArena()) catch @panic("out of memory") };

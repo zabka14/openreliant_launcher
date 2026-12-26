@@ -168,6 +168,9 @@ pub const Launcher = struct {
     /// Whether the player asked for an engine that the launcher looks after, which is still to be
     /// downloaded.
     managed_due: bool = false,
+    /// The version the player chose for the next install, which the installation then stays on. Null when
+    /// it follows updates, or has the player's own copy. The settings don't keep it.
+    install_version: ?engines.Version = null,
     /// The install that runs, or the last one that did.
     installing: ?Installing = null,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
@@ -274,6 +277,9 @@ pub const Launcher = struct {
         progress: ?downloads.Progress = null,
         /// Whether GitHub is asked for pre-releases too, if it is.
         prereleases: bool,
+        /// The version an installation stays on, when that one is downloaded and not the latest: the
+        /// version in use stays as it is.
+        version: ?engines.Version = null,
         /// Whether the engine got a new version.
         updated: bool = false,
     };
@@ -389,7 +395,8 @@ pub const Launcher = struct {
         if (chosen.start_game and launcher.installation() != null and !launcher.gameRuns()) launcher.starting = .{};
         if (!chosen.check_updates) return;
         try launcher.lookForLauncher();
-        if (launcher.engine() == null) try launcher.download() else try launcher.lookForUpdates();
+        // A version that an installation stays on is had again only when the player asks.
+        if (launcher.engine() == null and launcher.pinnedVersion() == null) try launcher.download() else try launcher.lookForUpdates();
     }
 
     /// Changes one of the preferences, which holds at once.
@@ -483,10 +490,12 @@ pub const Launcher = struct {
     }
 
     /// The engine that plays an installation, or would play one that isn't there yet: the one place
-    /// that knows. The player may have chosen an external one for it. Otherwise it follows the
-    /// managed version in use, whichever that was when it was added.
+    /// that knows. The player may have chosen an external one for it, or had it stay on a version.
+    /// Otherwise it follows the managed version in use, whichever that was when it was added.
     pub fn engineOf(launcher: *const Launcher, installed: ?library.Installation) ?engines.Installed {
         const list = &launcher.engines;
+        // A version that is gone leaves the installation without an engine too.
+        if (installed) |given| if (given.pinned) |version| return list.at(given.game.engine, version);
         if (installed) |given| if (given.engine) |id| {
             // One that is gone leaves the installation without an engine.
             const own = list.find(id) orelse return null;
@@ -495,6 +504,54 @@ pub const Launcher = struct {
         const chosen = if (list.chosen) |id| list.find(id) else null;
         if (installed == null) if (chosen) |external| if (external.kind == .external) return external;
         return list.inUse(if (installed) |given| given.game.engine else launcher.game.engine) orelse chosen;
+    }
+
+    /// The version that the installation shown stays on. Null when it follows updates.
+    pub fn pinnedVersion(launcher: *const Launcher) ?engines.Version {
+        return if (launcher.installation()) |shown| shown.pinned else null;
+    }
+
+    /// The managed versions that an installation can stay on, the latest first. In `arena`.
+    pub fn keptVersions(launcher: *const Launcher, arena: Allocator) Allocator.Error![]const engines.Installed {
+        var found: std.ArrayList(engines.Installed) = .empty;
+        for (launcher.engines.items.items) |installed| {
+            if (installed.engine == launcher.game.engine and installed.kind == .managed and installed.isUsable()) try found.append(arena, installed);
+        }
+        std.mem.sort(engines.Installed, found.items, {}, struct {
+            fn isLater(_: void, a: engines.Installed, b: engines.Installed) bool {
+                return a.version.order(b.version) == .gt;
+            }
+        }.isLater);
+        return found.items;
+    }
+
+    /// Has the installation shown stay on `version`, one of `keptVersions`: neither an update nor going back
+    /// changes it, and the version isn't tidied away. `manageEngine` has it follow updates again.
+    pub fn stayOn(launcher: *Launcher, version: engines.Version) Allocator.Error!void {
+        if (!launcher.canPick()) return;
+        const shown = launcher.installation() orelse return;
+        const installed = launcher.engines.at(shown.game.engine, version) orelse return;
+        if (!installed.isUsable()) return;
+        launcher.beside = null;
+        launcher.managed_due = false;
+        launcher.notice = null;
+        launcher.library.pin(shown.id, version) catch |err| return launcher.report(.{ .not_kept = err });
+        try launcher.keep();
+    }
+
+    /// Chooses the version of the next install, one of `keptVersions`. Null leaves it to follow updates.
+    pub fn installWith(launcher: *Launcher, version: ?engines.Version) Allocator.Error!void {
+        const chosen = if (version) |given| launcher.engines.at(launcher.game.engine, given) orelse return else null;
+        // The list's memory keeps what the version points at.
+        launcher.install_version = if (chosen) |installed| installed.version else null;
+    }
+
+    /// The engine that reads the discs and installs the game: the version chosen for the install, or else
+    /// the one that will play it.
+    pub fn installer(launcher: *const Launcher) ?engines.Installed {
+        if (launcher.install_version) |version| return launcher.engines.at(launcher.game.engine, version);
+        // That the installation shown stays on a version says nothing of the next one.
+        return if (launcher.pinnedVersion() != null) launcher.engineOf(null) else launcher.engine();
     }
 
     /// The state of the installation shown: null when there is none, or while the launcher looks.
@@ -751,6 +808,7 @@ pub const Launcher = struct {
     /// Whether the player needs the engine to be downloaded: there is none, or it can't be used.
     pub fn canDownload(launcher: *const Launcher) bool {
         if (!launcher.canGet()) return false;
+        if (launcher.pinnedVersion()) |version| if (!launcher.game.engine.supports(version)) return false;
         const installed = launcher.engine() orelse return true;
         if (launcher.notice) |notice| if (notice.kind == .game_unstartable) return true;
         // While the launcher hasn't asked the engine yet, it may be fine.
@@ -763,13 +821,15 @@ pub const Launcher = struct {
         return launcher.network != null and launcher.getting == null and launcher.looking == null and launcher.removing == null and !launcher.installRuns() and !launcher.gameRuns();
     }
 
-    /// Downloads the latest release of the engine, and makes it the engine.
+    /// Downloads the latest release of the engine, and makes it the engine. For an installation that
+    /// stays on a version, it downloads that one.
     pub fn download(launcher: *Launcher) Allocator.Error!void {
-        if (launcher.canDownload()) try launcher.getLatest();
+        if (!launcher.canDownload()) return;
+        if (launcher.pinnedVersion()) |version| try launcher.get(.{ .version = version }) else try launcher.getLatest();
     }
 
     fn getLatest(launcher: *Launcher) Allocator.Error!void {
-        try launcher.get(if (launcher.news.ready and launcher.isWanted(launcher.news.release.?)) launcher.news.release else null);
+        try launcher.get(if (launcher.news.ready and launcher.isWanted(launcher.news.release.?)) .{ .release = launcher.news.release.? } else .latest);
     }
 
     /// Whether the player takes releases of this kind.
@@ -805,9 +865,10 @@ pub const Launcher = struct {
     }
 
     /// The newer release there is for the engine that Play starts, to show. One the player went back
-    /// from says so.
+    /// from says so. When the installation shown stays on its version, it is for the version in use,
+    /// which the others follow.
     pub fn offer(launcher: *const Launcher) ?updates.Offer {
-        const installed = launcher.engine() orelse return null;
+        const installed = (if (launcher.pinnedVersion() != null) launcher.engines.inUse(launcher.game.engine) else launcher.engine()) orelse return null;
         const release = launcher.news.release orelse return null;
         if (!installed.isUsable() or !launcher.isWanted(release)) return null;
         return .of(&launcher.news, installed, launcher.engines.left(installed.engine));
@@ -831,7 +892,7 @@ pub const Launcher = struct {
             if (installed.engine != launcher.game.engine or installed.kind != .managed or !installed.isUsable()) continue;
             if (installed.version.order(release.version) == .eq) return launcher.useVersion(installed.id);
         }
-        try launcher.get(release);
+        try launcher.get(.{ .release = release });
     }
 
     /// Whether the engines on this machine can be changed. Not while one reads a disc or installs the
@@ -840,8 +901,15 @@ pub const Launcher = struct {
         return launcher.canPick() and !launcher.mayGet() and !launcher.discs.isLooking();
     }
 
+    /// Whether `useVersion` would change something with `installed`.
+    pub fn canUse(launcher: *const Launcher, installed: engines.Installed) bool {
+        if (!installed.isUsable() or !launcher.canChangeEngines()) return false;
+        const now = if (launcher.pinnedVersion() != null and installed.kind == .managed) launcher.engines.inUse(installed.engine) else launcher.engine();
+        return now == null or !std.mem.eql(u8, now.?.id, installed.id);
+    }
+
     /// Plays with the engine `id` of the list from now on. A managed one is for every installation
-    /// that follows the version in use, and for the one shown.
+    /// that follows the version in use, and for the one shown, unless that one stays on its version.
     pub fn useVersion(launcher: *Launcher, id: []const u8) Allocator.Error!void {
         if (!launcher.canChangeEngines()) return;
         const installed = launcher.engines.find(id) orelse return;
@@ -852,28 +920,32 @@ pub const Launcher = struct {
             .stranger => return launcher.report(.{ .not_engine = installed.program }),
             .unstartable => |err| return launcher.report(.{ .engine_unstartable = .{ .program = installed.program, .err = err } }),
         }
-        launcher.putInUse(installed, if (launcher.installation()) |shown| shown.id else null) catch |err| return launcher.report(.{ .not_kept = err });
+        const shown = if (launcher.installation()) |given| given.id else null;
+        launcher.putInUse(installed, if (installed.kind == .managed) launcher.unlessPinned(shown) else shown) catch |err| return launcher.report(.{ .not_kept = err });
         try launcher.keep();
     }
 
     /// The engines that the installation shown can be switched to at once with `useVersion`, for a screen
     /// that shows its engine: the version the launcher keeps, and the player's own copies. The one that
-    /// plays it isn't among them. In `arena`.
+    /// plays it isn't among them. From a version it stays on, `manageEngine` leads to the one the launcher
+    /// keeps. In `arena`.
     pub fn otherEngines(launcher: *const Launcher, arena: Allocator) Allocator.Error![]const engines.Installed {
-        const playing = launcher.engine() orelse return &.{};
+        const playing = launcher.engine();
+        if (playing == null and launcher.pinnedVersion() == null) return &.{};
+        const wanted = launcher.game.engine;
         var others: std.ArrayList(engines.Installed) = .empty;
-        if (playing.kind == .external) if (launcher.engines.inUse(playing.engine)) |kept| {
+        if (playing != null and playing.?.kind == .external) if (launcher.engines.inUse(wanted)) |kept| {
             if (kept.isUsable()) try others.append(arena, kept);
         };
         for (launcher.engines.items.items) |installed| {
-            if (installed.kind != .external or installed.engine != playing.engine or !installed.isUsable()) continue;
-            if (!std.mem.eql(u8, installed.id, playing.id)) try others.append(arena, installed);
+            if (installed.kind != .external or installed.engine != wanted or !installed.isUsable()) continue;
+            if (playing == null or !std.mem.eql(u8, installed.id, playing.?.id)) try others.append(arena, installed);
         }
         return others.items;
     }
 
     /// Has the launcher look after the engine of the installation shown, which follows the version in
-    /// use from then on. Without one the launcher downloads the latest. The player's own copy stays as
+    /// use from then on, also when it stayed on a version. Without one the launcher downloads the latest. The player's own copy stays as
     /// it is.
     pub fn manageEngine(launcher: *Launcher) Allocator.Error!void {
         if (!launcher.canPick()) return;
@@ -901,12 +973,13 @@ pub const Launcher = struct {
     /// The version that `goBack` puts in use. Null when there is none, or when an external engine
     /// plays the game.
     pub fn versionBefore(launcher: *const Launcher) ?engines.Installed {
+        if (launcher.pinnedVersion() != null) return launcher.engines.before(launcher.game.engine);
         const installed = launcher.engine() orelse return null;
         return if (installed.kind == .managed) launcher.engines.before(installed.engine) else null;
     }
 
     /// Plays with the version before the one in use. The player stays there until they ask for
-    /// another.
+    /// another. It is for every installation that follows the version in use, unlike `stayOn`.
     pub fn goBack(launcher: *Launcher) Allocator.Error!void {
         const before = launcher.versionBefore() orelse return;
         try launcher.useVersion(before.id);
@@ -914,15 +987,41 @@ pub const Launcher = struct {
 
     /// Whether the engine `id` plays an installation, or would play the first one.
     pub fn isInUse(launcher: *const Launcher, id: []const u8) bool {
-        if (launcher.engine()) |installed| if (std.mem.eql(u8, installed.id, id)) return true;
+        return launcher.isFollowed(id) or launcher.hasStaying(id);
+    }
+
+    /// The same, without the installations that stay on a version.
+    pub fn isFollowed(launcher: *const Launcher, id: []const u8) bool {
+        if (launcher.installation() == null) if (launcher.engine()) |installed| if (std.mem.eql(u8, installed.id, id)) return true;
         for (launcher.library.items.items) |installed| {
-            const own = launcher.engineOf(installed) orelse continue;
-            if (std.mem.eql(u8, own.id, id)) return true;
+            if (installed.pinned == null and launcher.isPlayedBy(installed, id)) return true;
         }
         return false;
     }
 
+    fn hasStaying(launcher: *const Launcher, id: []const u8) bool {
+        for (launcher.library.items.items) |installed| {
+            if (installed.pinned != null and launcher.isPlayedBy(installed, id)) return true;
+        }
+        return false;
+    }
+
+    fn isPlayedBy(launcher: *const Launcher, installed: library.Installation, id: []const u8) bool {
+        const own = launcher.engineOf(installed) orelse return false;
+        return std.mem.eql(u8, own.id, id);
+    }
+
+    /// The installations that stay on the version whose engine is `id`, in `arena`.
+    pub fn stayingOn(launcher: *const Launcher, arena: Allocator, id: []const u8) Allocator.Error![]const library.Installation {
+        var found: std.ArrayList(library.Installation) = .empty;
+        for (launcher.library.items.items) |installed| {
+            if (installed.pinned != null and launcher.isPlayedBy(installed, id)) try found.append(arena, installed);
+        }
+        return found.items;
+    }
+
     /// The version that plays in place of the engine `id` once it is removed. Null when there is none.
+    /// No other takes its place for the installations that stay on it.
     pub fn heirOf(launcher: *const Launcher, id: []const u8) ?engines.Installed {
         const installed = launcher.engines.find(id) orelse return null;
         return switch (installed.kind) {
@@ -948,17 +1047,19 @@ pub const Launcher = struct {
         }
     }
 
-    /// Removes the versions that are older than the ones the player keeps, except those in use.
+    /// Removes the versions that are older than the ones the player keeps, except those in use and the one
+    /// chosen for the next install.
     fn tidy(launcher: *Launcher) Allocator.Error!void {
         const job: *stores.Removal = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
         const arena = job.arena();
-        var versions: std.ArrayList(engines.Installed) = .empty;
+        var old: std.ArrayList(engines.Installed) = .empty;
         for (try launcher.engines.outdated(arena, launcher.game.engine, launcher.preferences().older_versions)) |installed| {
-            if (!launcher.isInUse(installed.id)) try versions.append(arena, installed);
+            const chosen = if (launcher.install_version) |version| installed.version.order(version) == .eq else false;
+            if (!chosen and !launcher.isInUse(installed.id)) try old.append(arena, installed);
         }
-        if (versions.items.len == 0) return job.destroy();
-        try launcher.startRemoval(job, versions.items, false);
+        if (old.items.len == 0) return job.destroy();
+        try launcher.startRemoval(job, old.items, false);
     }
 
     /// Takes over `job`, whose memory holds `versions`.
@@ -973,13 +1074,24 @@ pub const Launcher = struct {
 
     /// Takes the engine `id` off the list, and from the installations that have it.
     fn dropEngine(launcher: *Launcher, id: []const u8) Allocator.Error!void {
+        if (launcher.install_version != null) if (launcher.installer()) |chosen| if (std.mem.eql(u8, chosen.id, id)) {
+            launcher.install_version = null;
+        };
         launcher.engines.remove(id) catch |err| return launcher.report(.{ .not_kept = err });
         try launcher.library.forgetEngine(id);
         try launcher.keep();
     }
 
-    /// Downloads `release`, or else the latest one, and makes it the engine.
-    fn get(launcher: *Launcher, release: ?Release) Allocator.Error!void {
+    const Wanted = union(enum) {
+        latest,
+        /// The latest one, which is known.
+        release: Release,
+        /// This one, for an installation that stays on it.
+        version: engines.Version,
+    };
+
+    /// Downloads what is `wanted`. A release becomes the engine.
+    fn get(launcher: *Launcher, wanted: Wanted) Allocator.Error!void {
         launcher.notice = null;
         const folder = launcher.settings.folder orelse return launcher.report(.{ .download_failed = error.NoFolder });
         const prereleases = launcher.preferences().prereleases;
@@ -990,13 +1102,15 @@ pub const Launcher = struct {
             .engine = launcher.game.engine,
             .store = try .in(folder, job.arena()),
             .prereleases = prereleases,
-            .release = if (release) |known| try known.dupe(job.arena()) else null,
+            .release = if (wanted == .release) try wanted.release.dupe(job.arena()) else null,
+            // The library's memory holds it, which lives longer than the job.
+            .version = if (wanted == .version) wanted.version else null,
             .kept = try updates.Question.keptIn(job.arena(), folder, launcher.game.engine.id, prereleases),
         }}) catch |err| {
             try launcher.report(.{ .no_thread = err });
             return job.destroy();
         };
-        launcher.getting = .{ .job = job, .prereleases = prereleases, .id = if (launcher.installation()) |shown| shown.id else null };
+        launcher.getting = .{ .job = job, .prereleases = prereleases, .version = if (wanted == .version) wanted.version else null, .id = if (launcher.installation()) |shown| shown.id else null };
     }
 
     /// Stops the download. It is over a moment later.
@@ -1260,13 +1374,13 @@ pub const Launcher = struct {
         }
     }
 
-    /// The engine's program, when it can be used. Not while an archive is added: its engine may take
+    /// The program of the engine for the next install, when it can be used. Not while an archive is added: its engine may take
     /// the place of this one, so a disc given meanwhile waits until that is over.
     fn usableProgram(launcher: *const Launcher) ?[]const u8 {
         // A disc given while a version is removed waits: it may be that one.
         if (launcher.removing != null) return null;
         if (launcher.checking) |checking| if (checking.unpacking) return null;
-        const installed = launcher.engine() orelse return null;
+        const installed = launcher.installer() orelse return null;
         return if (installed.isUsable()) installed.program else null;
     }
 
@@ -1740,7 +1854,9 @@ pub const Launcher = struct {
                 },
                 .added => |added| if (!getting.job.isCanceled()) {
                     const shown = if (launcher.installation()) |installed| installed.id else null;
-                    if (launcher.useEngine(.managed, added.program, added.version, getting.id orelse shown)) |_| {
+                    if (getting.version != null) {
+                        if (launcher.engines.add(launcher.game.engine, .managed, added.program, added.version)) |_| try launcher.keep() else |err| try launcher.report(.{ .not_kept = err });
+                    } else if (launcher.useEngine(.managed, added.program, added.version, launcher.unlessPinned(getting.id orelse shown))) |_| {
                         getting.updated = true;
                         try launcher.keep();
                     } else |err| try launcher.report(.{ .not_kept = err });
@@ -1991,7 +2107,11 @@ pub const Launcher = struct {
     /// whether the launcher made it. The installation is on the list, marked as incomplete and saved,
     /// before the installer runs: whatever stops it, the mark stays.
     fn startInstall(launcher: *Launcher, request: contract.Request, path: []const u8, made: bool) Allocator.Error!void {
-        const used = launcher.engine().?;
+        const there = try launcher.library.at(launcher.game, path);
+        // Installed again, an installation stays on its version, unless the player chose another one.
+        const pinned = launcher.install_version orelse if (there) |known| known.pinned else null;
+        const kept = if (pinned) |version| launcher.engines.at(launcher.game.engine, version) else null;
+        const used = if (kept != null and kept.?.isUsable()) kept.? else launcher.installer().?;
         const job: *installs.Install = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
         const arena = job.arena();
@@ -2009,13 +2129,12 @@ pub const Launcher = struct {
         };
 
         const shown = launcher.installation();
-        const there = try launcher.library.at(launcher.game, folder);
         if (there) |known| command.order.unfinished = known.incomplete;
         const id = launcher.markIncomplete(there, folder, made, switch (used.kind) {
             .external => used.id,
-            // It follows the version in use.
+            // It follows the version in use, or stays on one.
             .managed => null,
-        }) catch |err| {
+        }, pinned) catch |err| {
             launcher.unmark(shown, there);
             if (made) destinations.discard(launcher.io, folder);
             try launcher.shownChanged();
@@ -2035,14 +2154,14 @@ pub const Launcher = struct {
 
     /// Puts the installation on the list with its mark, or marks `there`, the one that is in the folder
     /// already, and saves the list. Returns its id.
-    fn markIncomplete(launcher: *Launcher, there: ?library.Installation, folder: []const u8, made: bool, engine_id: ?[]const u8) ![]const u8 {
+    fn markIncomplete(launcher: *Launcher, there: ?library.Installation, folder: []const u8, made: bool, engine_id: ?[]const u8, pinned: ?engines.Version) ![]const u8 {
         if (there) |known| {
             try launcher.library.select(known.id);
             // A folder that was there keeps what is known of who made it.
             if (made) try launcher.library.relocate(known.id, folder, true);
-            try launcher.library.setEngine(known.id, engine_id);
+            if (pinned) |version| try launcher.library.pin(known.id, version) else try launcher.library.setEngine(known.id, engine_id);
             try launcher.library.setIncomplete(known.id, true);
-        } else try launcher.library.add(.{ .game = launcher.game, .folder = folder, .made = made, .engine = engine_id, .incomplete = true });
+        } else try launcher.library.add(.{ .game = launcher.game, .folder = folder, .made = made, .engine = engine_id, .pinned = pinned, .incomplete = true });
         try launcher.settings.save(launcher.io);
         return launcher.installation().?.id;
     }
@@ -2052,6 +2171,7 @@ pub const Launcher = struct {
     fn unmark(launcher: *Launcher, shown: ?library.Installation, there: ?library.Installation) void {
         if (there) |known| {
             launcher.library.setIncomplete(known.id, known.incomplete) catch {};
+            if (known.pinned) |version| launcher.library.pin(known.id, version) catch {} else launcher.library.setEngine(known.id, known.engine) catch {};
         } else if (launcher.installation()) |added| {
             if (added.incomplete and (shown == null or !std.mem.eql(u8, shown.?.id, added.id))) launcher.library.remove(added.id) catch {};
         }
@@ -2069,6 +2189,7 @@ pub const Launcher = struct {
         try launcher.library.setCondition(installing.id, .writable);
         // The next install starts from nothing.
         launcher.discs.reset();
+        launcher.install_version = null;
         launcher.destination = null;
         try launcher.shownChanged();
         try launcher.keep();
@@ -2087,6 +2208,7 @@ pub const Launcher = struct {
                     .made = true,
                     .engine = original.engine,
                     .options = original.options,
+                    .pinned = original.pinned,
                 }) catch |err| return launcher.report(.{ .not_kept = err });
             },
         }
@@ -2114,7 +2236,11 @@ pub const Launcher = struct {
     /// Uses the engine that the player picked. The one on its way would take its place, so it stops.
     fn chose(launcher: *Launcher, kind: engines.Kind, program: []const u8, version: engines.Version) Allocator.Error!void {
         const shown = if (launcher.installation()) |installed| installed.id else null;
-        launcher.useEngine(kind, program, version, shown) catch |err| return launcher.report(.{ .not_kept = err });
+        const stays = if (launcher.pinnedVersion()) |pinned| kind == .managed and pinned.order(version) == .eq else false;
+        // The version the installation stays on is back, and nothing else changes.
+        if (stays) {
+            _ = launcher.engines.add(launcher.game.engine, kind, program, version) catch |err| return launcher.report(.{ .not_kept = err });
+        } else launcher.useEngine(kind, program, version, shown) catch |err| return launcher.report(.{ .not_kept = err });
         launcher.cancelDownload();
         launcher.beside = null;
         // A download may have failed meanwhile, which doesn't matter any more.
@@ -2125,6 +2251,13 @@ pub const Launcher = struct {
     /// Adds the engine at `path` to the list, and puts it in use for the installation `id`.
     fn useEngine(launcher: *Launcher, kind: engines.Kind, path: []const u8, version: engines.Version, id: ?[]const u8) !void {
         try launcher.putInUse(try launcher.engines.add(launcher.game.engine, kind, path, version), id);
+    }
+
+    /// The installation `id`, or null when it stays on its version: what is for those that follow the
+    /// version in use leaves it alone.
+    fn unlessPinned(launcher: *const Launcher, id: ?[]const u8) ?[]const u8 {
+        const installed = launcher.library.find(id orelse return null) orelse return id;
+        return if (installed.pinned == null) id else null;
     }
 
     /// Makes `installed` the engine of the installation `id` and of new ones. A managed one becomes
@@ -5163,4 +5296,357 @@ test "the engine lists something for the game shown, and its program stays until
     try fixture.settle();
     try testing.expectEqual(null, launcher.listing);
     try testing.expect(launcher.canPlay());
+}
+
+/// Checks that the installation shown stays on `version`, which plays it.
+fn expectPinned(fixture: *Fixture, version: []const u8) !void {
+    try testing.expectFmt(version, "{f}", .{(fixture.launcher.installation().?.pinned orelse return error.TestExpectedPin)});
+    try fixture.expectEngine(version);
+}
+
+test "an installation stays on its version, while the others are updated and go back" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try fixture.updateThrough(&network, &.{"1.1.0"});
+    const first = try arena.dupe(u8, launcher.installation().?.id);
+    try testing.expectEqual(null, launcher.installation().?.pinned);
+    try launcher.stayOn(try .parse("1.1.0"));
+    try expectPinned(fixture, "1.1.0");
+    // It is for that one alone.
+    try launcher.pickFolder(try fixture.makeGame("second"));
+    try fixture.settle();
+    const second = try arena.dupe(u8, launcher.installation().?.id);
+    try testing.expectEqual(null, launcher.installation().?.pinned);
+    try launcher.select(first);
+    try launcher.settings.save(testing.io);
+
+    // The update is asked for on the screen of the one that stays, or comes by itself.
+    for ([_][]const u8{ "1.2.0", "1.3.0" }) |version| {
+        _ = try network.publish(.{ .version = version });
+        if (std.mem.eql(u8, version, "1.3.0")) {
+            try launcher.settings.file.set("Launcher", Preferences.key.automatic_updates, "yes");
+            try launcher.settings.save(testing.io);
+            try fixture.restartOn(&network);
+        } else {
+            try fixture.restartOn(&network);
+            try fixture.expectOffer(version, .update);
+            try testing.expectFmt("1.1.0", "{f}", .{launcher.offer().?.current});
+            try launcher.updateEngine();
+            try testing.expect(launcher.getting != null);
+        }
+        try fixture.settle();
+        try testing.expectEqual(null, launcher.notice);
+        if (!std.mem.eql(u8, launcher.installation().?.id, first)) try launcher.select(first);
+        try expectPinned(fixture, "1.1.0");
+        try testing.expect(launcher.canPlay());
+        try testing.expectFmt(version, "{f}", .{launcher.engineOf(launcher.library.find(second)).?.version});
+        try testing.expectEqual(null, launcher.offer());
+    }
+    // Two older versions are more than the player keeps, but one plays an installation.
+    try fixture.expectManaged(&.{ "1.1.0", "1.2.0", "1.3.0" });
+    try testing.expectFmt("1.1.0", "{f}", .{launcher.sheet().?.version.?});
+
+    try testing.expectFmt("1.2.0", "{f}", .{launcher.versionBefore().?.version});
+    try launcher.goBack();
+    try expectPinned(fixture, "1.1.0");
+    try testing.expectFmt("1.2.0", "{f}", .{launcher.engineOf(launcher.library.find(second)).?.version});
+    // The versions screen changes the version of the others too.
+    try testing.expect(launcher.canUse(launcher.engines.find(try fixture.idOf("1.3.0")).?));
+    try launcher.useVersion(try fixture.idOf("1.3.0"));
+    try expectPinned(fixture, "1.1.0");
+    try testing.expectFmt("1.3.0", "{f}", .{launcher.engineOf(launcher.library.find(second)).?.version});
+    try testing.expect(!launcher.canUse(launcher.engines.find(try fixture.idOf("1.3.0")).?));
+
+    // It is told apart from going back: following again is the installation's own.
+    try fixture.restart();
+    try expectPinned(fixture, "1.1.0");
+    try launcher.manageEngine();
+    try testing.expectEqual(null, launcher.installation().?.pinned);
+    try fixture.expectEngine("1.3.0");
+    try testing.expectFmt("1.3.0", "{f}", .{launcher.sheet().?.version.?});
+}
+
+test "a new installation follows updates when the one shown stays on its version" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    try launcher.stayOn(try .parse("1.1.0"));
+    try prepareInstall(fixture, &.{"whole"});
+    try launcher.install();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(2, launcher.library.items.items.len);
+    try testing.expectEqual(null, launcher.installation().?.pinned);
+    try fixture.expectEngine("1.2.0");
+}
+
+test "a version that an installation stays on is removed only once confirmed, and can be had again" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    try launcher.stayOn(try .parse("1.1.0"));
+    const old = try arena.dupe(u8, try fixture.idOf("1.1.0"));
+    try testing.expect(launcher.isInUse(old) and !launcher.isFollowed(old));
+    try testing.expectEqual(1, (try launcher.stayingOn(arena, old)).len);
+    try testing.expect(!launcher.isFollowed(try fixture.idOf("1.2.0")));
+    try launcher.removeEngine(old, false);
+    try testing.expectEqual(null, launcher.removing);
+    try launcher.removeEngine(old, true);
+    try fixture.settle();
+    try fixture.expectManaged(&.{"1.2.0"});
+
+    // Neither another version nor a download takes its place by itself.
+    try fixture.restartOn(&network);
+    try testing.expectEqual(null, launcher.engine());
+    try fixture.expectState(.no_version);
+    try testing.expect(!launcher.canPlay());
+    try testing.expectFmt("1.1.0", "{f}", .{launcher.state().?.no_version});
+    try testing.expectEqual(null, launcher.notice);
+
+    try testing.expect(launcher.canDownload());
+    try launcher.download();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try expectPinned(fixture, "1.1.0");
+    try testing.expect(launcher.canPlay());
+    try fixture.expectManaged(&.{ "1.1.0", "1.2.0" });
+    try testing.expectFmt("1.2.0", "{f}", .{launcher.engines.inUse(&stand_in.engine).?.version});
+
+    // Its files went away behind the launcher's back.
+    try Io.Dir.cwd().deleteTree(testing.io, std.fs.path.dirname(launcher.engine().?.program).?);
+    try fixture.restartOn(&network);
+    try fixture.expectState(.no_version);
+    try launcher.download();
+    try fixture.settle();
+    try testing.expect(launcher.canPlay());
+    try expectPinned(fixture, "1.1.0");
+
+    try launcher.removeEngine(try fixture.idOf("1.1.0"), true);
+    try fixture.settle();
+    // The release was taken back: following updates is what is left.
+    try network.put(try @import("releases.zig").addressOf(arena, &stand_in.engine, try .parse("1.1.0")), .{ .fails = error.NotFound });
+    try launcher.download();
+    try fixture.settle();
+    try fixture.expectNotice(.release_gone);
+    try fixture.expectState(.no_version);
+    try launcher.manageEngine();
+    try fixture.expectEngine("1.2.0");
+    try testing.expect(launcher.canPlay());
+}
+
+test "an archive of the version an installation stays on brings it back, and another one ends the stay" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    try launcher.stayOn(try .parse("1.1.0"));
+    try launcher.removeEngine(try fixture.idOf("1.1.0"), true);
+    try fixture.settle();
+    try launcher.pickEngine(try fixture.makeArchive("old.zip", .{ .version = "1.1.0" }));
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try expectPinned(fixture, "1.1.0");
+    try testing.expectFmt("1.2.0", "{f}", .{launcher.engines.inUse(&stand_in.engine).?.version});
+
+    try launcher.pickEngine(try fixture.makeArchive("new.zip", .{ .version = "1.3.0" }));
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.installation().?.pinned);
+    try fixture.expectEngine("1.3.0");
+
+    // So does the player's own copy.
+    try launcher.stayOn(try .parse("1.2.0"));
+    try testing.expectEqual(0, (try launcher.otherEngines(fixture.program.arena())).len);
+    try launcher.pickEngine(fixture.program.path);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.installation().?.pinned);
+    try testing.expectEqual(engines.Kind.external, launcher.engine().?.kind);
+    try launcher.stayOn(try .parse("1.2.0"));
+    try expectPinned(fixture, "1.2.0");
+    try testing.expectEqual(null, launcher.installation().?.engine);
+    try testing.expectEqual(1, (try launcher.otherEngines(fixture.program.arena())).len);
+}
+
+test "a duplicate stays on the version of its original" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    try launcher.stayOn(try .parse("1.1.0"));
+    try launcher.duplicate(fixture.program.folder);
+    try fixture.settle();
+    try testing.expectEqual(2, launcher.library.items.items.len);
+    try fixture.restart();
+    for (launcher.library.items.items) |installed| try testing.expectFmt("1.1.0", "{f}", .{installed.pinned.?});
+    // Each then goes its own way.
+    try launcher.manageEngine();
+    try testing.expectEqual(1, (try launcher.stayingOn(fixture.program.arena(), try fixture.idOf("1.1.0"))).len);
+}
+
+test "an install uses the version the player chose, and the installation stays on it" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    const versions = try launcher.keptVersions(arena);
+    try testing.expectEqual(2, versions.len);
+    try testing.expectFmt("1.2.0", "{f}", .{versions[0].version});
+    try prepareInstall(fixture, &.{"whole"});
+    try launcher.installWith(try .parse("1.1.0"));
+    try testing.expectFmt("1.1.0", "{f}", .{launcher.installer().?.version});
+    try launcher.install();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try expectPinned(fixture, "1.1.0");
+    const log = try Io.Dir.cwd().readFileAlloc(testing.io, launcher.installing.?.flow.log.?, arena, .unlimited);
+    try testing.expect(std.mem.find(u8, log, "Stand-in Engine 1.1.0\n") != null);
+    // The next install starts without it.
+    try testing.expectEqual(null, launcher.install_version);
+    try testing.expectFmt("1.2.0", "{f}", .{launcher.installer().?.version});
+}
+
+test "an install started again keeps the installation on its version" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    defer stand_in.script = .{};
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    try prepareInstall(fixture, &.{"whole"});
+    try launcher.installWith(try .parse("1.1.0"));
+    stand_in.script = .{ .acts = &.{.make_game}, .outcome = .{ .failed = .{ .why = .full } } };
+    try launcher.install();
+    try fixture.settle();
+    try fixture.expectNotice(.install_failed);
+    try expectPinned(fixture, "1.1.0");
+    // The choice isn't kept, and the installation is.
+    try fixture.restart();
+    stand_in.script = .{};
+    try testing.expectEqual(null, launcher.install_version);
+    try prepareInstall(fixture, &.{"whole"});
+    try launcher.pickDestination(launcher.installation().?.folder);
+    try fixture.settle();
+    try launcher.install();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(1, launcher.library.items.items.len);
+    try expectPinned(fixture, "1.1.0");
+    try fixture.expectState(.ready);
+}
+
+test "an update while an install is prepared keeps the version chosen for it" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    _ = try network.publish(.{ .version = "1.3.0" });
+    try fixture.restartOn(&network);
+    try launcher.installWith(try .parse("1.1.0"));
+    try launcher.updateEngine();
+    try fixture.settle();
+    try fixture.expectManaged(&.{ "1.1.0", "1.2.0", "1.3.0" });
+    // One that is removed all the same isn't chosen any more.
+    try launcher.removeEngine(try fixture.idOf("1.1.0"), false);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.install_version);
+    try testing.expectFmt("1.3.0", "{f}", .{launcher.installer().?.version});
+}
+
+test "an installation stays as it is while its game runs" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    const folder = std.fs.path.dirname(launcher.engine().?.program).?;
+    const hold = try std.fs.path.join(fixture.program.arena(), &.{ folder, "hold" });
+    try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = hold, .data = "" });
+    try launcher.play();
+    try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
+    try launcher.stayOn(try .parse("1.1.0"));
+    try testing.expectEqual(null, launcher.installation().?.pinned);
+    try Io.Dir.cwd().deleteFile(testing.io, hold);
+    try fixture.settle();
+    // A version that isn't there can't be chosen.
+    try launcher.stayOn(try .parse("1.5.0"));
+    try testing.expectEqual(null, launcher.installation().?.pinned);
+    try launcher.stayOn(try .parse("1.1.0"));
+    try expectPinned(fixture, "1.1.0");
+}
+
+test "the version an installation stays on is the one that starts and lists, and can't be removed meanwhile" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    const game = try fixture.makeGame("game");
+    try launcher.pickFolder(game);
+    try fixture.settle();
+    try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
+    try launcher.stayOn(try .parse("1.1.0"));
+    try launcher.setLaunchOption(&stand_in.quick, .{ .toggle = true });
+    try fixture.settle();
+    const id = try arena.dupe(u8, launcher.engine().?.id);
+    var folder = try Io.Dir.cwd().openDir(testing.io, std.fs.path.dirname(launcher.engine().?.program).?, .{});
+    defer folder.close(testing.io);
+
+    for ([_]enum { lists, plays }{ .lists, .plays }) |what| {
+        try folder.writeFile(testing.io, .{ .sub_path = "hold", .data = "" });
+        const given = switch (what) {
+            .lists => try std.fmt.allocPrint(arena, "list\n{s}\n", .{game}),
+            .plays => try std.fmt.allocPrint(arena, "--play\n{s}\nquick\nyes\n", .{game}),
+        };
+        switch (what) {
+            .lists => try launcher.startListing(&stand_in.game.listings[0]),
+            .plays => try launcher.play(),
+        }
+        for (0..2000) |_| {
+            const last = folder.readFileAlloc(testing.io, "arguments.txt", arena, .unlimited) catch "";
+            if (std.mem.eql(u8, last, given)) break;
+            try testing.io.sleep(.fromMilliseconds(5), .awake);
+        } else return error.TestTimedOut;
+        try testing.expect(!launcher.canUse(launcher.engines.find(try fixture.idOf("1.2.0")).?));
+        try launcher.removeEngine(id, true);
+        try testing.expectEqual(null, launcher.removing);
+        try launcher.manageEngine();
+        try expectPinned(fixture, "1.1.0");
+        try folder.deleteFile(testing.io, "hold");
+        try fixture.settle();
+    }
+    try fixture.expectManaged(&.{ "1.1.0", "1.2.0" });
 }

@@ -1,10 +1,11 @@
-//! The options of the next install, as the game's description lists them.
+//! The options of the next install, as the game's description lists them, and the version of the engine.
 
 const strings = @import("../core/strings.zig");
 const form = @import("../ui/form.zig");
 const gui = @import("../ui/gui.zig");
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const pin = @import("pin.zig");
 const View = @import("view.zig").View;
 
 pub const Options = struct {
@@ -37,9 +38,16 @@ pub const Options = struct {
 
     fn drawOptions(screen: *Options, view: *View) void {
         const options = &view.launcher.discs.options;
-        const rows = gui.frameArena().alloc(form.Row, options.list.len) catch @panic("out of memory");
-        for (rows, options.list, options.values) |*row, *option, value| row.* = .{ .field = &option.field, .value = value };
+        const all = gui.frameArena().alloc(form.Row, options.list.len + 1) catch @panic("out of memory");
+        const version = pin.row(view.launcher, .next_install, view.launcher.game.engine.name);
+        if (version) |row| all[options.list.len] = row;
+        const rows = all[0 .. options.list.len + @intFromBool(version != null)];
+        for (rows[0..options.list.len], options.list, options.values) |*row, *option, value| row.* = .{ .field = &option.field, .value = value };
         const event = screen.form.draw(rows) orelse return;
+        if (event.row == options.list.len) {
+            view.install_with = pin.chosen(event.what.changed.choice);
+            return;
+        }
         switch (event.what) {
             .changed => |value| view.set_option = .{ .index = event.row, .value = value },
             .pick => |kind| view.pick = .{

@@ -41,6 +41,14 @@ pub const Versions = struct {
         {
             page.open(.content);
             defer page.close();
+            if (launcher.pinnedVersion()) |version| {
+                widgets.text(gui.fill(strings.versions.others, .{
+                    .installation = launcher.installation().?.name,
+                    .engine = engine.name,
+                    .version = gui.print("{f}", .{version}),
+                }));
+                widgets.gap();
+            }
             screen.drawList(view);
         }
         if (launcher.getting) |getting| {
@@ -61,14 +69,13 @@ pub const Versions = struct {
         for (launcher.engines.items.items) |installed| {
             if (installed.engine != launcher.game.engine) continue;
             any = true;
-            const playing = if (launcher.engine()) |engine| std.mem.eql(u8, engine.id, installed.id) else false;
             switch (widgets.row(.{
                 .id = installed.id,
                 .label = gui.fill(strings.common.version, .{ .version = gui.print("{f}", .{installed.version}) }),
-                .mark = if (launcher.isInUse(installed.id)) strings.versions.in_use else null,
-                .detail = detail(installed),
+                .mark = mark(launcher, installed),
+                .detail = detail(installed) orelse staying(launcher, installed),
                 .buttons = &.{
-                    .{ .words = strings.versions.use, .enabled = !playing and installed.isUsable() and launcher.canChangeEngines() },
+                    .{ .words = strings.versions.use, .enabled = launcher.canUse(installed) },
                     .{
                         .words = if (installed.kind == .external) strings.versions.forget else strings.versions.remove,
                         .enabled = launcher.canChangeEngines() and screen.removing == null,
@@ -86,6 +93,28 @@ pub const Versions = struct {
         if (!any) widgets.text(strings.versions.none);
     }
 
+    /// What sets an engine apart: the installations that follow play with it.
+    fn mark(launcher: *const Launcher, installed: engines.Installed) ?[]const u8 {
+        if (launcher.isFollowed(installed.id)) return strings.versions.in_use;
+        if (launcher.pinnedVersion() == null) return null;
+        const used = launcher.engines.inUse(installed.engine) orelse return null;
+        return if (std.mem.eql(u8, used.id, installed.id)) strings.versions.followed else null;
+    }
+
+    /// The names of the installations that stay on the version, or null.
+    fn stayingNames(launcher: *const Launcher, installed: engines.Installed) ?[]const u8 {
+        const arena = gui.frameArena();
+        const all = launcher.stayingOn(arena, installed.id) catch @panic("out of memory");
+        if (all.len == 0) return null;
+        const names = arena.alloc([]const u8, all.len) catch @panic("out of memory");
+        for (names, all) |*name, installation| name.* = installation.name;
+        return std.mem.join(arena, ", ", names) catch @panic("out of memory");
+    }
+
+    fn staying(launcher: *const Launcher, installed: engines.Installed) ?[]const u8 {
+        return gui.fill(strings.versions.stays, .{ .installations = stayingNames(launcher, installed) orelse return null });
+    }
+
     /// Why an engine can't be used, or where one of the player's is.
     fn detail(installed: engines.Installed) ?[]const u8 {
         if (installed.answer) |answer| switch (answer) {
@@ -101,13 +130,18 @@ pub const Versions = struct {
     }
 
     fn question(launcher: *const Launcher, installed: engines.Installed) []const u8 {
+        const version = gui.print("{f}", .{installed.version});
+        const names = stayingNames(launcher, installed);
+        const without = if (names) |all| gui.fill(strings.versions.confirm_stays, .{ .engine = installed.engine.name, .version = version, .installations = all }) else "";
+        if (names != null and !launcher.isFollowed(installed.id)) return without;
         const heir = launcher.heirOf(installed.id);
-        return gui.fill(if (heir == null) strings.versions.confirm_last else strings.versions.confirm, .{
+        const others = gui.fill(if (heir == null) strings.versions.confirm_last else strings.versions.confirm, .{
             .engine = installed.engine.name,
-            .version = gui.print("{f}", .{installed.version}),
+            .version = version,
             .game = launcher.game.name,
             .next = if (heir) |next| gui.print("{f}", .{next.version}) else "",
         });
+        return if (names == null) others else gui.print("{s}\n{s}", .{ others, without });
     }
 
     fn drawAnswers(screen: *Versions, view: *View, installed: engines.Installed) void {
@@ -154,7 +188,7 @@ pub const Versions = struct {
         }, .{
             .engine = launcher.game.engine.name,
             .version = gui.print("{f}", .{offer.release.version}),
-            .current = gui.print("{f}", .{launcher.engine().?.version}),
+            .current = gui.print("{f}", .{offer.current}),
         });
         if (launcher.news.failed) |err| return gui.fill(texts.check_failed, .{ .reason = strings.reason(err) });
         if (launcher.news.answered != null and launcher.engine() != null) return texts.latest;

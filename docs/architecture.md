@@ -147,6 +147,7 @@ it where there is one. Escape, or its last button, goes back to the screen that 
 | Stops the player | What they can do |
 |---|---|
 | The engine can't be downloaded, and there is none to use | Try again, or choose a file. When no release is recent enough: choose a file, or see the releases |
+| The version the installation stays on is gone, and it isn't on the computer | Choose a file, or follow updates again |
 | The install failed | Try again |
 | The game ended with an error | Play again |
 | The game's program can't be started | Choose the engine, or download it |
@@ -180,7 +181,7 @@ Before any was played, or once that one is off the list, it shows the one shown 
 
 The home screen shows the installation and its Play button. "Change" opens the list
 (`src/screens/library.zig`), which gives each installation's name, folder and state. Under the one
-selected are its buttons: rename it, duplicate it, open its folder, take it off the list, and delete its
+selected are the choice of its engine's version and its buttons: rename it, duplicate it, open its folder, take it off the list, and delete its
 files where the launcher made the folder. What its state asks for,
 such as finding a folder again, is on the home screen.
 
@@ -275,15 +276,56 @@ sets up isn't used.
 ### Which engine plays
 
 `Launcher.engineOf` is the one place that says which engine plays an installation. The player may
-have chosen an external engine for it, whose id is then in its entry. Otherwise the entry names none,
-and the installation follows the version in use: one managed version for each engine, which
-`Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
-installation that follows. A version that is only added to the list doesn't become the one in use.
+have chosen an external engine for it, whose id is then in its entry, or had it stay on a version.
+Otherwise the entry names none, and the installation follows the version in use: one managed version for
+each engine, which `Engines.use` sets and `[Versions <engine>]` keeps. That is the latest one installed,
+unless the player went back. So an update, or going back, is for every installation that follows. A version that is only added to the list doesn't become the one in use.
 
 The home screen shows the engine of the installation, and under it a link to each engine that it can
 be switched to at once, from `Launcher.otherEngines`: the version in use, for an installation with an
 external engine, and the external engines that can be used. When the launcher keeps no version, the
 link of the first is `Launcher.manageEngine`, which downloads the latest.
+
+### Staying on a version
+
+An installation can stay on one version, for instance a total conversion that needs it. Its entry then
+has the version (`Installation.pinned`), and not the id of an engine, so that the version is still known
+once it is gone. The list of installations has the choice under the one selected, and the advanced
+options have it for the next install (`src/screens/pin.zig`). It is among the managed versions on this
+computer.
+
+Going back and staying are two things, and the screens keep their words apart:
+
+| | Going back | Staying on a version |
+|---|---|---|
+| Whom it is for | Every installation that follows updates | One installation |
+| Where | The versions screen, "Go back to" | The list of installations or the options of an install, "Stay on" |
+| It ends | With the next version the player asks for | With "Follow updates again" |
+| In the code | `Launcher.goBack` | `Launcher.stayOn`, and `Launcher.manageEngine` to end it |
+
+What happens to an installation that stays on a version:
+
+- **An update, going back, or "Use" on the versions screen** changes the version in use for the others,
+  even when it is asked for while this one is shown. The home screen says that a newer version is out,
+  without a button.
+- **Tidying** old versions leaves its version alone, and the one chosen for the next install.
+- **Removing its version** is confirmed first, with the names of the installations that stay on it. No
+  other version takes its place.
+- **Duplicating** it gives a copy that stays on the same version. Moving it or finding it again changes
+  nothing.
+- **An engine picked for it** by hand, a program or an archive of another version, ends the stay. An
+  archive of the same version only puts that version back.
+- **The settings and the mods** go by the version it stays on, as `Launcher.sheet` and the list of mods ask
+  `engineOf`.
+
+When its version isn't there, the installation is without an engine (`State.no_version`). Nothing is
+downloaded by itself. The player can get that version back, which `Launcher.download` asks GitHub for by
+its tag and leaves the version in use alone, or follow updates again.
+
+`Launcher.installer` gives the engine that installs: the version chosen in the options, or else the one
+that will play the new installation, which doesn't take a stay from the installation shown. An install
+that is started again in the same folder keeps the version its installation stays on. The choice is
+forgotten once an install has succeeded, as the other options are.
 
 ### An engine that comes with a game
 
@@ -353,7 +395,8 @@ for a player who went back, whatever comes out, and it tries once a start.
 ### Going back and removing
 
 After an update the launcher keeps the version in use and `OlderVersions` older ones, first of all the
-one that was in use before. It removes the others, except one that plays an installation.
+one that was in use before. It removes the others, except one that plays an installation, whether that
+one follows the version in use or stays on its own.
 
 The versions screen lists the engines on this computer. A button goes back to the version before.
 `Engines.use` then notes the version that was left, until the player has one as recent again.
@@ -635,6 +678,7 @@ line that fits:
 | Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
+| No engine, for one that stays on a version | That version isn't on the computer | Get the version back, follow updates again, choose an engine, open the folder |
 | Ready | | Play, change the settings, open the folder |
 
 `Launcher.state` is null until the job has looked at what decides it, and Play waits for that. When the
@@ -869,7 +913,7 @@ aren't applied are asked about after that ("The mods").
   to the same files, and copying what it leads to could copy anything.
 
 After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was. After
-"Duplicate", the copy is an installation of its own, with the same engine, and is the one shown. An
+"Duplicate", the copy is an installation of its own, with the same engine or staying on the same version, and with the launch options for every start. It is the one shown. An
 incomplete installation can't be duplicated.
 
 ## Deleting an installation's files
@@ -972,7 +1016,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Incomplete`: `yes` from before an install starts until it has succeeded, and `Option <id>` for each launch option that is kept |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Version` (the version it stays on, which it has in place of `Engine`), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Incomplete`: `yes` from before an install starts until it has succeeded, and `Option <id>` for each launch option that is kept |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |
