@@ -109,6 +109,7 @@ for each game.
 | `src/core/updates.zig` | Looking for a newer release, GitHub's last answer, and what a release is to the player |
 | `src/core/preferences.zig` | What the player chose for the launcher itself, and the fields its settings screen shows |
 | `src/core/own_update.zig` | The launcher's own repository, and looking for a newer version of the launcher |
+| `src/core/log.zig` | The launcher's own log: a line for each start, download, install, game and problem told. It holds the paths and reasons that those have, and nothing else of the player's. Past 256 KiB, its older half goes |
 | `src/core/store.zig` | The engines the launcher keeps: adding one from its archive, wherever the archive comes from, and removing one |
 | `src/core/archive.zig` | Unpacking a `.zip` or a `.tar.gz` |
 | `src/core/tar.zig` | Reading the entries of a tar |
@@ -1341,7 +1342,7 @@ the user (`src/platform/user_folder.zig`).
 | Name | Holds |
 |---|---|
 | `launcher.ini` | The settings |
-| `launcher.log` | The launcher's own log. Not written yet |
+| `launcher.log` | The launcher's own log, `src/core/log.zig` |
 | `launcher.lock` | Nothing. Held by the launcher while it runs |
 | `launcher.call` | Nothing. There while a second start asks for the window of the first |
 | `game.running` | Nothing. Held by the game while it runs, and there after |

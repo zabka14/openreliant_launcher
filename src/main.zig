@@ -10,7 +10,9 @@ const DataFolder = @import("core/data_folder.zig").DataFolder;
 const Http = @import("core/fetch.zig").Http;
 const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
+const Log = @import("core/log.zig").Log;
 const Settings = @import("core/settings.zig").Settings;
+const Target = @import("core/releases.zig").Target;
 const strings = @import("core/strings.zig");
 const system = @import("core/system.zig");
 const games = @import("games/registry.zig");
@@ -93,6 +95,11 @@ pub fn main(init: std.process.Init) !u8 {
     defer launcher.deinit();
     launcher.network = http.network();
     launcher.system = system.major();
+    // A picture leaves no trace.
+    var log: ?Log = if (options.screenshot != null) null else if (folder) |place| try .init(init.gpa, io, place) else null;
+    defer if (log) |*own| own.deinit();
+    launcher.log = if (log) |*own| own else null;
+    try launcher.note(strings.launcher_log.started, .{ .name = strings.launcher.name, .version = version, .system = try std.fmt.allocPrint(arena, "{f}", .{Target.host}) });
     launcher.drives.mounted = .{ .listFn = mountedDiscs };
     launcher.guarded = try guardedPlaces(arena, io);
     // A picture shows a screen, and does nothing else.

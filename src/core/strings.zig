@@ -378,6 +378,7 @@ pub const about = struct {
     pub const links = "Links";
     pub const project = "Launcher's project";
     pub const report = "Report a launcher problem";
+    pub const log = "Launcher's log";
     pub const engine_project = "{engine}'s project";
     pub const licenses = "Licenses";
     pub const license = "The license of a part of the launcher.";
@@ -776,6 +777,21 @@ pub const install_problems = struct {
 };
 
 /// The file that keeps the log of an install (`src/core/install.zig`).
+/// Lines of the launcher's own log (`src/core/log.zig`).
+pub const launcher_log = struct {
+    pub const started = "{name} {version} for {system} opens.";
+    pub const downloading = "Downloading {engine} {version}.";
+    pub const latest = "(the latest)";
+    pub const added = "{engine} {version} is in the store.";
+    pub const problem = "{text} [{id}]";
+    pub const installing = "Installing in {folder}.";
+    pub const completing = "Adding to the game in {folder}.";
+    pub const install_done = "The install succeeded.";
+    pub const install_canceled = "The install was stopped.";
+    pub const game_started = "The game starts with {engine} {version}.";
+    pub const game_ended = "The game ended.";
+};
+
 pub const install_log = struct {
     pub const heading =
         \\Install of {game}

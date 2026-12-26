@@ -45,6 +45,7 @@ const Look = looks.Look;
 const Wardrobe = looks.Wardrobe;
 const ModList = @import("mod_list.zig").ModList;
 const library = @import("library.zig");
+const Log = @import("log.zig").Log;
 const listings = @import("listing.zig");
 const launch_options = @import("launch_options.zig");
 const Pace = @import("pace.zig").Pace;
@@ -172,6 +173,8 @@ pub const Launcher = struct {
     playing: ?*launch.Launch = null,
     /// Where engines are downloaded from. The program sets it; without it nothing is downloaded.
     network: ?fetch.Network = null,
+    /// What went on, for the player to look at or to report. The program sets it.
+    log: ?*const Log = null,
     /// The version of this system. The program sets it.
     system: ?u32 = null,
     getting: ?Getting = null,
@@ -1626,6 +1629,11 @@ pub const Launcher = struct {
     fn get(launcher: *Launcher, wanted: Wanted) Allocator.Error!void {
         launcher.notice = null;
         const folder = launcher.settings.folder orelse return launcher.report(.{ .download_failed = error.NoFolder });
+        try launcher.noteEngine(strings.launcher_log.downloading, switch (wanted) {
+            .latest => null,
+            .version => |version| version,
+            .release => |release| release.version,
+        });
         const prereleases = launcher.preferences().prereleases;
         const job: *downloads.Download = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
@@ -2571,6 +2579,7 @@ pub const Launcher = struct {
                     try launcher.news.take(launcher.game.engine, .{ .release = release }, getting.prereleases);
                 },
                 .added => |added| if (!getting.job.isCanceled()) {
+                    try launcher.noteEngine(strings.launcher_log.added, added.version);
                     const shown = if (launcher.installation()) |installed| installed.id else null;
                     if (getting.version != null) {
                         if (launcher.engines.add(launcher.game.engine, .managed, added.program, added.version)) |_| try launcher.keep() else |err| try launcher.report(.{ .not_kept = err });
@@ -2670,6 +2679,7 @@ pub const Launcher = struct {
             while (playing.next()) |event| switch (event) {
                 .started => {
                     launcher.turn = .started;
+                    try launcher.noteEngine(strings.launcher_log.game_started, launcher.engine().?.version);
                     // The options for this start don't go on to the next.
                     try launcher.library.forgetStart(launcher.installation().?.id);
                     try launcher.notePlayed();
@@ -2679,6 +2689,7 @@ pub const Launcher = struct {
                 .ended => |ended| {
                     ended_now = true;
                     launcher.turn = .ended;
+                    try launcher.note(strings.launcher_log.game_ended, .{});
                     if (!ended.success()) try launcher.gameFailed(ended);
                 },
                 .unstartable => |err| {
@@ -2909,6 +2920,7 @@ pub const Launcher = struct {
             try launcher.report(.{ .no_thread = err });
             return job.destroy();
         };
+        if (command.completes) try launcher.note(strings.launcher_log.completing, .{ .folder = command.order.folder }) else try launcher.note(strings.launcher_log.installing, .{ .folder = command.order.folder });
         launcher.installing = .{ .job = job, .flow = .{ .gpa = launcher.gpa }, .id = kept, .folder = command.order.folder, .completes = command.completes, .engine = command.engine };
     }
 
@@ -3021,6 +3033,12 @@ pub const Launcher = struct {
         // One that is left is tried again at the next start.
         if (installing.noted) |id| if (!installing.left) try launcher.forgetLeftover(id);
         installing.flow.stopped();
+        switch (installing.flow.phase) {
+            .done => try launcher.note(strings.launcher_log.install_done, .{}),
+            .canceled => try launcher.note(strings.launcher_log.install_canceled, .{}),
+            // The problem was told.
+            else => {},
+        }
         // A game that is only added to isn't resumed.
         if (installing.completes) return;
         const whole = installing.flow.whole.items;
@@ -3149,6 +3167,21 @@ pub const Launcher = struct {
         launcher.notice.?.text = try std.mem.join(launcher.notice_memory.allocator(), "\n", &.{ before, launcher.notice.?.text });
     }
 
+    /// Writes a line of `strings.launcher_log` in the log.
+    pub fn note(launcher: *const Launcher, comptime text: []const u8, values: anytype) Allocator.Error!void {
+        const log = launcher.log orelse return;
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        log.add(try strings.fill(memory.allocator(), text, values));
+    }
+
+    /// The same, of the engine in `version`, or in the latest there is.
+    fn noteEngine(launcher: *const Launcher, comptime text: []const u8, version: ?engines.Version) Allocator.Error!void {
+        var buffer: [128]u8 = undefined;
+        const words = if (version) |given| std.fmt.bufPrint(&buffer, "{f}", .{given}) catch "" else strings.launcher_log.latest;
+        try launcher.note(text, .{ .engine = launcher.game.engine.name, .version = words });
+    }
+
     /// Shows a problem, in place of the last one.
     pub fn report(launcher: *Launcher, problem: Problem) Allocator.Error!void {
         launcher.notice = null;
@@ -3169,7 +3202,20 @@ pub const Launcher = struct {
                 .install_failed, .completion_failed, .translation_refused => |failure| if (failure.said) |said| try arena.dupe(u8, said) else null,
                 else => null,
             },
+            // The others that have one get it after this.
+            .log = switch (problem) {
+                .download_failed, .digest_wrong, .release_unready, .no_release, .release_gone, .release_too_old => if (launcher.log) |log| try arena.dupe(u8, log.path) else null,
+                else => null,
+            },
         };
+        try launcher.note(strings.launcher_log.problem, .{
+            .text = launcher.notice.?.text,
+            .id = switch (problem) {
+                // The words may be the same for several.
+                .download_failed => |err| @errorName(err),
+                else => @tagName(problem),
+            },
+        });
     }
 
     /// The player has read the last problem.
@@ -3936,6 +3982,35 @@ test "a system too old for the engine is told, and nothing is downloaded for it 
         try fixture.settle();
         try testing.expectEqual(needed == null, launcher.engine() != null);
     }
+}
+
+test "the launcher's log tells what went on, and a download that fails has it to open" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    var log: Log = try .init(testing.allocator, testing.io, launcher.settings.folder.?);
+    defer log.deinit();
+    launcher.log = &log;
+    launcher.network = network.network();
+    const files = try network.publish(.{});
+    const archive = network.answers.get(files.archive).?;
+    try network.put(files.archive, .{ .fails = error.Interrupted });
+    try launcher.download();
+    try fixture.settle();
+    try fixture.expectNotice(.download_failed);
+    try testing.expectEqualStrings(log.path, launcher.notice.?.log.?);
+    try network.put(files.archive, archive);
+    try launcher.download();
+    try fixture.settle();
+    const text = try Io.Dir.cwd().readFileAlloc(testing.io, log.path, fixture.program.arena(), .unlimited);
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    for ([_][]const u8{ "Downloading Stand-in Engine (the latest).", "[Interrupted]", "Downloading Stand-in Engine 1.1.0.", "Stand-in Engine 1.1.0 is in the store." }) |expected| {
+        try testing.expect(std.mem.endsWith(u8, lines.next().?, expected));
+    }
+    try testing.expectEqual(null, lines.next());
+    launcher.log = null;
 }
 
 test "pre-releases are looked for as soon as the player wants them" {

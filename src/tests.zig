@@ -71,6 +71,7 @@ test {
     _ = @import("core/preferences.zig");
     _ = @import("core/updates.zig");
     _ = @import("core/library.zig");
+    _ = @import("core/log.zig");
     _ = @import("core/mark.zig");
     _ = @import("core/system.zig");
     _ = @import("core/launch.zig");
