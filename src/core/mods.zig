@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const disk = @import("disk.zig");
 const digestOf = @import("download.zig").digestOf;
 const hog = @import("hog.zig");
 const Job = @import("job.zig").Job;
@@ -269,7 +270,7 @@ const Reader = struct {
             const of = withoutEnd(file, reader.description.checksum_extension).?;
             if (std.ascii.eqlIgnoreCase(of, mod.name)) break file;
         } else return;
-        const text = reader.folder.readFileAlloc(reader.io, own, reader.scratch.allocator(), .limited(max_checksum_file)) catch |err| switch (err) {
+        const text = disk.readFile(reader.io, reader.folder, own, reader.scratch.allocator(), .limited(max_checksum_file)) catch |err| switch (err) {
             error.Canceled, error.OutOfMemory => |other| return other,
             else => {
                 mod.checksum = .{ .unreadable = err };
@@ -338,7 +339,7 @@ const Content = union(enum) {
                 const spelling = for (folder.names) |own| {
                     if (std.ascii.eqlIgnoreCase(own, wanted)) break own;
                 } else return null;
-                const stored = folder.dir.readFileAlloc(folder.io, spelling, arena, .limited(most + 1)) catch |err| return switch (err) {
+                const stored = disk.readFile(folder.io, folder.dir, spelling, arena, .limited(most + 1)) catch |err| return switch (err) {
                     error.StreamTooLong => error.TooLarge,
                     else => |other| other,
                 };

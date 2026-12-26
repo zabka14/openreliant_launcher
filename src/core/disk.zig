@@ -6,6 +6,21 @@ const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+/// What the file `path` of `folder` holds, as `readFileAlloc` gives it. That one asks for the file's size
+/// and ignores every error of the answer, a cancel too, which the system tells only once: the job then
+/// goes on. Every job reads whole files with this.
+pub fn readFile(io: Io, folder: Io.Dir, path: []const u8, gpa: Allocator, limit: Io.Limit) Io.Dir.ReadFileAllocError![]u8 {
+    var file = try folder.openFile(io, path, .{ .allow_directory = builtin.os.tag != .windows });
+    defer file.close(io);
+    var reader = file.reader(io, &.{});
+    // The reader keeps the size.
+    _ = reader.getSize() catch |err| if (err == error.Canceled) return error.Canceled;
+    return reader.interface.allocRemaining(gpa, limit) catch |err| switch (err) {
+        error.ReadFailed => reader.err.?,
+        else => |other| other,
+    };
+}
+
 /// The bytes the user can still write on the disk that holds the folder `path`, or null when the
 /// system doesn't say. `path` must exist.
 pub fn free(gpa: Allocator, path: []const u8) Allocator.Error!?u64 {
@@ -246,6 +261,33 @@ test free {
     const room = (try free(gpa, ".")).?;
     try std.testing.expect(room > 0 and room < 1 << 60);
     try std.testing.expectEqual(null, try free(gpa, "no-such-folder"));
+}
+
+test "reading a file never loses a cancel" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "file", .data = "text" });
+    const Reading = struct {
+        started: std.atomic.Value(bool) = .init(false),
+
+        /// Returns whether the cancel came.
+        fn run(reading: *@This(), folder: Io.Dir) bool {
+            const began: Io.Timestamp = .now(std.testing.io, .awake);
+            while (began.untilNow(std.testing.io, .awake).toSeconds() < 5) {
+                reading.started.store(true, .release);
+                const text = readFile(std.testing.io, folder, "file", std.testing.allocator, .limited(100)) catch |err| return err == error.Canceled;
+                std.testing.allocator.free(text);
+            }
+            return false;
+        }
+    };
+    for (0..50) |_| {
+        var reading: Reading = .{};
+        var running = try io.concurrent(Reading.run, .{ &reading, tmp.dir });
+        while (!reading.started.load(.acquire)) try std.Thread.yield();
+        try std.testing.expect(running.cancel(io));
+    }
 }
 
 test moveNew {

@@ -254,7 +254,7 @@ fn firstOther(arena: Allocator, io: Io, from: ?[]const u8, place: []const u8) !?
     try known.put(arena, list_name, {});
     for ([_]?[]const u8{ place, from }) |listed| {
         const file = try std.fs.path.join(arena, &.{ listed orelse continue, list_name });
-        const text = cwd.readFileAlloc(io, file, arena, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
+        const text = disk.readFile(io, cwd, file, arena, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
             // Without a list, nothing says that a file is the engine's.
             error.FileNotFound => continue,
             else => return err,
