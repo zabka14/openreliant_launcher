@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const contract = @import("../core/game.zig");
+const description = @import("description.zig");
 const process = @import("../core/process.zig");
 const stand_in = @import("../core/stand_in.zig");
 
@@ -16,10 +17,6 @@ const tool = "sltool";
 /// The tool reads the disc's folders and none of its files, so it takes a moment, even when the image
 /// is on a slow disk that has to wake up first.
 const limits: process.Limits = .{ .time = .fromSeconds(60), .output = 16 * 1024 * 1024 };
-
-/// The files that only describe a disc, by their extensions: some hold nothing that tells them from
-/// any other file. Turning them into the image they are for starts at `readImage`.
-const descriptions = [_][]const u8{ ".cue", ".ccd", ".sub", ".mds" };
 
 pub const Disc = union(enum) {
     image: []const File,
@@ -94,22 +91,32 @@ pub fn readImage(arena: Allocator, io: Io, path: []const u8, engine: ?[]const u8
     if (result.term.success()) return .{ .files = try parse(arena, result.stdout) };
 
     const why = errorIn(result.stderr);
-    const Known = enum { NotADiscImage, NotIso9660, NoDataTrack };
-    return .{
-        .not = .{
-            .nothing = switch (std.meta.stringToEnum(Known, why) orelse return .{ .not = .{ .nothing = .{ .damaged = why } } }) {
-                // The second is a file whose size alone could be an image's.
-                .NotADiscImage, .NotIso9660 => if (isDescription(path)) .description else .not_image,
-                // A disc of music.
-                .NoDataTrack => .other_disc,
+    const nothing: contract.Nothing = nothing: {
+        const known = std.meta.stringToEnum(enum { NotADiscImage, NotIso9660, NoDataTrack }, why) orelse break :nothing .{ .damaged = why };
+        switch (known) {
+            // The second is a file whose size alone could be an image's.
+            .NotADiscImage, .NotIso9660 => {
+                const kind = description.Kind.of(path) orelse break :nothing .not_image;
+                break :nothing .{ .description = try imageOf(arena, io, path, kind, program) };
             },
-        },
+            // A disc of music.
+            .NoDataTrack => break :nothing .other_disc,
+        }
     };
+    return .{ .not = .{ .nothing = nothing } };
 }
 
-fn isDescription(path: []const u8) bool {
-    for (descriptions) |extension| if (std.ascii.eqlIgnoreCase(std.fs.path.extension(path), extension)) return true;
-    return false;
+/// The image that the description at `path` is for. The tool reads some of those that a `.mds` comes
+/// with and not others, so such an image has to be one that it reads.
+fn imageOf(arena: Allocator, io: Io, path: []const u8, kind: description.Kind, engine: []const u8) contract.InspectError!contract.Description {
+    const found = try description.imageOf(arena, io, path, kind);
+    switch (kind) {
+        .cue, .ccd, .sub => return found,
+        .mds => switch (found) {
+            .image => |image| return if (try readImage(arena, io, image, engine) == .files) found else .none,
+            .missing, .none => return .none,
+        },
+    }
 }
 
 /// The name of the error that ended the tool, from its standard error.
@@ -193,6 +200,13 @@ test "what the tool can't list is said for what it is" {
         try testing.expectEqual(expected, std.meta.activeTag(answer.not.nothing));
         try testing.expectEqualStrings(try std.fmt.allocPrint(arena, "cd\nls\n{s}\n", .{path}), try program.arguments());
     }
+
+    // The image that an .mds comes with is tried, and the player is asked for one that can be read.
+    try program.reply("play", .{ .stderr = "error: NotADiscImage\n", .exit = 1 });
+    for ([_][]const u8{ "disc.mds", "disc.mdf" }) |name| try program.tmp.dir.writeFile(testing.io, .{ .sub_path = name, .data = "made up" });
+    const alcohol = try std.fs.path.join(arena, &.{ program.folder, "disc.mds" });
+    try testing.expect((try readImage(arena, testing.io, alcohol, engine)).not.nothing.description == .none);
+    try testing.expect(std.mem.endsWith(u8, try program.arguments(), "disc.mdf\n"));
 
     const path = try std.fs.path.join(arena, &.{ program.folder, "notes.txt" });
     try testing.expectEqual(.no_engine, std.meta.activeTag((try readImage(arena, testing.io, path, null)).not.nothing));

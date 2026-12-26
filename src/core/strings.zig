@@ -41,6 +41,8 @@ pub const common = struct {
     pub const back = "Back";
     pub const version = "Version {version}";
     pub const none = "None";
+    pub const on = "On";
+    pub const off = "Off";
 };
 
 /// The home screen, `src/screens/home.zig`.
@@ -60,11 +62,48 @@ pub const home = struct {
     pub const canceling = "Canceling...";
     pub const copying = "Copying {game} to {folder}.";
     pub const stopping = "Stopping the copy...";
+    pub const deleting = "Deleting {folder}.";
     pub const progress = "{done} of {total}";
     pub const show_install = "Show install";
     /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
+};
+
+/// A newer version of the engine, next to Play (`src/core/updates.zig`).
+pub const update = struct {
+    pub const available = "{engine} {version} is available";
+    pub const left = "You went back to {engine} {current}. {version} is still available.";
+    pub const external = "{engine} {version} is available. The launcher doesn't update the copy you chose.";
+    pub const install = "Update to {version}";
+    pub const install_left = "Use {version} again";
+    pub const page = "Release page";
+};
+
+/// The screen of the engine's versions, `src/screens/versions.zig`.
+pub const versions = struct {
+    pub const open = "Versions";
+    pub const title = "{engine} versions";
+    pub const about = "The versions on this computer. Games are played with the one in use.";
+    pub const none = "No version is on this computer yet.";
+    pub const in_use = "In use";
+    pub const external = "Your own copy: {file}";
+    pub const too_old = "Too old for this launcher";
+    pub const unusable = "Can't be started: {reason}";
+    pub const stranger = "Isn't {engine} any more";
+    pub const use = "Use";
+    pub const remove = "Remove";
+    pub const forget = "Remove from list";
+    pub const go_back = "Go back to {version}";
+    pub const check = "Check for updates";
+    pub const checking = "Looking for a newer version...";
+    pub const check_failed = "Newer versions can't be looked for: {reason}.";
+    pub const latest = "No newer version is out.";
+    pub const removing = "Removing...";
+    pub const confirm = "{engine} {version} is in use. Without it, {game} is played with version {next}.";
+    pub const confirm_last = "{engine} {version} is in use. Without it, {game} can't be played until you get another version.";
+    pub const remove_anyway = "Remove anyway";
+    pub const keep = "Keep it";
 };
 
 /// The screen that installs from disc images, `src/screens/install.zig`, and what the launcher says of
@@ -97,6 +136,7 @@ pub const install = struct {
     pub const no_tool = "The launcher reads discs with {program}, which can't be started: {reason}. Choose {engine} again.";
     pub const not_image = "This file isn't a disc image. Choose the .bin, .img, .iso or .nrg file of the disc.";
     pub const description = "This file only describes the disc. Choose the data file beside it, such as a .bin or .img file.";
+    pub const no_data = "This file only describes the disc, and the data file it needs isn't beside it: {file}. Put it there, or choose the disc image itself.";
     pub const other_disc = "This isn't a {game} disc. Choose another image.";
     pub const damaged = "This disc image is damaged or incomplete: {reason}. Copy it or make it again.";
 };
@@ -131,11 +171,13 @@ pub const installing = struct {
     pub const show_steps = "Show steps";
 };
 
-/// The question before the launcher closes, `src/screens/closing.zig`.
+/// The question before the launcher closes, in `src/screens/confirm.zig`.
 pub const closing = struct {
     pub const title = "Close the launcher?";
     pub const install = "{game} is being installed. Closing stops the install, and the game can't be played until it is installed again.";
     pub const copy = "{game} is being copied. Closing stops the copy, and removes what was copied.";
+    pub const delete = "The files of {game} are being deleted. Closing stops that halfway: the files already deleted are gone, and the game can't be played.";
+    pub const archive = "{engine} is being added. Closing stops that, and the archive has to be chosen again.";
     pub const download = "{engine} is being downloaded. Closing stops the download, which starts again from the beginning the next time.";
     pub const stay = "Keep it open";
     pub const close = "Close";
@@ -147,6 +189,17 @@ pub const settings = struct {
     pub const about = "Saved as you change them, for {game} in {folder}.";
     pub const playing = "{game} is running, and saves its settings as it ends. Change them after that.";
     pub const no_game = "Choose the folder {game} is installed in first.";
+    pub const reset = "Reset";
+    pub const reset_to = "Reset to {value}";
+    pub const reset_all = "Reset all";
+    pub const ask_reset = "Put every setting on these pages back to its default? Keys, controllers, mods and what the launcher doesn't know stay.";
+    /// Under a setting: what the file has that the setting doesn't offer.
+    pub const ignored = "The file says {value}, which the game leaves out.";
+    pub const past = "The file says {value}, which isn't offered here.";
+    pub const needs = "Needs {what}.";
+    pub const no_hdr = "Your display isn't in HDR now. Turn it on in the system's settings first.";
+    /// Under a page: the settings that the engine is too old for.
+    pub const too_new = "Not in {engine} {version}: {settings}.";
 };
 
 /// The screen of the installations, `src/screens/library.zig`.
@@ -155,6 +208,11 @@ pub const library = struct {
     pub const about = "Play and the other screens use the one you pick.";
     pub const add_folder = "Add installed game";
     pub const rename = "Rename";
+    pub const duplicate = "Duplicate";
+    pub const delete = "Delete files";
+    /// The question before the files are deleted.
+    pub const confirm = "Delete {folder}?";
+    pub const confirm_what = "Everything in this folder is deleted, saved games included. It can't be undone.";
 };
 
 /// The states of an installation in a word or two, for a list of them.
@@ -169,7 +227,7 @@ pub const state_labels = struct {
 /// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
 pub const states = struct {
     pub const ready = "Ready to play.";
-    pub const incomplete = "The install of {game} didn't finish, so the game can't be played.";
+    pub const incomplete = "{game} can't be played: its install, or its deletion, didn't finish.";
     pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
     pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
     pub const disc_files = "The folder holds the files of a disc now, not {game}. Find where the game is now, or remove it from the list.";
@@ -218,6 +276,10 @@ pub const problems = struct {
     pub const no_room = "The disk of {folder} doesn't have enough room: the copy needs {needed}, and {free} is free. Choose a folder on another disk.";
     pub const copy_failed = "{game} wasn't copied, because of {path}: {reason}.";
     pub const copy_left = "What was copied of {game} couldn't be removed. Delete {folder} yourself.";
+    pub const delete_refused = "{folder} wasn't deleted, because {reason}. You can still remove it from the list, which leaves its files alone.";
+    pub const delete_failed = "{folder} wasn't deleted, because of {path}: {reason}. Close the programs that use it, and try again.";
+    pub const delete_stopped = "Only a part of {folder} was deleted, because of {path}: {reason}. Close the programs that use it, and delete the files again.";
+    pub const delete_unkept = "Nothing was deleted, because the launcher's settings can't be saved: {reason}.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
     pub const download_failed = "{engine} can't be downloaded: {reason}. Try again, or choose a copy of {engine} already on this computer.";
@@ -225,10 +287,23 @@ pub const problems = struct {
     pub const release_too_old = "No release of {engine} recent enough is out yet: the latest is {version}, and this launcher needs {minimum} or later.";
     pub const release_unready = "{engine} {version} is out, but its files for this computer aren't there yet. Try again later.";
     pub const digest_wrong = "{file} doesn't match its checksum, and was deleted. Download it again.";
+    pub const version_not_removed = "{engine} {version} can't be removed: {reason}. Try again.";
+    pub const version_elsewhere = "{file} isn't in the launcher's folder. It was taken off the list, and its files were left alone.";
     pub const import_failed = "{file} can't be added: {reason}.";
     pub const archive_not_engine = "{file} isn't an archive of {engine}.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
+};
+
+/// Why the launcher doesn't delete a folder (`src/core/delete.zig`), to follow "because".
+pub const refusals = struct {
+    pub const not_made = "the launcher didn't make it";
+    pub const root = "it is the root of a disk";
+    pub const link = "it is a link to another folder";
+    pub const keeps = "it holds {place}, which has to stay";
+    pub const gone = "it isn't there";
+    pub const other = "it doesn't hold {game} any more";
+    pub const unreadable = "the launcher can't tell what it is: {reason}";
 };
 
 /// The file kept when the game stops with an error (`src/core/crash.zig`).
@@ -300,6 +375,8 @@ pub fn reason(err: anyerror) []const u8 {
         error.TookTooLong => "it takes too long",
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
+        error.OtherDisk => "it is on another disk",
+        error.DirNotEmpty => "something was added to it",
         error.NotKept => "the launcher's settings file can't be read",
         error.Unwritable => "the path has characters the settings file can't hold",
         error.NoFolder => "the system gives the launcher no folder for its files",

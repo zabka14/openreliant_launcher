@@ -3,6 +3,26 @@
 const std = @import("std");
 const c = @import("c");
 
+/// The user's own folders: their home, and what the system calls their documents, their desktop and so
+/// on, which may be elsewhere.
+pub fn places(arena: std.mem.Allocator) std.mem.Allocator.Error![]const []const u8 {
+    var found: std.ArrayList([]const u8) = .empty;
+    for (0..c.SDL_FOLDER_COUNT) |folder| {
+        // Those the system doesn't have are null.
+        const path = c.SDL_GetUserFolder(@intCast(folder)) orelse continue;
+        try found.append(arena, try arena.dupe(u8, std.mem.span(path)));
+    }
+    return found.items;
+}
+
+test places {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const found = try places(memory.allocator());
+    try std.testing.expect(found.len > 0);
+    for (found) |path| try std.testing.expect(std.fs.path.isAbsolute(path));
+}
+
 /// The launcher's folder for this user, made if it isn't there: `%APPDATA%\OpenReliant\Launcher` on
 /// Windows, `~/Library/Application Support/OpenReliant/Launcher` on macOS, and
 /// `~/.local/share/OpenReliant/Launcher` on Linux. Null when the system gives none.
