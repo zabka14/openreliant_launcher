@@ -8,6 +8,7 @@ const View = @import("view.zig").View;
 /// Every screen, with what each keeps from one frame to the next.
 pub const Screens = struct {
     home: @import("home.zig").Home = .{},
+    install: @import("install.zig").Install = .{},
     settings: @import("settings.zig").Settings = .{},
     library: @import("library.zig").Library = .{},
     mods: @import("mods.zig").Mods = .{},

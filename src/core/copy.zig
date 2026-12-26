@@ -360,7 +360,7 @@ test "a copy that is cancelled leaves nothing" {
     // While it is copied, no folder has the copy's name, and none looks like the game.
     try fixture.expectEntries("other", &.{"game.partial"});
     try fixture.expectEntries("other/game.partial", &.{"unfinished"});
-    const looked = try stand_in.game.inspect(fixture.memory.allocator(), testing.io, try fixture.path("other/game.partial/unfinished"));
+    const looked = try stand_in.game.inspect(fixture.memory.allocator(), testing.io, try fixture.path("other/game.partial/unfinished"), null);
     try testing.expect(looked == .missing);
     fixture.job.cancel();
     try testing.expectEqual(null, try fixture.wait());

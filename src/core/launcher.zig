@@ -6,6 +6,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const archives = @import("archive.zig");
+const Discs = @import("discs.zig").Discs;
 const downloads = @import("download.zig");
 const condition = @import("condition.zig");
 const copy = @import("copy.zig");
@@ -17,6 +19,7 @@ const contract = @import("game.zig");
 const Game = contract.Game;
 const jobs = @import("job.zig");
 const crash = @import("crash.zig");
+const DataFolder = @import("data_folder.zig").DataFolder;
 const Entry = @import("data_folder.zig").Entry;
 const held = @import("held.zig");
 const launch = @import("launch.zig");
@@ -25,9 +28,12 @@ const library = @import("library.zig");
 const Pace = @import("pace.zig").Pace;
 const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
+const Target = @import("releases.zig").Target;
 const stand_in = @import("stand_in.zig");
 const StandInNetwork = @import("stand_in_network.zig").Network;
-const Store = @import("store.zig").Store;
+const stand_in_archive = @import("stand_in_archive.zig");
+const stores = @import("store.zig");
+const Store = stores.Store;
 const State = @import("state.zig").State;
 
 /// The file in the folder of logs that takes what the engine writes to its standard error.
@@ -38,6 +44,10 @@ const errors_name = "game-errors.txt";
 const Check = jobs.Job(union(enum) {
     folder: Looked,
     engine: engines.Answer,
+    /// The file is an archive, which is being checked and unpacked.
+    unpacking,
+    archive: stores.Outcome,
+    archive_failed: anyerror,
     failed: anyerror,
 }, void);
 
@@ -84,7 +94,7 @@ pub const Launcher = struct {
     /// Whether the player said that the launcher can close.
     close_agreed: bool = false,
     surveying: ?*Survey = null,
-    checking: ?struct { job: *Check, path: []const u8, purpose: Purpose } = null,
+    checking: ?Checking = null,
     copying: ?Copying = null,
     /// The game that Play started. `gameRuns` says whether one runs.
     playing: ?*launch.Launch = null,
@@ -93,11 +103,22 @@ pub const Launcher = struct {
     /// Whether to download pre-releases too.
     prereleases: bool = false,
     getting: ?Getting = null,
+    /// What the player gave to install the game from.
+    discs: Discs,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
     left_running: ?Pace = null,
     turn: ?Turn = null,
     notice: ?Notice = null,
     notice_memory: std.heap.ArenaAllocator,
+
+    /// What the player picked, while the launcher looks at it.
+    pub const Checking = struct {
+        job: *Check,
+        path: []const u8,
+        purpose: Purpose,
+        /// Whether it is an archive of the engine, on its way to the store.
+        unpacking: bool = false,
+    };
 
     /// The game of an installation while it is copied.
     pub const Copying = struct {
@@ -150,20 +171,24 @@ pub const Launcher = struct {
     pub fn init(gpa: Allocator, io: Io, wake: ?jobs.Wake, settings: *Settings, games: []const *const Game) Allocator.Error!Launcher {
         var known: engines.Engines = try .load(gpa, settings, games);
         errdefer known.deinit();
-        const installations: library.Library = try .load(gpa, settings, games);
+        var installations: library.Library = try .load(gpa, settings, games);
+        errdefer installations.deinit();
+        const game = if (installations.current()) |shown| shown.game else games[0];
+        var discs: Discs = try .init(gpa, io, wake, game);
+        errdefer discs.deinit();
         const left_running = if (settings.folder) |data| isGameHeld(io, data.path) else false;
         var launcher: Launcher = .{
             .gpa = gpa,
             .io = io,
             .wake = wake,
             .settings = settings,
-            .game = if (installations.current()) |shown| shown.game else games[0],
+            .game = game,
             .engines = known,
             .library = installations,
             .left_running = if (left_running) .{} else null,
+            .discs = discs,
             .notice_memory = .init(gpa),
         };
-        errdefer launcher.library.deinit();
         try launcher.readGameSettings();
         errdefer if (launcher.game_settings) |*file| file.deinit();
         try launcher.startSurvey();
@@ -181,6 +206,7 @@ pub const Launcher = struct {
         launcher.mod_lists.deinit(launcher.gpa);
         if (launcher.game_settings) |*file| file.deinit();
         if (launcher.getting) |getting| getting.job.destroy();
+        launcher.discs.deinit();
         launcher.library.deinit();
         launcher.engines.deinit();
         launcher.notice_memory.deinit();
@@ -242,11 +268,19 @@ pub const Launcher = struct {
         return launcher.checking == null and launcher.copying == null and !launcher.gameRuns();
     }
 
+    /// Whether a download may still change the engines. One that was cancelled before it had the
+    /// archive won't, however long it takes to end.
+    fn mayGet(launcher: *const Launcher) bool {
+        const getting = launcher.getting orelse return false;
+        const reached = if (getting.step) |step| step == .unpacking else false;
+        return reached or !getting.job.isCanceled();
+    }
+
     /// Not during a download, which would change the engine under the game.
     pub fn canPlay(launcher: *const Launcher) bool {
         const known = launcher.state() orelse return false;
         const installed = launcher.engine() orelse return false;
-        return launcher.canPick() and launcher.getting == null and known.allows(.play) and installed.isUsable();
+        return launcher.canPick() and !launcher.mayGet() and known.allows(.play) and installed.isUsable();
     }
 
     /// Reads the settings of the installation shown, as its file has them now.
@@ -321,9 +355,7 @@ pub const Launcher = struct {
 
     /// Whether the changes of `list` can be written now.
     fn canApply(launcher: *const Launcher, list: *const ModList) bool {
-        const installed = launcher.library.find(list.id) orelse return false;
-        const known = launcher.stateOf(installed) orelse return false;
-        return known.allows(.change_settings) and launcher.copying == null and !launcher.gameRuns();
+        return launcher.canWriteIn(launcher.library.find(list.id) orelse return false);
     }
 
     /// Returns whether they were written. If not, the player is told why.
@@ -401,8 +433,13 @@ pub const Launcher = struct {
     /// file could be read, and the game, which writes the whole file as it ends, doesn't run.
     pub fn canSetGame(launcher: *const Launcher) bool {
         const file = launcher.game_settings orelse return false;
-        const known = launcher.state() orelse return false;
-        return known.allows(.change_settings) and file.unread == null and launcher.copying == null and !launcher.gameRuns();
+        return file.unread == null and launcher.canWriteIn(launcher.installation().?);
+    }
+
+    /// Whether the launcher may write in the settings file of the game that `installed` is.
+    fn canWriteIn(launcher: *const Launcher, installed: library.Installation) bool {
+        const known = launcher.stateOf(installed) orelse return false;
+        return known.allows(.change_settings) and launcher.copying == null and !launcher.gameRuns();
     }
 
     /// Changes one of the game's settings in its file. Does nothing while they can't be changed.
@@ -496,13 +533,13 @@ pub const Launcher = struct {
     /// Looks for the game in the folder `path`, and adds it to the installations. When it is in the
     /// list already, that installation is shown.
     pub fn pickFolder(launcher: *Launcher, path: []const u8) Allocator.Error!void {
-        try launcher.startCheck(checkFolder, path, .add);
+        try launcher.startCheck(checkFolder, path, .add, .{});
     }
 
     /// Looks for the game in the folder `path`, where the installation shown is now.
     pub fn locate(launcher: *Launcher, path: []const u8) Allocator.Error!void {
         const installed = launcher.installation() orelse return;
-        try launcher.startCheck(checkFolder, path, .{ .locate = installed.id });
+        try launcher.startCheck(checkFolder, path, .{ .locate = installed.id }, .{});
     }
 
     /// Makes the installation `id` the one the launcher shows. An operation that runs, and the game,
@@ -567,18 +604,51 @@ pub const Launcher = struct {
         if (launcher.copying) |copying| copying.job.cancel();
     }
 
-    /// Asks the program at `path` for its version, and makes it the engine.
-    pub fn pickEngine(launcher: *Launcher, path: []const u8) Allocator.Error!void {
-        try launcher.startCheck(checkEngine, path, .engine);
+    /// The engine's program, when it can be used. Not while an archive is added: its engine may take
+    /// the place of this one, so a disc given meanwhile waits until that is over.
+    fn usableProgram(launcher: *const Launcher) ?[]const u8 {
+        if (launcher.checking) |checking| if (checking.unpacking) return null;
+        const installed = launcher.engine() orelse return null;
+        return if (installed.isUsable()) installed.program else null;
     }
 
-    fn startCheck(launcher: *Launcher, comptime work: anytype, given: []const u8, purpose: Purpose) Allocator.Error!void {
+    /// Looks at the file or folder `path`, given for the medium `index` of the game.
+    pub fn pickDisc(launcher: *Launcher, index: usize, path: []const u8) Allocator.Error!void {
+        launcher.notice = null;
+        try launcher.discs.pick(index, path, launcher.usableProgram());
+    }
+
+    /// Adds the installed game that was given for the medium `index`, as `pickFolder` does.
+    pub fn addFromDisc(launcher: *Launcher, index: usize) Allocator.Error!void {
+        const folder = switch (launcher.discs.status(index)) {
+            .found => |found| if (found == .installed) found.installed else return,
+            else => return,
+        };
+        if (!launcher.canPick()) return;
+        try launcher.pickFolder(folder);
+        launcher.discs.clear(index);
+    }
+
+    /// Makes the file at `path` the engine: a program, which is asked for its version and stays where
+    /// it is, or an archive, whose engine is added to the store. A download goes on until it is.
+    pub fn pickEngine(launcher: *Launcher, path: []const u8) Allocator.Error!void {
+        try launcher.startCheck(checkEngine, path, .engine, .{launcher.settings.folder});
+    }
+
+    /// Stops adding the archive that the player picked. It is over a moment later.
+    pub fn cancelImport(launcher: *Launcher) void {
+        const checking = launcher.checking orelse return;
+        if (checking.unpacking) checking.job.cancel();
+    }
+
+    /// Runs `work` with the job, the game, the path, and `more`.
+    fn startCheck(launcher: *Launcher, comptime work: anytype, given: []const u8, purpose: Purpose, more: anytype) Allocator.Error!void {
         if (!launcher.canPick()) return;
         launcher.notice = null;
         const job: *Check = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
         const path = try job.arena().dupe(u8, given);
-        job.start(work, .{ launcher.game, path }) catch |err| {
+        job.start(work, .{ launcher.game, path } ++ more) catch |err| {
             try launcher.report(.{ .no_thread = err });
             return job.destroy();
         };
@@ -594,19 +664,35 @@ pub const Launcher = struct {
     }
 
     fn lookIn(job: *Check, game: *const Game, path: []const u8) contract.InspectError!Looked {
-        const inspection = try game.inspect(job.arena(), job.io, path);
+        const inspection = try game.inspect(job.arena(), job.io, path, null);
         return .{
             .inspection = inspection,
             .condition = if (inspection == .installed) try condition.look(job.arena(), job.io, game, inspection.installed) else null,
         };
     }
 
-    fn checkEngine(job: *Check, game: *const Game, path: []const u8) Io.Cancelable!void {
+    fn checkEngine(job: *Check, game: *const Game, path: []const u8, data: ?DataFolder) Io.Cancelable!void {
+        if (try archives.isMeant(job.io, path)) {
+            try job.send(.unpacking);
+            const outcome = import(job, game.engine, path, data) catch |err| switch (err) {
+                error.Canceled => return error.Canceled,
+                else => return job.send(.{ .archive_failed = err }),
+            };
+            return job.send(.{ .archive = outcome });
+        }
         const answer = engines.ask(job.arena(), job.io, game.engine, path) catch |err| switch (err) {
             error.Canceled => |canceled| return canceled,
             error.OutOfMemory => return job.send(.{ .failed = err }),
         };
         try job.send(.{ .engine = answer });
+    }
+
+    /// Adds the engine in the archive at `path` to the store.
+    fn import(job: *Check, engine_of_game: *const engines.Engine, path: []const u8, data: ?DataFolder) !stores.Outcome {
+        const store: Store = try .in(data orelse return error.NoFolder, job.arena());
+        const file = try Io.Dir.cwd().openFile(job.io, path, .{});
+        defer file.close(job.io);
+        return stores.add(job.arena(), job.io, store, engine_of_game, .host, file);
     }
 
     /// Starts the game, or asks the player first what becomes of changes to its mods. Does nothing
@@ -681,9 +767,14 @@ pub const Launcher = struct {
             const same = if (version) |now| if (list.version) |then| now.order(then) == .eq else false else list.version == null;
             if (try list.update() or !same) try launcher.followMods();
         }
-        if (launcher.checking) |checking| {
-            // The event is the last thing the job sends, and what it points at is the job's.
-            if (checking.job.next()) |event| switch (event) {
+        if (launcher.checking) |*checking| {
+            // What the events point at is the job's.
+            while (checking.job.next()) |event| switch (event) {
+                .unpacking => checking.unpacking = true,
+                .archive => |outcome| if (!checking.job.isCanceled()) try launcher.tookArchive(checking.path, outcome),
+                .archive_failed => |err| if (!checking.job.isCanceled()) {
+                    try launcher.report(.{ .import_failed = .{ .file = std.fs.path.basename(checking.path), .err = err } });
+                },
                 .folder => |looked| try launcher.tookFolder(checking.path, checking.purpose, looked),
                 .engine => |answer| try launcher.tookEngine(checking.path, answer),
                 .failed => |err| try launcher.report(.{ .no_thread = err }),
@@ -721,6 +812,7 @@ pub const Launcher = struct {
                 launcher.copying = null;
             }
         }
+        try launcher.discs.update(launcher.usableProgram());
         if (launcher.playing) |playing| {
             while (playing.next()) |event| switch (event) {
                 .started => {
@@ -786,7 +878,9 @@ pub const Launcher = struct {
                 try launcher.keep();
             },
             .missing => |file| try launcher.report(.{ .file_missing = .{ .folder = path, .file = file } }),
-            .no_folder => try launcher.report(.{ .no_folder = path }),
+            .medium => |found| try launcher.report(.{ .disc_files = .{ .folder = path, .medium = launcher.game.media[found.medium].name } }),
+            // A file isn't a folder.
+            .no_folder, .nothing => try launcher.report(.{ .no_folder = path }),
             .unreadable => |err| try launcher.report(.{ .folder_unreadable = .{ .folder = path, .err = err } }),
         }
     }
@@ -801,16 +895,28 @@ pub const Launcher = struct {
 
     fn tookEngine(launcher: *Launcher, path: []const u8, answer: engines.Answer) Allocator.Error!void {
         switch (answer) {
-            .version => |version| {
-                launcher.useEngine(.external, path, version, if (launcher.installation()) |shown| shown.id else null) catch |err| return launcher.report(.{ .not_kept = err });
-                // The player has chosen: the one on its way would take its place.
-                launcher.cancelDownload();
-                try launcher.keep();
-            },
+            .version => |version| try launcher.chose(.external, path, version),
             .too_old => |version| try launcher.report(.{ .engine_too_old = version }),
             .stranger => try launcher.report(.{ .not_engine = path }),
             .unstartable => |err| try launcher.report(.{ .engine_unstartable = .{ .program = path, .err = err } }),
         }
+    }
+
+    fn tookArchive(launcher: *Launcher, path: []const u8, outcome: stores.Outcome) Allocator.Error!void {
+        switch (outcome) {
+            .added => |added| try launcher.chose(.managed, added.program, added.version),
+            .refused => |why| try launcher.report(.{ .archive_refused = .{ .file = std.fs.path.basename(path), .why = why, .needed = .host } }),
+        }
+    }
+
+    /// Uses the engine that the player picked. The one on its way would take its place, so it stops.
+    fn chose(launcher: *Launcher, kind: engines.Kind, program: []const u8, version: engines.Version) Allocator.Error!void {
+        const shown = if (launcher.installation()) |installed| installed.id else null;
+        launcher.useEngine(kind, program, version, shown) catch |err| return launcher.report(.{ .not_kept = err });
+        launcher.cancelDownload();
+        // A download may have failed meanwhile, which doesn't matter any more.
+        launcher.notice = null;
+        try launcher.keep();
     }
 
     /// Adds the engine at `path` to the list, for the installation `id` and for new ones.
@@ -881,6 +987,23 @@ const Fixture = struct {
         return folder;
     }
 
+    /// Makes an archive of the stand-in engine named `name`, and returns its path.
+    fn makeArchive(fixture: *Fixture, name: []const u8, given: stand_in_archive.EngineArchive) ![]const u8 {
+        const file = try fixture.path(name);
+        try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = try stand_in_archive.makeEngine(fixture.program.arena(), given) });
+        return file;
+    }
+
+    /// Lets the frames pass until what was picked is looked at, whatever else goes on.
+    fn waitChecked(fixture: *Fixture) !void {
+        for (0..2000) |_| {
+            try fixture.launcher.update();
+            if (fixture.launcher.checking == null) return;
+            try testing.io.sleep(.fromMilliseconds(5), .awake);
+        }
+        return error.TestTimedOut;
+    }
+
     /// Picks a new folder that holds the game, and the stand-in.
     fn pickBoth(fixture: *Fixture, name: []const u8) !void {
         try fixture.launcher.pickFolder(try fixture.makeGame(name));
@@ -907,7 +1030,7 @@ const Fixture = struct {
             try fixture.launcher.update();
             const launcher = &fixture.launcher;
             const reading = if (launcher.mods()) |list| list.isBusy() else false;
-            if (launcher.canPick() and launcher.surveying == null and launcher.getting == null and !reading) return;
+            if (launcher.canPick() and !launcher.discs.isLooking() and launcher.surveying == null and launcher.getting == null and !reading) return;
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
         return error.TestTimedOut;
@@ -1024,6 +1147,29 @@ test "without an engine the launcher downloads it by itself, and Play uses it" {
     try testing.expectEqual(1, launcher.engines.items.items.len);
 }
 
+test "a disc waits for the engine, and an installed game given for one is added" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc.img", .data = "disc 1" });
+    try launcher.pickDisc(0, try fixture.path("disc.img"));
+    try fixture.settle();
+    try testing.expect(launcher.discs.status(0).found.nothing == .no_engine);
+    try launcher.pickEngine(fixture.program.path);
+    try fixture.settle();
+    try testing.expectEqual(0, launcher.discs.status(0).found.medium.medium);
+
+    const folder = try fixture.makeGame("game");
+    try launcher.pickDisc(1, folder);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.installation());
+    try launcher.addFromDisc(1);
+    try fixture.settle();
+    try testing.expectEqualStrings(folder, launcher.installation().?.folder);
+    try testing.expect(launcher.discs.status(1) == .empty);
+    try testing.expect(launcher.discs.status(0) == .found);
+}
+
 test "a download is for the installation shown when it started" {
     const fixture: *Fixture = try .create();
     defer fixture.destroy();
@@ -1104,6 +1250,180 @@ test "a download stops when the player cancels it, or picks an engine" {
             try testing.expectEqual(engines.Kind.external, launcher.engine().?.kind);
         } else try testing.expectEqual(null, launcher.engine());
     }
+}
+
+test "an archive the player has is added to the engines, and Play uses it" {
+    for (std.enums.values(archives.Kind)) |kind| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        const launcher = &fixture.launcher;
+        try launcher.pickFolder(try fixture.makeGame("game"));
+        try fixture.settle();
+        // Whatever its name is.
+        try launcher.pickEngine(try fixture.makeArchive("downloaded (1)", .{ .kind = kind }));
+        try testing.expect(!launcher.canPlay());
+        try fixture.settle();
+        try testing.expectEqual(null, launcher.notice);
+        const engine = launcher.engine().?;
+        try testing.expectEqual(engines.Kind.managed, engine.kind);
+        try testing.expectFmt("1.1.0", "{f}", .{engine.version});
+        try testing.expect(std.mem.find(u8, engine.program, "stand-in-engine") != null);
+        // The archive isn't needed any more.
+        try fixture.program.tmp.dir.deleteFile(testing.io, "downloaded (1)");
+        try fixture.restart();
+        try testing.expect(launcher.canPlay());
+    }
+}
+
+test "an archive that can't be used is refused with the reason, and what was there stays" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    const other: Target = .{ .os = Target.host.os, .arch = if (Target.host.arch == .x86_64) .aarch64 else .x86_64 };
+    const arena = fixture.program.arena();
+    const whole = try stand_in_archive.makeEngine(arena, .{});
+    const file = try fixture.path("given.zip");
+    for ([_]struct { []const u8, []const u8 }{
+        .{ "notes", "given.zip isn't an archive of Stand-in Engine." },
+        .{ try stand_in_archive.make(arena, .zip, &.{.{ .name = "mod/notes.txt" }}), "given.zip isn't an archive of Stand-in Engine." },
+        .{ whole[0 .. whole.len - 30], "given.zip is damaged or incomplete. Download it again." },
+        .{ try stand_in_archive.makeEngine(arena, .{ .target = other }), try std.fmt.allocPrint(arena, "given.zip is for {f}. This computer needs the one for {f}.", .{ other, Target.host }) },
+        .{ try stand_in_archive.makeEngine(arena, .{ .version = "1.0.2" }), "Stand-in Engine 1.0.2 is too old for this launcher. Get version 1.1.0-rc.3 or later." },
+    }) |case| {
+        const bytes, const words = case;
+        try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = bytes });
+        try launcher.pickEngine(file);
+        try fixture.settle();
+        try testing.expectEqualStrings(words, launcher.notice.?.text);
+    }
+    try Io.Dir.cwd().deleteFile(testing.io, file);
+    try launcher.pickEngine(file);
+    try fixture.settle();
+    try testing.expectEqualStrings("given.zip can't be added: it isn't there.", launcher.notice.?.text);
+    try testing.expectEqualStrings(fixture.program.path, launcher.engine().?.program);
+    for ([_][]const u8{ "data/engines", "data/downloads" }) |path| {
+        try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, path, .{}));
+    }
+}
+
+test "adding an archive stops when the player cancels it" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    // Its program never answers.
+    try launcher.pickEngine(try fixture.makeArchive("given.zip", .{ .holds = true }));
+    const waited = for (0..2000) |_| {
+        try launcher.update();
+        if (launcher.checking.?.unpacking) break true;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    } else false;
+    try testing.expect(waited);
+    launcher.cancelImport();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(null, launcher.engine());
+    for ([_][]const u8{ "data/engines", "data/downloads" }) |path| {
+        try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, path, .{}));
+    }
+}
+
+test "an archive is added during a download, which stops only once it is" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const files = try network.publish(.{ .version = "1.2.0" });
+    try network.put(files.archive, .{ .stays = "the first bytes" });
+    const launcher = &fixture.launcher;
+    launcher.network = network.network();
+    try launcher.begin();
+    try network.waiting.wait(testing.io);
+    try launcher.pickEngine(try fixture.makeArchive("old.zip", .{ .version = "1.0.2" }));
+    try fixture.waitChecked();
+    try fixture.expectNotice(.archive_refused);
+    try testing.expect(!launcher.getting.?.job.isCanceled());
+    try launcher.pickEngine(try fixture.makeArchive("good.zip", .{}));
+    try fixture.waitChecked();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectFmt("1.1.0", "{f}", .{launcher.engine().?.version});
+}
+
+test "discs wait for an archive that is added, and one being read goes on" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const folder = fixture.program.tmp.dir;
+    try folder.writeFile(testing.io, .{ .sub_path = "one.img", .data = "disc 1" });
+    try folder.writeFile(testing.io, .{ .sub_path = "two.img", .data = "disc 2" });
+    // Without an engine, a disc is read once the archive brings one.
+    try launcher.pickDisc(0, try fixture.path("one.img"));
+    try fixture.settle();
+    try testing.expect(launcher.discs.status(0).found.nothing == .no_engine);
+    const archive = try fixture.makeArchive("given.zip", .{});
+    try launcher.pickEngine(archive);
+    try fixture.settle();
+    try testing.expectEqual(0, launcher.discs.status(0).found.medium.medium);
+
+    // The same engine takes the place of the one that reads a disc.
+    try folder.writeFile(testing.io, .{ .sub_path = "slow.img", .data = stand_in.disc_waits });
+    try launcher.pickDisc(0, try fixture.path("slow.img"));
+    try launcher.pickEngine(archive);
+    try fixture.waitChecked();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expect(launcher.discs.isLooking());
+    try folder.writeFile(testing.io, .{ .sub_path = "slow.img", .data = "disc 1" });
+    try fixture.settle();
+    try testing.expectEqual(0, launcher.discs.status(0).found.medium.medium);
+
+    // A disc given while an archive is added is read once that is over, even when it was cancelled.
+    try launcher.pickEngine(try fixture.makeArchive("held.zip", .{ .holds = true }));
+    for (0..2000) |_| {
+        try launcher.update();
+        if (launcher.checking.?.unpacking) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    } else return error.TestTimedOut;
+    try launcher.pickDisc(1, try fixture.path("two.img"));
+    for (0..2000) |_| {
+        try launcher.update();
+        if (!launcher.discs.isLooking()) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    } else return error.TestTimedOut;
+    try testing.expect(launcher.discs.status(1).found.nothing == .no_engine);
+    launcher.cancelImport();
+    try fixture.settle();
+    try testing.expectEqual(1, launcher.discs.status(1).found.medium.medium);
+}
+
+test "an archive doesn't wait for a download that can't be stopped, and neither does Play" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    var end: Io.Event = .unset;
+    // Before the network goes away, even when a check fails.
+    defer {
+        end.set(testing.io);
+        fixture.settle() catch {};
+    }
+    try network.put("https://api.github.com/repos/stand-in/engine/releases/latest", .{ .deaf = &end });
+    const launcher = &fixture.launcher;
+    launcher.network = network.network();
+    try launcher.begin();
+    try network.waiting.wait(testing.io);
+    launcher.cancelDownload();
+    try launcher.pickEngine(try fixture.makeArchive("given.zip", .{}));
+    try fixture.waitChecked();
+    try testing.expectFmt("1.1.0", "{f}", .{launcher.engine().?.version});
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.waitChecked();
+    try testing.expect(launcher.getting != null);
+    try testing.expect(launcher.canPlay());
+    end.set(testing.io);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expect(launcher.canPlay());
 }
 
 test "what isn't the game or the engine is refused, and what was there stays" {

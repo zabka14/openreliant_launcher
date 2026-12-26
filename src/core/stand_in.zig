@@ -110,11 +110,14 @@ pub const engine: Engine = .{
     .report = "https://example.com/report",
 };
 
-/// A game made of one file, `game.dat`.
+/// A game made of one file, `game.dat`, which comes on two discs. A file whose text is a key of
+/// `disc_texts` is an image of one, once there is an engine to read it.
 pub const game: Game = .{
     .id = "stand-in",
     .name = "Stand-in Game",
     .engine = &engine,
+    .media = &.{ .{ .name = "Disc 1" }, .{ .name = "Disc 2" } },
+    .images = "img",
     .inspect = inspect,
     .arguments = arguments,
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music } },
@@ -158,7 +161,36 @@ pub const music: Setting = .{
     .field = .{ .id = "music", .group = "Sound", .label = "Music", .kind = .{ .range = .{ .min = 0, .max = 127, .default = 80 } } },
 };
 
-fn inspect(arena: Allocator, io: Io, path: []const u8) contract.InspectError!contract.Inspection {
+pub const releases = [_]contract.Release{ .{ .name = "First release" }, .{ .name = "Small release", .one_medium = true } };
+
+/// What the text of a file says it is an image of. `disc_waits` is one that takes time to read: for as
+/// long as the file holds this text.
+pub const disc_waits = "wait";
+const disc_texts = std.StaticStringMap(contract.Medium.Found).initComptime(.{
+    .{ "disc 1", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[0] } } },
+    .{ "whole", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[1] } } },
+    .{ "unknown", contract.Medium.Found{ .medium = 0, .edition = .{ .unknown = .{ .file = "game.cab", .size = 1234 } } } },
+    .{ "disc 2", contract.Medium.Found{ .medium = 1, .edition = .untold } },
+});
+
+fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) contract.InspectError!contract.Inspection {
+    if (program == null) return .{ .nothing = .no_engine };
+    for (0..2000) |_| {
+        const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(4096)) catch |err| return switch (err) {
+            error.Canceled => |canceled| canceled,
+            else => .{ .unreadable = err },
+        };
+        // An empty file is one that the test writes again at this moment.
+        if (text.len > 0 and !std.mem.eql(u8, text, disc_waits)) return if (disc_texts.get(text)) |found| .{ .medium = found } else .{ .nothing = .not_image };
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    return .{ .unreadable = error.TestTimedOut };
+}
+
+fn inspect(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) contract.InspectError!contract.Inspection {
+    if (Io.Dir.cwd().statFile(io, path, .{})) |stat| {
+        if (stat.kind == .file) return inspectFile(arena, io, path, program);
+    } else |_| {}
     const file = try std.fs.path.join(arena, &.{ path, "game.dat" });
     Io.Dir.cwd().access(io, file, .{}) catch |err| return switch (err) {
         error.Canceled => |canceled| canceled,

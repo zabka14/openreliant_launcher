@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
+const archives = @import("../core/archive.zig");
 const downloads = @import("../core/download.zig");
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Action = @import("../core/state.zig").Action;
@@ -15,9 +16,9 @@ const Add = @import("add.zig").Add;
 const view_file = @import("view.zig");
 const View = view_file.View;
 
-/// Programs have an extension on Windows alone.
-const program_filters: []const view_file.Pick.Filter = if (builtin.os.tag == .windows) &.{
-    .{ .name = strings.files.programs, .pattern = std.mem.trimStart(u8, builtin.target.exeFileExt(), ".") },
+/// The engine's program, or an archive of it. Programs have an extension on Windows alone.
+const engine_filters: []const view_file.Pick.Filter = if (builtin.os.tag == .windows) &.{
+    .{ .name = strings.files.programs, .pattern = std.mem.trimStart(u8, builtin.target.exeFileExt(), ".") ++ ";" ++ archives.extensions },
     .{ .name = strings.files.all, .pattern = "*" },
 } else &.{};
 
@@ -103,6 +104,10 @@ pub const Home = struct {
             if (widgets.button(strings.common.cancel, .{ .enabled = !copying.job.isCanceled() })) view.cancel_copy = true;
             return;
         }
+        if (launcher.checking) |checking| if (checking.unpacking) {
+            if (widgets.button(strings.common.cancel, .{ .enabled = !checking.job.isCanceled() })) view.cancel_import = true;
+            return;
+        };
         // Without an installation, or before the launcher has looked at it, Play waits.
         const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
         for (actions, 0..) |action, index| {
@@ -143,6 +148,9 @@ pub const Home = struct {
                 },
             }
         }
+        if (launcher.installation() == null) {
+            if (widgets.button(strings.install.from_discs, .{})) view.go = .install;
+        }
         if (launcher.getting) |getting| {
             if (widgets.button(strings.home.cancel_download, .{ .enabled = !getting.job.isCanceled() })) view.cancel_download = true;
         }
@@ -150,10 +158,11 @@ pub const Home = struct {
 
     fn enginePick(launcher: *const Launcher) view_file.Pick {
         return .{
-            .what = .engine_program,
+            .what = .engine_file,
             .kind = .file,
-            .filters = program_filters,
-            .start = if (launcher.engine()) |installed| std.fs.path.dirname(installed.program) else null,
+            .filters = engine_filters,
+            // The player has no business in the launcher's own folder.
+            .start = if (launcher.engine()) |installed| if (installed.kind == .external) std.fs.path.dirname(installed.program) else null else null,
         };
     }
 
@@ -203,5 +212,8 @@ pub fn busy(launcher: *const Launcher) ?[]const u8 {
         if (copying.job.isCanceled()) return strings.home.stopping;
         return gui.fill(strings.home.copying, .{ .game = game, .folder = copying.parent });
     }
-    return if (launcher.checking != null) strings.home.checking else null;
+    const checking = launcher.checking orelse return null;
+    if (!checking.unpacking) return strings.home.checking;
+    if (checking.job.isCanceled()) return strings.home.canceling;
+    return gui.fill(strings.home.importing, .{ .file = std.fs.path.basename(checking.path) });
 }

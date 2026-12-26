@@ -6,6 +6,9 @@ const Io = std.Io;
 
 const contract = @import("../core/game.zig");
 const Game = contract.Game;
+const stand_in = @import("../core/stand_in.zig");
+const Disc = @import("disc.zig").Disc;
+const readImage = @import("disc.zig").readImage;
 const Setting = @import("../core/game_settings.zig").Setting;
 const openreliant = @import("openreliant.zig");
 
@@ -13,11 +16,39 @@ pub const game: Game = .{
     .id = "starlancer",
     .name = "StarLancer",
     .engine = &openreliant.engine,
+    .media = &.{ .{ .name = "Disc 1" }, .{ .name = "Disc 2" } },
+    .images = "bin;img;iso;nrg;cdi",
     .inspect = inspect,
     .arguments = arguments,
     .settings = .{ .file = "starlancer.ini", .settings = &settings },
     .mods = &openreliant.mods,
 };
+
+/// The file that tells disc 1: the first setup program's cabinet.
+const cabinet = "LANCER.CAB";
+/// The file that tells disc 2, which no release changes.
+const second_archive = "GAME/CD2.HOG";
+
+/// The releases, each known by the size of one file of its disc 1, as OpenReliant's installer knows
+/// them (`src/openreliant/install.zig`).
+const editions = [_]struct { file: []const u8, size: u64, release: contract.Release }{
+    // North America and Europe.
+    .{ .file = cabinet, .size = 226_746_308, .release = .{ .name = "English release" } },
+    .{ .file = cabinet, .size = 222_899_028, .release = .{ .name = "French release" } },
+    .{ .file = cabinet, .size = 226_777_854, .release = .{ .name = "German release" } },
+    // Many discs have a setup program, so one of another size tells nothing.
+    .{ .file = "SETUP.EXE", .size = 639_042_179, .release = .{ .name = "Russian release by 7 Wolf", .one_medium = true } },
+};
+
+/// Which of the game's discs `disc` is, or null when it is another.
+fn mediumOf(io: Io, disc: Disc) !?contract.Medium.Found {
+    for (&editions) |*edition| {
+        if (try disc.sizeOf(io, edition.file) == edition.size) return .{ .medium = 0, .edition = .{ .known = &edition.release } };
+    }
+    if (try disc.sizeOf(io, cabinet)) |size| return .{ .medium = 0, .edition = .{ .unknown = .{ .file = cabinet, .size = size } } };
+    if (try disc.sizeOf(io, second_archive) != null) return .{ .medium = 1, .edition = .untold };
+    return null;
+}
 
 const settings = [_]Setting{
     volume("Mastervolume", "Master volume", "Everything you hear", 127),
@@ -54,12 +85,14 @@ const needed = [_][]const []const u8{
 /// The folder OpenReliant's guide installs the game in, which is looked at before the others.
 const suggested_folder = "StarLancer";
 
-/// Finds the game in `path`, or else in a folder directly in it, as OpenReliant does when it isn't
-/// given a folder. OpenReliant doesn't look inside the folder it is given.
-fn inspect(arena: Allocator, io: Io, path: []const u8) contract.InspectError!contract.Inspection {
+/// Finds the game in the folder `path`, or else in a folder directly in it, as OpenReliant does when
+/// it isn't given a folder. OpenReliant doesn't look inside the folder it is given. A folder without
+/// the game may hold a disc's files, and a file may be a disc's image.
+fn inspect(arena: Allocator, io: Io, path: []const u8, engine: ?[]const u8) contract.InspectError!contract.Inspection {
     var folder = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| return switch (err) {
         error.Canceled => |canceled| canceled,
-        error.FileNotFound, error.NotDir => .no_folder,
+        error.FileNotFound => .no_folder,
+        error.NotDir => inspectFile(arena, io, path, engine),
         else => .{ .unreadable = err },
     };
     defer folder.close(io);
@@ -84,7 +117,23 @@ fn inspect(arena: Allocator, io: Io, path: []const u8) contract.InspectError!con
         };
         if (lacks == null) return .{ .installed = try std.fs.path.join(arena, &.{ path, name }) };
     }
-    return .{ .missing = file };
+    const medium = mediumOf(io, .{ .folder = folder }) catch |err| return switch (err) {
+        error.Canceled => |canceled| canceled,
+        else => .{ .unreadable = err },
+    };
+    return if (medium) |found| .{ .medium = found } else .{ .missing = file };
+}
+
+fn inspectFile(arena: Allocator, io: Io, path: []const u8, engine: ?[]const u8) contract.InspectError!contract.Inspection {
+    const files = switch (try readImage(arena, io, path, engine)) {
+        .files => |files| files,
+        .not => |why| return why,
+    };
+    const medium = mediumOf(io, .{ .image = files }) catch |err| return switch (err) {
+        error.Canceled => |canceled| canceled,
+        else => .{ .unreadable = err },
+    };
+    return if (medium) |found| .{ .medium = found } else .{ .nothing = .other_disc };
 }
 
 /// The first of the game's files that `folder` lacks, or null when it has them all. Names match in
@@ -185,16 +234,77 @@ test inspect {
         .{ .path = "deep", .missing = "resource.hog" },
         .{ .path = "nested", .installed = "nested" },
     }) |case| {
-        const inspection = try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, case.path }));
+        const inspection = try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, case.path }), null);
         if (case.installed) |folder| {
             const expected = try std.fs.path.resolve(arena, &.{ root, folder });
             try testing.expectEqualStrings(expected, inspection.installed);
         } else try testing.expectEqualStrings(case.missing.?, inspection.missing);
     }
-    for ([_][]const u8{ "nowhere", "whole/language.dll" }) |path| {
-        const inspection = try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, path }));
-        try testing.expectEqual(contract.Inspection.no_folder, inspection);
+    try testing.expect(try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, "nowhere" }), null) == .no_folder);
+    // A file is read by the engine's tool.
+    const file = try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, "whole/language.dll" }), null);
+    try testing.expect(file.nothing == .no_engine);
+}
+
+test "a disc is known by the files on its image" {
+    var tool: stand_in.Program = try .create("sltool");
+    defer tool.destroy();
+    const arena = tool.arena();
+    const engine = try std.fs.path.join(arena, &.{ tool.folder, "openreliant" });
+    // Its name says nothing of what it holds.
+    const image = try std.fs.path.join(arena, &.{ tool.folder, "holiday.jpg" });
+    try tool.tmp.dir.writeFile(testing.io, .{ .sub_path = "holiday.jpg", .data = "made up" });
+    const first =
+        \\            2000-02-24 12:00  GAME/
+        \\     76000  2000-02-24 12:00  GAME/CD1.HOG
+        \\ {d}  2000-02-24 12:00  {s}
+        \\
+    ;
+    const Case = struct { list: []const u8, medium: usize = 0, release: ?[]const u8 = null, unknown: ?u64 = null };
+    for ([_]Case{
+        .{ .list = try std.fmt.allocPrint(arena, first, .{ 226_746_308, "LANCER.CAB" }), .release = "English release" },
+        .{ .list = try std.fmt.allocPrint(arena, first, .{ 222_899_028, "lancer.cab" }), .release = "French release" },
+        .{ .list = try std.fmt.allocPrint(arena, first, .{ 226_777_854, "LANCER.CAB" }), .release = "German release" },
+        .{ .list = try std.fmt.allocPrint(arena, first, .{ 639_042_179, "setup.EXE" }), .release = "Russian release by 7 Wolf" },
+        .{ .list = try std.fmt.allocPrint(arena, first, .{ 200_000_000, "LANCER.CAB" }), .unknown = 200_000_000 },
+        .{ .list = "     76000  2000-02-24 12:00  GAME/CD2.HOG\n", .medium = 1 },
+    }) |case| {
+        try tool.reply("play", .{ .stdout = case.list });
+        const found = (try game.inspect(arena, testing.io, image, engine)).medium;
+        try testing.expectEqual(case.medium, found.medium);
+        if (case.release) |name| {
+            try testing.expectEqualStrings(name, found.edition.known.name);
+            try testing.expectEqual(std.mem.startsWith(u8, name, "Russian"), found.edition.known.one_medium);
+        } else if (case.unknown) |size| {
+            try testing.expectEqualStrings("LANCER.CAB", found.edition.unknown.file);
+            try testing.expectEqual(size, found.edition.unknown.size);
+        } else try testing.expect(found.edition == .untold);
     }
+    try tool.reply("play", .{ .stdout = "        13  2000-02-24 12:00  SETUP.EXE\n" });
+    try testing.expect((try game.inspect(arena, testing.io, image, engine)).nothing == .other_disc);
+}
+
+test "a folder can hold a disc's files" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(testing.io, ".", arena);
+    try makeFiles(&tmp, "one", &.{ "lancer.cab", "setup.exe" });
+    try makeFiles(&tmp, "two/game", &.{"cd2.hog"});
+    // Images in a folder aren't looked for.
+    try makeFiles(&tmp, "images", &.{ "disc 1.iso", "disc 2.iso" });
+    // The game that a folder holds comes first.
+    try makeFiles(&tmp, "game", &whole_game);
+    try makeFiles(&tmp, "game", &.{"lancer.cab"});
+    const one = try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, "one" }), null);
+    try testing.expectEqual(0, one.medium.medium);
+    try testing.expectEqual("made up".len, one.medium.edition.unknown.size);
+    const two = try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, "two" }), null);
+    try testing.expectEqual(1, two.medium.medium);
+    try testing.expect(try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, "images" }), null) == .missing);
+    try testing.expect(try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, "game" }), null) == .installed);
 }
 
 test "the four volumes are read from the game's file, and nothing else of it changes" {
@@ -235,7 +345,7 @@ test "looking at the game's folder changes nothing in it" {
     defer tmp.cleanup();
     try makeFiles(&tmp, ".", &whole_game);
     const before = try listing(arena, tmp.dir);
-    const inspection = try game.inspect(arena, testing.io, try tmp.dir.realPathFileAlloc(testing.io, ".", arena));
+    const inspection = try game.inspect(arena, testing.io, try tmp.dir.realPathFileAlloc(testing.io, ".", arena), null);
     try testing.expect(inspection == .installed);
     try testing.expectEqualStrings(before, try listing(arena, tmp.dir));
 }

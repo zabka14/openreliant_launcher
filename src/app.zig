@@ -65,16 +65,22 @@ pub const App = struct {
     fn picked(app: *App, path: []const u8) Allocator.Error!void {
         switch (app.picking) {
             .game_folder => try app.launcher.pickFolder(path),
-            .engine_program => try app.launcher.pickEngine(path),
+            .engine_file => try app.launcher.pickEngine(path),
             .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
+            .disc => |index| try app.launcher.pickDisc(index, path),
         }
     }
 
     /// Draws the current screen, then does what it asked for.
     pub fn frame(app: *App) Allocator.Error!void {
-        var view: views.View = .{ .launcher = app.launcher, .version = app.version };
+        const dropped = app.window.takeDrop();
+        var view: views.View = .{
+            .launcher = app.launcher,
+            .version = app.version,
+            .drop = if (dropped) |drop| .{ .x = drop.x, .y = drop.y } else null,
+        };
         if (app.screen == .mods) view.picture = app.modPicture();
         app.screens.draw(app.screen, &view);
         if (view.go) |screen| {
@@ -92,7 +98,13 @@ pub const App = struct {
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
         if (view.cancel_download) app.launcher.cancelDownload();
+        if (view.cancel_import) app.launcher.cancelImport();
         if (view.pick) |pick| try app.openDialog(pick);
+        if (view.drop_disc) |first| if (dropped) |drop| {
+            const count = app.launcher.discs.game.media.len;
+            for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
+        };
+        if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
         if (view.cancel_copy) app.launcher.cancelCopy();
         // An open dialog may be for the installation shown, so that one stays.
         if (!app.dialog.isOpen()) {

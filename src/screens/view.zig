@@ -22,8 +22,17 @@ pub const View = struct {
     download: bool = false,
     /// Set to stop the download.
     cancel_download: bool = false,
+    /// Set to stop adding the archive that the player picked.
+    cancel_import: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
+    /// What the player dropped on the window during this frame, and where: in ImGui's pixels.
+    drop: ?Drop = null,
+    /// Set to the place of the medium whose field took the drop. What is dropped with a first file is
+    /// for the fields that follow.
+    drop_disc: ?usize = null,
+    /// Set to add the installed game that was given for this medium.
+    add_from_disc: ?usize = null,
     /// Set to the id of another installation, to show that one.
     select: ?[]const u8 = null,
     /// Set to give the installation shown another name.
@@ -61,6 +70,8 @@ pub const Picture = struct {
     height: u32,
 };
 
+pub const Drop = struct { x: f32, y: f32 };
+
 pub const Open = union(enum) {
     /// A text file, by its path.
     file: []const u8,
@@ -81,11 +92,14 @@ pub const Pick = struct {
 
     pub const What = union(enum) {
         game_folder,
-        engine_program,
+        /// The engine's program, or an archive of the engine.
+        engine_file,
         /// Where the installation shown is now.
         moved_folder,
         /// The folder to copy the installation shown in.
         copy_folder,
+        /// The place of the medium that it is for, in the game's `media`.
+        disc: usize,
         /// The path one of the game's settings holds.
         game_setting: *const Setting,
     };

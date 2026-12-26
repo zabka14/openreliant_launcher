@@ -14,6 +14,8 @@ pub const Problem = union(enum) {
     /// The folder doesn't hold the game: `file` is the first missing.
     file_missing: struct { folder: []const u8, file: []const u8 },
     no_folder: []const u8,
+    /// The folder holds the files of a medium, not the installed game.
+    disc_files: struct { folder: []const u8, medium: []const u8 },
     folder_unreadable: struct { folder: []const u8, err: anyerror },
     /// The program at this path didn't answer as the engine.
     not_engine: []const u8,
@@ -52,6 +54,8 @@ pub const Problem = union(enum) {
     digest_wrong: []const u8,
     /// The store didn't take the archive `file`. The launcher needs the one for `needed`.
     archive_refused: struct { file: []const u8, why: store.Refusal, needed: releases.Target },
+    /// The archive `file` couldn't be read, or its engine written to the store.
+    import_failed: struct { file: []const u8, err: anyerror },
 
     /// The problem in words, for the player of `game`.
     pub fn words(problem: Problem, arena: Allocator, game: *const Game) Allocator.Error![]const u8 {
@@ -60,6 +64,7 @@ pub const Problem = union(enum) {
         return switch (problem) {
             .file_missing => |what| strings.fill(arena, texts.file_missing, .{ .folder = what.folder, .game = game.name, .file = what.file }),
             .no_folder => |folder| strings.fill(arena, texts.no_folder, .{ .folder = folder, .game = game.name }),
+            .disc_files => |what| strings.fill(arena, texts.disc_files, .{ .folder = what.folder, .game = game.name, .medium = what.medium }),
             .folder_unreadable => |what| strings.fill(arena, texts.folder_unreadable, .{ .folder = what.folder, .reason = strings.reason(what.err) }),
             .not_engine => |program| strings.fill(arena, texts.not_engine, .{ .file = std.fs.path.basename(program), .engine = engine.name, .program = engine.program }),
             .engine_too_old => |version| tooOld(arena, texts.engine_too_old, engine, version),
@@ -88,6 +93,7 @@ pub const Problem = union(enum) {
             .release_too_old => |version| tooOld(arena, texts.release_too_old, engine, version),
             .release_unready => |version| strings.fill(arena, texts.release_unready, .{ .engine = engine.name, .version = try print(arena, version) }),
             .digest_wrong => |file| strings.fill(arena, texts.digest_wrong, .{ .file = file }),
+            .import_failed => |what| strings.fill(arena, texts.import_failed, .{ .file = what.file, .reason = strings.reason(what.err) }),
             .archive_refused => |what| switch (what.why) {
                 .not_engine => strings.fill(arena, texts.archive_not_engine, .{ .file = what.file, .engine = engine.name }),
                 .damaged => strings.fill(arena, texts.archive_damaged, .{ .file = what.file }),
