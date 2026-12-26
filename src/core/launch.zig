@@ -106,6 +106,15 @@ fn openErrors(io: Io, path: []const u8) Io.Cancelable!?Io.File {
 
 const testing = std.testing;
 
+/// Waits for the event a launch starts with. The program may run a moment before it is sent.
+fn waitStarted(job: *Launch) !void {
+    for (0..2000) |_| {
+        if (job.next()) |event| return testing.expectEqual(Event.started, event);
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    return error.TestTimedOut;
+}
+
 /// Waits for the event a launch ends with, past the one it starts with.
 fn waitEvent(job: *Launch) !Event {
     for (0..2000) |_| {
@@ -126,7 +135,7 @@ test "the game runs until it ends, and says how it ended" {
     defer job.destroy();
     try job.start(run, .{Command{ .argv = &.{ engine.path, "--play", "the folder" }, .errors = errors }});
     try testing.expectEqualStrings("--play\nthe folder\n", try engine.arguments());
-    try testing.expectEqual(Event.started, job.next().?);
+    try waitStarted(job);
     try testing.expectEqual(null, job.next());
     try testing.expect(!job.isOver());
 

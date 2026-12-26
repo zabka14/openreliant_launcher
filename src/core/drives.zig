@@ -144,6 +144,8 @@ fn watch(job: *Look, game: *const Game, mounted: Mounted) Io.Cancelable!void {
     defer memory.deinit();
     var known: ?[]const Known = null;
     while (true) : (try job.io.sleep(interval, .awake)) {
+        // The system tells of a cancel once, which may have been lost while something was read.
+        try job.check();
         _ = memory.reset(.retain_capacity);
         look(job, game, mounted, memory.allocator(), &known) catch |err| switch (err) {
             error.Canceled => |canceled| return canceled,
@@ -264,6 +266,29 @@ test "a disc is read once, and nothing is read when nobody wants to know" {
     const lists = fake.lists.load(.monotonic);
     try testing.io.sleep(.fromMilliseconds(2200), .awake);
     try testing.expectEqual(lists, fake.lists.load(.monotonic));
+}
+
+test "the looking stops even when what reads the drives loses the cancel" {
+    const Deaf = struct {
+        looks: std.atomic.Value(usize) = .init(0),
+
+        fn list(context: ?*anyopaque, _: Allocator, io: Io) contract.InspectError![]const Place {
+            const deaf: *@This() = @ptrCast(@alignCast(context.?));
+            // The first look finds nothing, and the next ones nothing new, so that nothing is sent.
+            if (deaf.looks.fetchAdd(1, .monotonic) > 0) io.sleep(.fromSeconds(60), .awake) catch {};
+            return &.{};
+        }
+    };
+    var deaf: Deaf = .{};
+    var drives: Drives = .init(testing.allocator, testing.io, null, &stand_in.game);
+    defer drives.deinit();
+    drives.mounted = .{ .context = &deaf, .listFn = Deaf.list };
+    _ = try waitNews(&drives);
+    for (0..2000) |_| {
+        if (deaf.looks.load(.monotonic) > 1) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    } else return error.TestTimedOut;
+    try waitStopped(&drives);
 }
 
 test "a drive that takes long to answer holds nothing back" {
