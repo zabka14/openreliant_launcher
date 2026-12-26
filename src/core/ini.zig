@@ -158,7 +158,7 @@ pub const Document = struct {
 };
 
 /// The section a line that starts with `[` names, or null when nothing closes it.
-fn heading(line: []const u8) ?[]const u8 {
+pub fn heading(line: []const u8) ?[]const u8 {
     const close = std.mem.findScalar(u8, line, ']') orelse return null;
     return std.mem.trim(u8, line[1..close], " \t");
 }

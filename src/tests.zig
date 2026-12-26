@@ -10,7 +10,9 @@ test {
     _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
     _ = @import("core/engines.zig");
+    _ = @import("core/field.zig");
     _ = @import("core/game.zig");
+    _ = @import("core/game_settings.zig");
     _ = @import("core/held.zig");
     _ = @import("core/ini.zig");
     _ = @import("core/instance.zig");
@@ -23,6 +25,7 @@ test {
     _ = @import("core/launcher.zig");
     _ = @import("core/paths.zig");
     _ = @import("core/process.zig");
+    _ = @import("core/profile.zig");
     _ = @import("core/stand_in.zig");
     _ = @import("core/stand_in_program.zig");
     _ = @import("core/strings.zig");
@@ -35,8 +38,10 @@ test {
     _ = @import("platform/window.zig");
     _ = @import("screens/home.zig");
     _ = @import("screens/screens.zig");
+    _ = @import("screens/settings.zig");
     _ = @import("screens/view.zig");
     _ = @import("ui/fonts.zig");
+    _ = @import("ui/form.zig");
     _ = @import("ui/gui.zig");
     _ = @import("ui/layout.zig");
     _ = @import("ui/page.zig");

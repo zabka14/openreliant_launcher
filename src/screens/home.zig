@@ -42,6 +42,9 @@ pub const Home = struct {
             page.open(.buttons);
             defer page.close();
             if (widgets.button(strings.common.play, .{ .kind = .main, .enabled = launcher.canPlay() })) view.play = true;
+            if (launcher.game.settings != null) {
+                if (widgets.button(strings.home.settings, .{ .enabled = launcher.installation() != null })) view.go = .settings;
+            }
             if (launcher.notice) |notice| {
                 if (notice.log) |path| if (widgets.button(strings.home.open_log, .{})) {
                     view.open = .{ .file = path };

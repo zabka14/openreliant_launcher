@@ -13,6 +13,13 @@ pub fn title(words: []const u8) void {
     label(theme.text_strong, words);
 }
 
+/// The name of a group of controls.
+pub fn heading(words: []const u8) void {
+    fonts.push(.semibold, fonts.size.body);
+    defer fonts.pop();
+    label(theme.text_strong, words);
+}
+
 /// Text that wraps at the slot's width.
 pub fn text(words: []const u8) void {
     c.ImGui_PushTextWrapPos(0);
@@ -34,7 +41,8 @@ pub fn note(words: []const u8) void {
     label(theme.text_off, words);
 }
 
-fn label(color: theme.Color, words: []const u8) void {
+/// Text in a colour of its own.
+pub fn label(color: theme.Color, words: []const u8) void {
     c.ImGui_PushStyleColor(c.ImGuiCol_Text, color);
     defer c.ImGui_PopStyleColor();
     c.ImGui_TextUnformattedEx(words.ptr, words.ptr + words.len);

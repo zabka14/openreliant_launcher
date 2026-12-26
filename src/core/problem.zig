@@ -22,6 +22,9 @@ pub const Problem = union(enum) {
     game_failed: ?[]const u8,
     /// The settings can't be written.
     not_kept: anyerror,
+    /// The game's settings file, called `file`, can't be read or written.
+    game_settings_unread: struct { file: []const u8, err: anyerror },
+    game_settings_not_kept: struct { file: []const u8, err: anyerror },
     /// The system opened no program for this file or page, for this reason of its own.
     not_opened: struct { what: []const u8, why: []const u8 },
     /// The system's dialog didn't open, for this reason of its own.
@@ -49,6 +52,8 @@ pub const Problem = union(enum) {
             else
                 strings.fill(arena, texts.game_failed, .{ .game = game.name }),
             .not_kept => |err| strings.fill(arena, texts.not_kept, .{ .reason = strings.reason(err) }),
+            .game_settings_unread => |what| strings.fill(arena, texts.game_settings_unread, .{ .file = what.file, .reason = strings.reason(what.err) }),
+            .game_settings_not_kept => |what| strings.fill(arena, texts.game_settings_not_kept, .{ .file = what.file, .reason = strings.reason(what.err) }),
             .not_opened => |what| strings.fill(arena, texts.not_opened, .{ .what = what.what, .reason = what.why }),
             .no_dialog => |why| strings.fill(arena, texts.no_dialog, .{ .reason = why }),
             .no_thread => |err| strings.fill(arena, texts.no_thread, .{ .reason = strings.reason(err) }),

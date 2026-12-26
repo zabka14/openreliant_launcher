@@ -2,6 +2,8 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const Value = @import("../core/field.zig").Value;
+const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Screen = @import("screens.zig").Screen;
 
@@ -14,6 +16,8 @@ pub const View = struct {
     go: ?Screen = null,
     /// Set to start the game.
     play: bool = false,
+    /// Set to change one of the game's settings.
+    set: ?struct { setting: *const Setting, value: Value } = null,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
     /// Set, when the player clicked for it alone, to open something outside the launcher.
@@ -37,7 +41,12 @@ pub const Pick = struct {
     /// The folder the dialog opens on.
     start: ?[]const u8 = null,
 
-    pub const What = enum { game_folder, engine_program };
+    pub const What = union(enum) {
+        game_folder,
+        engine_program,
+        /// The path one of the game's settings holds.
+        game_setting: *const Setting,
+    };
 
     pub const Filter = struct {
         /// A name from the table of strings.

@@ -5,8 +5,8 @@ reimplementation of StarLancer's engine. It will get OpenReliant, install the ga
 discs, and start it.
 
 **Status:** the launcher starts a game that is already installed, with an OpenReliant program that is
-already on the machine (1.1.0-rc.3 or later). It doesn't download or install anything yet: the
-[issues](../../issues) hold the plan.
+already on the machine (1.1.0-rc.3 or later), and sets the game's volumes. It doesn't download or
+install anything yet: the [issues](../../issues) hold the plan.
 
 The launcher ships nothing of the game: you need your own copy of StarLancer.
 

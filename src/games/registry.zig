@@ -27,6 +27,13 @@ pub fn find(id: []const u8) ?*const Game {
     return null;
 }
 
+test "each setting of a game has an id of its own, and makes sense" {
+    for (all) |game| if (game.settings) |described| for (described.settings, 0..) |setting, index| {
+        try std.testing.expect(setting.field.isValid());
+        for (described.settings[0..index]) |before| try std.testing.expect(!std.mem.eql(u8, before.field.id, setting.field.id));
+    };
+}
+
 test "each game has an id of its own" {
     for (all) |game| {
         try std.testing.expect(contract.isId(game.id));

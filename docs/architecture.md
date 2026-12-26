@@ -31,6 +31,8 @@ the network through the `std.Io` it is given.
   a struct that keeps its state between frames, with a `draw` that takes a `View`: what the program
   gives a screen, and where a screen asks for what it can't do itself, such as opening another one.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
+- **A setting of a game** is a line in the list its description gives, with the section and the key the
+  game's file has it under. The settings screen draws it as it is.
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
@@ -46,12 +48,15 @@ game while it runs, and the last problem. The screens show it. `App.update` lets
 jobs sent at each frame, and while the window is minimised.
 
 `src/core/game.zig` says what the launcher asks of a game: its name, its engine, whether a folder
-holds it, and what the engine is given to play it. `src/games/` answers for each game.
+holds it, what the engine is given to play it, and the settings the player can change. `src/games/` answers for each game.
 
 | File | Holds |
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
+| `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
+| `src/core/profile.zig` | The form of that file, with the game's own rules |
+| `src/core/field.zig` | Something the player can set, as data |
 | `src/core/launch.zig` | Starting the game, and how it ended |
 | `src/core/held.zig` | Files that a running program holds, which tell that it still runs |
 | `src/core/crash.zig` | What is kept when the game stops with an error |
@@ -92,6 +97,34 @@ standard error, and its log, of which it takes the last 8 MiB. It keeps the last
 A log older than the run is left out. The home screen then has a button that opens the file, and one
 that opens the page to report a problem, both from the engine's description. Nothing outside the
 launcher opens without a click.
+
+## The game's settings
+
+A game keeps its settings in a file of its folder, which its description names together with the
+settings to offer. The launcher has no copy of them: it shows what the file of the installation
+holds, and writes each change there as the player makes it.
+
+- The file is read again when the player opens the settings screen, when the game ends, and before
+  each change, so that a change made elsewhere in the meantime stays.
+- A change writes the lines of the keys that changed, and nothing at all when the setting has that
+  value already. The rest of the file stays byte for byte.
+- It is written whole to a temporary file beside it, which then takes its place. A file that isn't
+  there is made at the first change. A file that is there but can't be read is never written.
+- Nothing is written while the game runs, since the game writes the whole file as it ends. The screen
+  then shows the settings without letting the player change them. The launcher doesn't know of a game
+  started without it, as said above, and a change made during that game is lost when it ends.
+
+`src/core/profile.zig` follows OpenReliant's reader of such files, whose rules differ from those of
+`launcher.ini` (`src/core/ini.zig`): there are no comments, a byte order mark hides the first section,
+only the first section of a name and the first line of a key count, a value can stand between quotes,
+and a new file has Windows' line endings. A key the launcher writes looks as if the game had written
+it.
+
+A setting is a `Field` (`src/core/field.zig`) with its place in the file. A field has an id, a group, a
+label, an explanation, and a kind: a switch, a choice, a range, a text or a path. `Form`
+(`src/ui/form.zig`) draws any list of fields and tells what the player did. A slider or a text counts as
+one change, once the player lets go of it. The form knows nothing of a file or a game, so that other
+options can use it.
 
 ## One launcher at a time
 
@@ -144,6 +177,8 @@ the user (`src/platform/user_folder.zig`).
 | `logs/crash-<date>-<time>.txt` | What was set aside when the game stopped with an error, named after the time in UTC |
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
 | `engines/`, `downloads/`, `cache/`, `games/` | Named for later, and not made yet |
+
+The launcher also writes the game's settings file, in the game's folder.
 
 `src/core/settings.zig` reads `launcher.ini` and writes it, through a temporary file that then takes
 its place. `src/core/ini.zig` changes the lines of the keys that change and leaves the others as they

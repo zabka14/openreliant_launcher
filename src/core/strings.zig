@@ -37,6 +37,8 @@ pub const common = struct {
     pub const choose = "Choose";
     pub const change = "Change";
     pub const version = "Version {version}";
+    pub const back = "Back";
+    pub const none = "None";
 };
 
 /// The home screen, `src/screens/home.zig`.
@@ -51,6 +53,15 @@ pub const home = struct {
     /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
+    pub const settings = "Settings";
+};
+
+/// The screen of the game's settings, `src/screens/settings.zig`.
+pub const settings = struct {
+    pub const title = "Settings";
+    pub const about = "Saved as you change them, for {game} in {folder}.";
+    pub const playing = "{game} is running, and saves its settings as it ends. Change them after that.";
+    pub const no_game = "Choose the folder {game} is installed in first.";
 };
 
 /// The filters of the system's file dialog.
@@ -72,6 +83,8 @@ pub const problems = struct {
     pub const game_failed_why = "{game} stopped with an error: {reason}";
     pub const not_opened = "{what} can't be opened: {reason}.";
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
+    pub const game_settings_unread = "{file} can't be read: {reason}. The settings can't be changed.";
+    pub const game_settings_not_kept = "The change wasn't saved, because {file} can't be written: {reason}.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
 };

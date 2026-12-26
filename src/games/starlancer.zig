@@ -6,6 +6,7 @@ const Io = std.Io;
 
 const contract = @import("../core/game.zig");
 const Game = contract.Game;
+const Setting = @import("../core/game_settings.zig").Setting;
 const openreliant = @import("openreliant.zig");
 
 pub const game: Game = .{
@@ -14,7 +15,30 @@ pub const game: Game = .{
     .engine = &openreliant.engine,
     .inspect = inspect,
     .arguments = arguments,
+    .settings = .{ .file = "starlancer.ini", .settings = &settings },
 };
+
+const settings = [_]Setting{
+    volume("Mastervolume", "Master volume", "Everything you hear", 127),
+    volume("Musicvolume", "Music volume", "Menus and missions", 80),
+    volume("Fxvolume", "Effects volume", "Weapons, engines and explosions", 80),
+    volume("Speechvolume", "Speech volume", "Voices", 127),
+};
+
+/// One of the volumes the game keeps, with the value it has without a line of its own.
+fn volume(key: []const u8, label: []const u8, explanation: []const u8, default: i32) Setting {
+    return .{
+        .section = "Sound",
+        .key = key,
+        .field = .{
+            .id = key,
+            .group = "Sound",
+            .label = label,
+            .explanation = explanation,
+            .kind = .{ .range = .{ .min = 0, .max = 127, .default = default } },
+        },
+    };
+}
 
 /// The files a folder needs to count as the game, which are the ones OpenReliant looks for before it
 /// starts, in its order. Each comes with the other names it goes by.
@@ -109,6 +133,7 @@ pub const own_words = [_][]const u8{
 };
 
 const testing = std.testing;
+const SettingsFile = @import("../core/game_settings.zig").File;
 
 /// Makes the files `names`, empty, in `folder` of `tmp`.
 fn makeFiles(tmp: *testing.TmpDir, folder: []const u8, names: []const []const u8) !void {
@@ -168,6 +193,36 @@ test inspect {
     for ([_][]const u8{ "nowhere", "whole/language.dll" }) |path| {
         const inspection = try game.inspect(arena, testing.io, try std.fs.path.join(arena, &.{ root, path }));
         try testing.expectEqual(contract.Inspection.no_folder, inspection);
+    }
+}
+
+test "the four volumes are read from the game's file, and nothing else of it changes" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // Shaped like the file OpenReliant leaves.
+    const start = "[Sound]\r\nMastervolume=100\r\nFxvolume=20\r\n";
+    const end = "Speechvolume=126\r\n[Device]\r\nView=1\r\ngamma=110\r\nXres=640\r\n\r\n[KeyConfig]\r\nJoystickInvert=1\r\n\r\n" ++
+        "[OpenReliant]\r\nOriginal=1\r\nSomeFutureKey = \"kept as it is\"\r\n\r\n[OpenReliantMods]\r\nb.hog=1\r\na=0\r\n\r\n[CallsignList]\r\nname00=SAMPLE\r\n";
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "StarLancer.ini", .data = start ++ "Musicvolume=30\r\n" ++ end });
+    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", arena);
+    var file: SettingsFile = try .open(testing.allocator, testing.io, folder, game.settings.?.file);
+    defer file.deinit();
+    for (game.settings.?.settings, [_]i32{ 100, 30, 20, 126 }) |setting, expected| {
+        try testing.expectEqual(expected, setting.read(&file.document).range);
+    }
+    try file.set(testing.io, game.settings.?.settings[1], .{ .range = 31 });
+    const written = try tmp.dir.readFileAlloc(testing.io, "StarLancer.ini", arena, .unlimited);
+    try testing.expectEqualStrings(start ++ "Musicvolume=31\r\n" ++ end, written);
+}
+
+test "without a file, the volumes are the game's own" {
+    var document: @import("../core/profile.zig").Document = .init(testing.allocator);
+    defer document.deinit();
+    for (game.settings.?.settings, [_]i32{ 127, 80, 80, 127 }) |setting, expected| {
+        try testing.expectEqual(expected, setting.read(&document).range);
     }
 }
 
