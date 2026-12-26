@@ -13,6 +13,8 @@ test {
     _ = @import("core/stand_in_archive.zig");
     _ = @import("core/condition.zig");
     _ = @import("core/copy.zig");
+    _ = @import("core/delete.zig");
+    _ = @import("core/leftovers.zig");
     _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
     _ = @import("core/disk.zig");
@@ -47,6 +49,7 @@ test {
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
     _ = @import("screens/add.zig");
+    _ = @import("screens/confirm.zig");
     _ = @import("screens/home.zig");
     _ = @import("screens/library.zig");
     _ = @import("screens/screens.zig");

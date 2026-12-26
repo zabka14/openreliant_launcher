@@ -12,6 +12,9 @@ const paths = @import("paths.zig");
 const stand_in = @import("stand_in.zig");
 
 pub const Event = union(enum) {
+    /// A question, for the settings to name this folder before it is made (`leftovers.zig`). The copy
+    /// goes on once it is answered.
+    making: []const u8,
     /// The files are counted, or some were copied.
     progress: Progress,
     /// The copy is whole, in this folder. Even a copy that was cancelled too late sends it.
@@ -47,11 +50,22 @@ pub const Command = struct {
 const unfinished = ".partial";
 /// Where the files go in that folder. A game is looked for in a folder and in those directly in it,
 /// so it isn't found this far down if the launcher stops halfway.
-const inside = "unfinished" ++ std.fs.path.sep_str ++ "copy";
+const inside_first = "unfinished";
+const inside = inside_first ++ std.fs.path.sep_str ++ "copy";
 
 const buffer_size = 1024 * 1024;
 /// How many bytes are copied between two events.
 const step = 8 * buffer_size;
+
+/// Whether the folder `name` of `parent` holds what a copy that isn't whole does, and nothing else.
+pub fn isUnfinished(io: Io, parent: Io.Dir, name: []const u8) !bool {
+    if (!std.mem.endsWith(u8, name, unfinished)) return false;
+    const folder = try parent.openDir(io, name, .{ .iterate = true, .follow_symlinks = false });
+    defer folder.close(io);
+    var entries = folder.iterate();
+    while (try entries.next(io)) |entry| if (!std.mem.eql(u8, entry.name, inside_first)) return false;
+    return true;
+}
 
 /// The job's work. What `command` points at must live as long as the job.
 pub fn run(job: *Copy, command: Command) Io.Cancelable!void {
@@ -103,6 +117,7 @@ const Work = struct {
         const to = try work.freeFolder();
         const partial = try std.mem.concat(arena, u8, &.{ to, unfinished });
         work.at = partial;
+        try job.ask(.{ .making = partial });
         // It fails if the folder is there, so what is removed below is only what this made.
         try cwd.createDir(io, partial, .default_dir);
         {
@@ -252,10 +267,18 @@ const Fixture = struct {
         try fixture.job.start(run, .{Command{ .from = try fixture.path("game"), .parent = try fixture.path(parent), .name = "game", .margin = margin }});
     }
 
-    /// The next event that isn't progress, or null once the job is over.
+    /// The next event that is neither progress nor the question, or null once the job is over.
     fn wait(fixture: *Fixture) !?Event {
         for (0..4000) |_| {
-            while (fixture.job.next()) |event| if (event != .progress) return event;
+            while (fixture.job.next()) |event| switch (event) {
+                .progress => {},
+                .making => |folder| {
+                    try testing.expect(std.mem.endsWith(u8, folder, unfinished));
+                    try testing.expectError(error.FileNotFound, Io.Dir.cwd().access(testing.io, folder, .{}));
+                    fixture.job.answer({});
+                },
+                else => return event,
+            };
             if (fixture.job.isOver()) return null;
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
@@ -300,6 +323,7 @@ test "a copy has every file and folder, and says how far it is in bytes" {
     const done = while (true) {
         if (fixture.job.next()) |event| switch (event) {
             .progress => |progress| total = progress.total,
+            .making => fixture.job.answer({}),
             .done => |path| break path,
             else => return error.TestUnexpectedResult,
         };
@@ -354,7 +378,11 @@ test "a copy that is cancelled leaves nothing" {
     }
     try fixture.start("other", 0);
     while (true) {
-        if (fixture.job.next()) |event| if (event.progress.done > 0) break;
+        if (fixture.job.next()) |event| switch (event) {
+            .progress => |progress| if (progress.done > 0) break,
+            .making => fixture.job.answer({}),
+            else => return error.TestUnexpectedResult,
+        };
         try testing.io.sleep(.fromMilliseconds(1), .awake);
     }
     // While it is copied, no folder has the copy's name, and none looks like the game.
@@ -376,7 +404,19 @@ test "a copy that can't be made says what stopped it" {
     try fixture.expectEntries("game", &.{ "game.dat", "mods", "nothing" });
 }
 
-test "a link to a file is copied as the file, and one to a folder is refused" {
+test "a game with a link to a folder in it isn't copied, and the link is named" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    try stand_in.linkFolder(testing.io, try fixture.path("game/mods"), try fixture.path("game/linked"));
+    try fixture.start("other", 0);
+    const failed = (try fixture.wait()).?.failed;
+    try testing.expectEqual(error.LinkToFolder, failed.err);
+    try testing.expect(try paths.same(testing.allocator, try fixture.path("game/linked"), failed.path));
+    try testing.expectEqual(null, try fixture.wait());
+    try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "other", .{}));
+}
+
+test "a link to a file is copied as the file" {
     var fixture: Fixture = try .create();
     defer fixture.destroy();
     // Windows lets only some users make links.
@@ -384,13 +424,4 @@ test "a link to a file is copied as the file, and one to a folder is refused" {
     try fixture.start("other", 0);
     try testing.expect((try fixture.wait()).? == .done);
     try fixture.expectFile("other/game/link.dat", "the game");
-
-    try fixture.tmp.dir.symLink(testing.io, "..", "game/loop", .{ .is_directory = true });
-    var second: Fixture = fixture;
-    second.job = try .create(testing.allocator, testing.io, null);
-    defer second.job.destroy();
-    try second.start("third", 0);
-    const failed = (try second.wait()).?.failed;
-    try testing.expectEqual(error.LinkToFolder, failed.err);
-    try testing.expect(std.mem.endsWith(u8, failed.path, "loop"));
 }

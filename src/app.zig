@@ -57,6 +57,7 @@ pub const App = struct {
             .engine_program => try app.launcher.pickEngine(path),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
+            .duplicate_folder => try app.launcher.duplicate(path),
         }
     }
 
@@ -70,10 +71,12 @@ pub const App = struct {
         if (view.cancel_download) app.launcher.cancelDownload();
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.cancel_copy) app.launcher.cancelCopy();
+        if (view.cancel_delete) app.launcher.cancelDelete();
         // An open dialog may be for the installation shown, so that one stays.
         if (!app.dialog.isOpen()) {
             if (view.select) |id| try app.launcher.select(id);
             if (view.remove) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
+            if (view.delete) if (app.launcher.installation()) |installation| try app.launcher.delete(installation.id);
         }
         if (view.rename) |name| if (app.launcher.installation()) |installation| try app.launcher.rename(installation.id, name);
         if (view.open) |what| {

@@ -8,22 +8,30 @@ const Installation = @import("../core/library.zig").Installation;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
 const list = @import("../ui/list.zig");
+const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const add = @import("add.zig");
+const confirm = @import("confirm.zig");
 const home = @import("home.zig");
 const View = @import("view.zig").View;
 
 pub const Library = struct {
     /// The name being changed, of the installation shown.
     renaming: ?list.NameField = null,
+    /// Whether the player is asked to confirm that the files of the installation shown are deleted.
+    confirming: bool = false,
+    /// Whether that question was drawn at the last frame.
+    asked: bool = false,
     /// The id of the installation shown at the last frame, in the list's memory. Null before the
     /// screen is drawn.
     shown: ?[]const u8 = null,
 
     pub fn draw(screen: *Library, view: *View) void {
         const launcher = view.launcher;
-        const page: Page = .begin(.initMany(&.{ .title, .text, .content, .buttons }));
+        var slots: Slots = .initMany(&.{ .title, .text, .content, .buttons });
+        if (launcher.copying != null) slots.insert(.progress);
+        const page: Page = .begin(slots);
         defer page.end();
         {
             page.open(.title);
@@ -44,9 +52,15 @@ pub const Library = struct {
             defer page.close();
             screen.drawList(view);
         }
+        if (launcher.copying) |copying| {
+            page.open(.progress);
+            defer page.close();
+            home.Home.drawProgress(copying);
+        }
         {
             page.open(.buttons);
             defer page.close();
+            _ = home.drawCancel(view);
             if (widgets.button(strings.common.back, .{})) view.go = .home;
             add.buttons(view);
         }
@@ -58,7 +72,10 @@ pub const Library = struct {
         const shown = if (launcher.installation()) |installation| installation.id else null;
         // An added one is at the end, which may be out of sight.
         const changed = if (shown) |id| screen.shown == null or !std.mem.eql(u8, screen.shown.?, id) else true;
-        if (changed) screen.renaming = null;
+        if (changed) {
+            screen.renaming = null;
+            screen.confirming = false;
+        }
         screen.shown = shown;
         for (launcher.library.items.items) |installation| {
             c.ImGui_PushID(gui.z(installation.id));
@@ -74,8 +91,11 @@ pub const Library = struct {
                 .enabled = launcher.canPick(),
             });
             if (selected) {
+                const asked = screen.confirming;
                 screen.drawActions(view, installation);
-                if (changed) c.ImGui_SetScrollHereY(1);
+                // The question is taller than the buttons it takes the place of.
+                if (changed or (asked and !screen.asked)) c.ImGui_SetScrollHereY(1);
+                screen.asked = asked;
             } else if (pressed) view.select = installation.id;
         }
     }
@@ -95,13 +115,24 @@ pub const Library = struct {
             screen.renaming = null;
             return;
         }
-        // Copying it and deleting it (issue #28) and its engine's version (issue #29) go here too.
+        if (screen.confirming) {
+            // What is asked about may have changed since.
+            const answer = if (launcher.canPick() and installation.isDeletable()) confirm.draw(installation) orelse return else .cancel;
+            if (answer == .delete) view.delete = true;
+            screen.confirming = false;
+            return;
+        }
+        // Its engine's version (issue #29) goes here too.
         if (widgets.button(strings.library.rename, .{})) screen.renaming = .init(installation.name);
+        if (installation.isWhole()) if (widgets.button(strings.library.duplicate, .{ .enabled = launcher.canPick() })) {
+            view.pick = .{ .what = .duplicate_folder, .kind = .folder, .start = std.fs.path.dirname(installation.folder) };
+        };
         // A folder that is gone can't be opened.
         const state = launcher.stateOf(installation);
         if (state == null or state.?.allows(.open_folder)) if (widgets.button(strings.actions.open_folder, .{})) {
             view.open = .{ .folder = installation.folder };
         };
         if (widgets.button(strings.actions.remove, .{ .enabled = launcher.canPick() })) view.remove = true;
+        if (installation.isDeletable() and widgets.button(strings.library.delete, .{ .enabled = launcher.canPick() })) screen.confirming = true;
     }
 };

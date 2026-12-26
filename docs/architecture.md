@@ -57,7 +57,9 @@ holds it, and what the engine is given to play it. `src/games/` answers for each
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
-| `src/core/disk.zig` | The room left on a disk, and moving a folder that another program looks at |
+| `src/core/leftovers.zig` | The folders of copies that aren't whole yet, named in the settings |
+| `src/core/delete.zig` | Deleting a folder the launcher made |
+| `src/core/disk.zig` | The room left on a disk, where another disk starts, and moving a folder that another program looks at |
 | `src/core/launch.zig` | Starting the game, and how it ended |
 | `src/core/download.zig` | Getting an engine: the job that looks for the latest release, fetches it, checks it and gives it to the store |
 | `src/core/releases.zig` | What GitHub says of an engine's releases, and the names of its archives |
@@ -93,7 +95,8 @@ Before any was played, or once that one is off the list, it shows the one shown 
 
 The home screen shows the installation and its Play button. "Change" opens the list
 (`src/screens/library.zig`), which gives each installation's name, folder and state. Under the one
-selected are its buttons: rename it, open its folder, and take it off the list. What its state asks for,
+selected are its buttons: rename it, duplicate it, open its folder, take it off the list, and delete its
+files where the launcher made the folder. What its state asks for,
 such as finding a folder again, is on the home screen.
 
 A new installation is named after its game, with a number where that name is taken. The player can give
@@ -202,7 +205,7 @@ line that fits:
 | State | When | What it offers |
 |---|---|---|
 | Not found | The folder is gone, or the game isn't directly in it any more | Find it, remove from the list, and open the folder where there is one |
-| Incomplete | An install into the folder didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
+| Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
 | Ready | | Play, open the folder |
@@ -216,7 +219,7 @@ folder of an install that stopped lacks files, the installation is incomplete, n
 - **An external engine** is asked for its version again, since the player may have replaced its program.
   A new version is kept in the settings. A managed engine only has to be there.
 - **`Incomplete`** is for the install to set before it starts (`Library.New.incomplete` or
-  `Library.setIncomplete`), and to take off once it has succeeded.
+  `Library.setIncomplete`), and to take off once it has succeeded. Deleting the files sets it too.
 - **Finding it** gives the installation another folder and keeps the rest. It then counts as a folder
   the launcher didn't make.
 - **Removing** takes the entry out of the settings and leaves the files alone.
@@ -230,12 +233,50 @@ folder of an install that stopped lacks files, the installation is incomplete, n
 - The copy never goes over a folder that is there: it takes the next free name, such as `Game 2`.
 - The files go two folders down in `<name>.partial`, where looking for a game doesn't find them. The
   copy gets its own name in one step, once it is whole. When it fails or is cancelled, the job removes
-  what it made. A launcher that is killed leaves the `.partial` folder, which the player can delete.
+  what it made.
+- The settings name the `.partial` folder from before it is made until it is gone. The next start of a
+  launcher that was killed deletes it, and so does the one after a copy that couldn't remove it. When
+  the folder holds something else too, the launcher leaves it, says so once, and forgets it.
 - The copies get the rights of new files, so that a game copied from a disc can be written to.
-- A link to a file is copied as the file. A link to a folder stops the copy, since it may lead
-  anywhere.
+- A link to a file is copied as the file. A link to a folder, such as a `mods` folder that several
+  installations share, stops the copy and is named. Copying the link would make both installations write
+  to the same files, and copying what it leads to could copy anything.
 
-After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was.
+After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was. After
+"Duplicate", the copy is an installation of its own, with the same engine, and is the one shown. An
+incomplete installation can't be duplicated.
+
+## Deleting an installation's files
+
+`Launcher.delete` is the only way to delete an installation's files, and `src/core/delete.zig` the only
+code that does it. It takes an installation of the list, never a bare path. The screens ask first
+(`src/screens/confirm.zig`): the question gives the folder's full path, and says that the saved games go
+with it.
+
+The job looks at the folder itself before anything is deleted, and refuses when:
+
+- the entry doesn't say that the launcher made the folder (`Made`), whatever its state;
+- the path isn't a full one, or the folder is the root of a disk, on Linux and macOS also a folder where
+  another disk is mounted;
+- the folder itself is a link to another one;
+- the folder is, or holds, a place that has to stay: a folder of the user's (home, documents, desktop and
+  the others the system names), the launcher's program or data folder, the folder of another
+  installation, even one of a game this version doesn't know, or an engine's program. The paths are
+  compared as they are written, then once their links are followed;
+- the game isn't in the folder any more, unless the installation is incomplete;
+- one of these can't be told.
+
+It then asks the launcher a last time, which answers no while the game runs, and which saves the mark
+`Incomplete` first. Nothing is deleted when the settings can't be saved. A launcher that stops halfway
+leaves the installation in the list as incomplete.
+
+A link in the folder is deleted, and what it leads to stays, on Windows junctions included. A disk mounted
+in the folder stops the deletion. So does the first file that can't be deleted: on Windows it is tried
+again for 2 seconds, since an antivirus may hold it. The installation then stays in the list, with the
+name of that file. It is incomplete when something was deleted, and as it was otherwise.
+
+Limits: the launcher doesn't know of a game started without it, and a folder that the player removed from
+the list then added again counts as theirs. **Unverified:** all of this on macOS.
 
 ## Slots
 
@@ -293,6 +334,7 @@ The settings have these sections:
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets |
 | `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
+| `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 
 An entry that this version doesn't understand stays in the file, and its id isn't given again.
