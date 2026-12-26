@@ -12,6 +12,8 @@ pub const engine: engines.Engine = .{
     // The first that reads every disc image and release the launcher offers to install from, and
     // that installs a translation.
     .minimum = std.SemanticVersion.parse("1.1.0-rc.3") catch unreachable,
+    .log = "openreliant.log",
+    .report = "https://github.com/OpenReliant/openreliant/issues/new/choose",
 };
 
 test engine {

@@ -8,6 +8,7 @@ test {
     _ = @import("cli.zig");
     _ = @import("main.zig");
     _ = @import("core/archive.zig");
+    _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
     _ = @import("core/stand_in_archive.zig");
     _ = @import("core/engines.zig");
@@ -17,7 +18,10 @@ test {
     _ = @import("core/game.zig");
     _ = @import("core/releases.zig");
     _ = @import("core/store.zig");
+    _ = @import("core/held.zig");
     _ = @import("core/ini.zig");
+    _ = @import("core/instance.zig");
+    _ = @import("core/pace.zig");
     _ = @import("core/job.zig");
     _ = @import("core/settings.zig");
     _ = @import("core/library.zig");
@@ -33,6 +37,7 @@ test {
     _ = @import("games/registry.zig");
     _ = @import("games/starlancer.zig");
     _ = @import("platform/dialog.zig");
+    _ = @import("platform/open.zig");
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
     _ = @import("screens/home.zig");

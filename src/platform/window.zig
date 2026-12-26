@@ -2,6 +2,7 @@
 //! backends to feed ImGui the events and draw what it makes.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c");
 
 pub const Error = error{Sdl};
@@ -47,6 +48,8 @@ pub const Window = struct {
     fixed_scale: bool,
     /// Whether the system asked the window to close.
     close_asked: bool = false,
+    /// Whether it was minimized by `stepAside`.
+    aside: bool = false,
     /// Frames left to draw before the window waits for the next event.
     busy_frames: u8 = settle_frames,
 
@@ -93,13 +96,12 @@ pub const Window = struct {
     /// while the window is minimized, when there is nothing to draw.
     pub fn readEvents(window: *Window) bool {
         var event: c.SDL_Event = undefined;
-        const minimized = c.SDL_GetWindowFlags(window.handle) & c.SDL_WINDOW_MINIMIZED != 0;
-        if (window.busy_frames == 0 or minimized) {
+        if (window.busy_frames == 0 or window.isMinimized()) {
             if (c.SDL_WaitEventTimeout(&event, idle_wait_ms)) window.handleEvent(&event);
         }
         while (c.SDL_PollEvent(&event)) window.handleEvent(&event);
         window.busy_frames -|= 1;
-        return c.SDL_GetWindowFlags(window.handle) & c.SDL_WINDOW_MINIMIZED == 0;
+        return !window.isMinimized();
     }
 
     fn handleEvent(window: *Window, event: *const c.SDL_Event) void {
@@ -113,6 +115,29 @@ pub const Window = struct {
             },
             else => {},
         }
+    }
+
+    /// Minimizes the window, until `comeBack`.
+    pub fn stepAside(window: *Window) void {
+        window.aside = c.SDL_MinimizeWindow(window.handle);
+        if (!window.aside) logError("SDL_MinimizeWindow");
+    }
+
+    /// Shows the window again after `stepAside`. Otherwise it stays as the player left it.
+    pub fn comeBack(window: *Window) void {
+        if (window.aside or window.isMinimized()) window.show();
+    }
+
+    /// Brings the window to the front, minimized or not. Some systems only make it ask for attention.
+    pub fn show(window: *Window) void {
+        window.aside = false;
+        if (window.isMinimized() and !c.SDL_RestoreWindow(window.handle)) logError("SDL_RestoreWindow");
+        if (!c.SDL_RaiseWindow(window.handle)) logError("SDL_RaiseWindow");
+        window.busy_frames = settle_frames;
+    }
+
+    fn isMinimized(window: *const Window) bool {
+        return c.SDL_GetWindowFlags(window.handle) & c.SDL_WINDOW_MINIMIZED != 0;
     }
 
     pub fn beginFrame(_: *Window) void {
@@ -153,6 +178,18 @@ pub const Window = struct {
 pub fn wake() void {
     var event: c.SDL_Event = .{ .type = c.SDL_EVENT_USER };
     if (!c.SDL_PushEvent(&event)) logError("SDL_PushEvent");
+}
+
+/// Lets another program bring its window to the front, such as the launcher that already runs.
+/// Windows allows that only to the program the player just used, which can pass it on.
+pub fn letOthersInFront() void {
+    if (builtin.os.tag != .windows) return;
+    const user32 = struct {
+        const any_process: u32 = std.math.maxInt(u32);
+        extern "user32" fn AllowSetForegroundWindow(process: u32) callconv(.winapi) c_int;
+    };
+    // The window still shows without it, behind the others.
+    _ = user32.AllowSetForegroundWindow(user32.any_process);
 }
 
 /// How many of the window's units a design pixel takes. SDL's display scale counts the display's

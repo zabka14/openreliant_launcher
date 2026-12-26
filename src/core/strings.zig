@@ -55,6 +55,9 @@ pub const home = struct {
     pub const downloading = "Downloading {engine} {version}: {done} of {total} MB";
     pub const unpacking = "Checking and unpacking {engine} {version}...";
     pub const canceling = "Canceling...";
+    /// After the game stopped with an error.
+    pub const open_log = "Open log";
+    pub const report = "Report";
 };
 
 /// The filters of the system's file dialog.
@@ -73,6 +76,8 @@ pub const problems = struct {
     pub const engine_unstartable = "{file} can't be started: {reason}.";
     pub const game_unstartable = "{game} didn't start, because {file} can't be run: {reason}. Choose {engine} again.";
     pub const game_failed = "{game} stopped with an error.";
+    pub const game_failed_why = "{game} stopped with an error: {reason}";
+    pub const not_opened = "{what} can't be opened: {reason}.";
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
@@ -84,6 +89,25 @@ pub const problems = struct {
     pub const archive_not_engine = "{file} isn't an archive of {engine}.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
+};
+
+/// The file kept when the game stops with an error (`src/core/crash.zig`).
+pub const crash = struct {
+    pub const heading =
+        \\{game} stopped with an error.
+        \\
+        \\Engine:  {engine}
+        \\System:  {system}
+        \\Started: {started}
+        \\Ended:   {ended}, {how}
+        \\
+    ;
+    pub const part = "\n==== {name} ====\n\n";
+    pub const errors = "Last messages";
+    pub const code = "with code {code}";
+    pub const code_end = "with a code whose last 8 bits are {code}";
+    pub const signal = "by signal {signal}";
+    pub const unknown = "in a way the system didn't tell";
 };
 
 /// Why something failed, to follow a colon.

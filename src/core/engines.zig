@@ -29,6 +29,10 @@ pub const Engine = struct {
     repository: []const u8,
     /// The oldest version the launcher can drive.
     minimum: Version,
+    /// The name of the log it writes in the game's folder, afresh at each run.
+    log: []const u8,
+    /// The page where a player reports a problem with it.
+    report: []const u8,
 
     pub fn supports(engine: *const Engine, version: Version) bool {
         return version.order(engine.minimum) != .lt;

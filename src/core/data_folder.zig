@@ -10,6 +10,12 @@ pub const Entry = enum {
     settings,
     /// The launcher's own log.
     log,
+    /// Held by the launcher while it runs, so that only one does (`instance.zig`).
+    lock,
+    /// Made by another start of the launcher, to ask the one that runs for its window.
+    call,
+    /// Held by the game while it runs (`launch.zig`).
+    running,
     /// The engines, one folder for each version.
     engines,
     /// Downloads that aren't whole yet.
@@ -25,6 +31,9 @@ pub const Entry = enum {
         return switch (entry) {
             .settings => "launcher.ini",
             .log => "launcher.log",
+            .lock => "launcher.lock",
+            .call => "launcher.call",
+            .running => "game.running",
             .engines, .downloads, .cache, .logs, .games => @tagName(entry),
         };
     }
