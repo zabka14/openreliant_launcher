@@ -4178,6 +4178,24 @@ test "what a completion left when the launcher was stopped is deleted at the nex
     try fixture.expectState(.partial);
 }
 
+test "the settings forget the folder of a completion once it is gone, and keep one that is left" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    defer stand_in.script = .{};
+    const make: stand_in.Script.Act = .{ .make_folder = "launcher.partial" };
+    try pickPartial(fixture);
+    for ([_][]const stand_in.Script.Act{ &.{make}, &.{ make, .{ .leave_folder = "launcher.partial" } } }, 0..) |acts, left| {
+        stand_in.script = .{ .acts = acts };
+        try giveAdded(fixture, 1, "disc 2");
+        try launcher.complete();
+        try fixture.settle();
+        try testing.expect(launcher.installing.?.flow.phase == .done);
+        try testing.expectEqual(left, (try leftovers.all(launcher.settings, fixture.program.arena())).len);
+    }
+    try fixture.expectNotice(.copy_left);
+}
+
 test "what was given to add is forgotten when another installation is shown" {
     const fixture: *Fixture = try .create();
     defer fixture.destroy();

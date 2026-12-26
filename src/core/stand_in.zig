@@ -280,6 +280,8 @@ pub const Script = struct {
         ask: usize,
         /// Has the settings name a folder of this name in the game's, as one that is about to be made.
         make_folder: []const u8,
+        /// Tells that the folder of this name in the game's couldn't be removed.
+        leave_folder: []const u8,
         /// Runs until the install is cancelled.
         stay,
     };
@@ -316,6 +318,7 @@ fn install(run: *installs.Run, order: contract.Order) contract.InspectError!inst
             try run.making(path);
             Io.Dir.cwd().createDirPath(io, path) catch {};
         },
+        .leave_folder => |name| run.job.sendLast(.{ .left = try std.fs.path.join(run.job.arena(), &.{ order.folder, name }) }),
         .stay => while (true) try io.sleep(.fromMilliseconds(5), .awake),
     };
     return script.outcome;
