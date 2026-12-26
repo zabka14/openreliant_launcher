@@ -1,4 +1,4 @@
-//! Newer versions of an engine: asking GitHub for the latest release, keeping its answer for when it
+//! Newer versions of an engine or of the launcher: asking GitHub for the latest release, keeping its answer for when it
 //! can't be reached, and what a release is to the engine that the player has.
 
 const std = @import("std");
@@ -19,14 +19,16 @@ const StandInNetwork = @import("stand_in_network.zig").Network;
 /// Which release is looked for, and where the answer is kept.
 pub const Question = struct {
     network: fetch.Network,
-    engine: *const Engine,
+    /// The repository on GitHub whose releases they are.
+    repository: []const u8,
     prereleases: bool,
     /// The file that keeps GitHub's last answer. Null when the launcher keeps nothing.
     kept: ?[]const u8,
 
-    /// The answers for the releases and for the pre-releases are of two kinds, and kept apart.
-    pub fn keptIn(arena: Allocator, folder: DataFolder, engine: *const Engine, prereleases: bool) Allocator.Error![]const u8 {
-        const file = try std.mem.concat(arena, u8, &.{ engine.id, if (prereleases) "-prereleases.json" else "-releases.json" });
+    /// Where the answer about `id` is kept. The answers for the releases and for the pre-releases are
+    /// of two kinds, and kept apart.
+    pub fn keptIn(arena: Allocator, folder: DataFolder, id: []const u8, prereleases: bool) Allocator.Error![]const u8 {
+        const file = try std.mem.concat(arena, u8, &.{ id, if (prereleases) "-prereleases.json" else "-releases.json" });
         return std.fs.path.join(arena, &.{ try folder.join(arena, .cache), file });
     }
 };
@@ -35,7 +37,7 @@ pub const Question = struct {
 /// is in `arena`.
 pub fn ask(arena: Allocator, io: Io, question: Question) !?Release {
     const answer = question.network.read(arena, .{
-        .url = try releases.address(arena, question.engine, question.prereleases),
+        .url = try releases.address(arena, question.repository, question.prereleases),
         .accept = releases.media_type,
         .limit = releases.longest_answer,
     }) catch |err| return switch (err) {
@@ -186,9 +188,9 @@ const Fixture = struct {
         const folder: DataFolder = .{ .path = try std.fs.path.join(arena, &.{ ".zig-cache", "tmp", &fixture.tmp.sub_path }) };
         return .{
             .network = fixture.network.network(),
-            .engine = &stand_in.engine,
+            .repository = stand_in.engine.repository,
             .prereleases = prereleases,
-            .kept = try Question.keptIn(arena, folder, &stand_in.engine, prereleases),
+            .kept = try Question.keptIn(arena, folder, stand_in.engine.id, prereleases),
         };
     }
 

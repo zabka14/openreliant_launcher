@@ -5,6 +5,7 @@
 const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
+const Preferences = @import("../core/preferences.zig").Preferences;
 const sheets = @import("../core/sheet.zig");
 const Screen = @import("screens.zig").Screen;
 
@@ -21,6 +22,14 @@ pub const View = struct {
     machine: sheets.Machine = .{},
     /// Set to change the game's settings.
     set: ?sheets.Sheet.Wish = null,
+    /// Set to change one of the launcher's own settings.
+    set_preference: ?struct { name: Preferences.Name, value: Value } = null,
+    /// Set to start the game that is about to start by itself without waiting any longer.
+    start_now: bool = false,
+    /// Set to stop it from starting by itself.
+    cancel_start: bool = false,
+    /// Set to have GitHub asked for a newer launcher.
+    look_for_launcher: bool = false,
     /// Set to download the engine.
     download: bool = false,
     /// Set to install the newer engine that `Launcher.offer` gives, when `Launcher.canUpdate`.
