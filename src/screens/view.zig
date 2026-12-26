@@ -66,8 +66,33 @@ pub const View = struct {
     cancel_copy: bool = false,
     /// Set to stop deleting.
     cancel_delete: bool = false,
+    /// Set to do something with the mods of the installation shown.
+    mods: ?ModAction = null,
+    /// The picture of the mod the player looks at, drawn by the platform.
+    picture: ?Picture = null,
+    /// Set to answer the launcher's question.
+    answer: ?Launcher.Answer = null,
     /// Set, when the player clicked for it alone, to open something outside the launcher.
     open: ?Open = null,
+};
+
+/// A mod is named as in its folder.
+pub const ModAction = union(enum) {
+    /// Read the folder again.
+    read,
+    choose: []const u8,
+    toggle: []const u8,
+    /// Move the mod to the place of another, which makes room.
+    move: struct { name: []const u8, to: []const u8 },
+    apply,
+    cancel,
+};
+
+pub const Picture = struct {
+    /// What Dear ImGui draws it by.
+    texture: u64,
+    width: u32,
+    height: u32,
 };
 
 pub const RemoveEngine = struct {

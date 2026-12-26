@@ -45,7 +45,7 @@ pub const State = union(enum) {
     /// What the player can do, the first being what the state asks for.
     pub fn actions(state: State) []const Action {
         return switch (state) {
-            .ready => &.{ .play, .change_settings, .open_folder },
+            .ready => &.{ .play, .change_settings, .change_mods, .open_folder },
             .incomplete => &.{ .resume_install, .delete, .open_folder, .remove },
             .not_found => |found| switch (found) {
                 .no_folder, .nothing => &.{ .locate, .remove },
@@ -106,6 +106,8 @@ pub const Action = enum {
     resume_install,
     /// Delete the files. Only for a folder the launcher made (`Installation.isDeletable`).
     delete,
+    /// Choose which mods are on, and their order.
+    change_mods,
     /// Say which folder the game is in now.
     locate,
     /// Copy the game into a folder that can be written to.
@@ -161,7 +163,7 @@ test "the state follows from the folder, the mark and the engine" {
 
 test "each state offers what fits it" {
     for ([_]struct { State, []const Action }{
-        .{ .ready, &.{ .play, .change_settings, .open_folder } },
+        .{ .ready, &.{ .play, .change_settings, .change_mods, .open_folder } },
         .{ .incomplete, &.{ .resume_install, .delete, .open_folder, .remove } },
         .{ .{ .not_found = .no_folder }, &.{ .locate, .remove } },
         .{ .{ .not_writable = error.AccessDenied }, &.{ .copy, .play, .open_folder } },

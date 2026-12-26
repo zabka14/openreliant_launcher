@@ -100,6 +100,7 @@ pub fn apply(scale: f32) void {
         .{ c.ImGuiCol_ScrollbarGrabHovered, scroll_grab_hover },
         .{ c.ImGuiCol_ScrollbarGrabActive, scroll_grab_hover },
         .{ c.ImGuiCol_CheckMark, accent },
+        .{ c.ImGuiCol_CheckboxSelectedBg, field },
         .{ c.ImGuiCol_SliderGrab, accent },
         .{ c.ImGuiCol_SliderGrabActive, accent_hover },
         .{ c.ImGuiCol_Button, button },
@@ -111,6 +112,7 @@ pub fn apply(scale: f32) void {
         .{ c.ImGuiCol_Separator, divider },
         .{ c.ImGuiCol_PlotHistogram, accent },
         .{ c.ImGuiCol_NavCursor, accent },
+        .{ c.ImGuiCol_ModalWindowDimBg, fade(ground, 0.7) },
     }) |entry| style.*.Colors[@intCast(entry[0])] = vec4(entry[1]);
 }
 
