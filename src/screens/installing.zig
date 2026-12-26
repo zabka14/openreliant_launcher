@@ -1,0 +1,128 @@
+//! The install while it runs, and how it ended: its steps or its log, and what comes next. The player
+//! can leave it, and come back from the home screen.
+
+const std = @import("std");
+
+const Launcher = @import("../core/launcher.zig").Launcher;
+const Flow = @import("../core/flow.zig").Flow;
+const Problem = @import("../core/problem.zig").Problem;
+const strings = @import("../core/strings.zig");
+const gui = @import("../ui/gui.zig");
+const theme = @import("../ui/theme.zig");
+const Page = @import("../ui/page.zig").Page;
+const widgets = @import("../ui/widgets.zig");
+const View = @import("view.zig").View;
+
+const texts = strings.installing;
+
+pub const Installing = struct {
+    /// Whether it shows the log in place of the steps.
+    log: bool = false,
+
+    pub fn draw(screen: *Installing, view: *View) void {
+        const launcher = view.launcher;
+        const page: Page = .begin(.full);
+        defer page.end();
+        const installing = if (launcher.installing) |*installing| installing else {
+            view.go = .home;
+            return;
+        };
+        const flow = &installing.flow;
+        {
+            page.open(.title);
+            defer page.close();
+            widgets.title(gui.fill(strings.install.title, .{ .game = launcher.game.name }));
+        }
+        {
+            page.open(.text);
+            defer page.close();
+            drawPhase(launcher, installing);
+        }
+        {
+            page.open(.content);
+            defer page.close();
+            if (screen.log) widgets.lines(flow.lines.items) else for (flow.steps, 0..) |step, index| {
+                const mark = flow.markOf(index);
+                const state, const color = switch (mark) {
+                    .ahead => .{ "", theme.text_off },
+                    .runs => .{ texts.runs, theme.text_strong },
+                    .stopped => .{ texts.stopped, theme.problem },
+                    .over => .{ texts.over, theme.text_muted },
+                };
+                widgets.step(step.label, state, color);
+            }
+        }
+        {
+            page.open(.progress);
+            defer page.close();
+            if (!flow.phase.isEnd()) drawProgress(installing);
+        }
+        {
+            page.open(.buttons);
+            defer page.close();
+            // Issue #7 adds the button that cancels the install.
+            switch (flow.phase) {
+                .done => if (widgets.button(strings.common.play, .{ .kind = .main, .enabled = launcher.canPlay() })) {
+                    view.play = true;
+                    view.go = .home;
+                },
+                .failed, .canceled => if (widgets.button(texts.again, .{ .kind = .main, .enabled = launcher.canPick() })) {
+                    view.go = .install;
+                },
+                .running, .waiting => {},
+            }
+            if (widgets.button(strings.common.back, .{})) view.go = .home;
+            if (widgets.button(if (screen.log) texts.show_steps else texts.show_log, .{})) screen.log = !screen.log;
+            if (flow.log) |path| if (widgets.button(strings.home.open_log, .{})) {
+                view.open = .{ .file = path };
+            };
+        }
+    }
+
+    fn drawPhase(launcher: *const Launcher, installing: *const Launcher.Installing) void {
+        const game = launcher.game;
+        const flow = &installing.flow;
+        switch (flow.phase) {
+            .running => widgets.text(if (installing.job.isCanceled())
+                strings.home.canceling
+            else
+                gui.fill(texts.running, .{ .game = game.name, .folder = installing.folder })),
+            .waiting => |medium| widgets.text(gui.fill(texts.waiting, .{ .medium = game.media[medium].name })),
+            .done => {
+                widgets.text(gui.fill(texts.done, .{ .game = game.name, .folder = installing.folder }));
+                for (flow.warnings.items) |warning| switch (warning) {
+                    .without_medium => |medium| widgets.text(gui.fill(texts.without, .{ .medium = game.media[medium].name })),
+                };
+                // Such as a log that didn't open.
+                if (launcher.notice) |notice| widgets.problem(notice.text);
+            },
+            .failed => |failure| {
+                const problem: Problem = .{ .install_failed = failure };
+                widgets.problem(problem.words(gui.frameArena(), game) catch @panic("out of memory"));
+                if (failure.said) |said| widgets.text(gui.fill(texts.said, .{ .engine = game.engine.name, .text = said }));
+            },
+            .canceled => widgets.text(gui.fill(texts.canceled, .{ .game = game.name })),
+        }
+    }
+};
+
+/// How far the step that runs is. The home screen shows it too.
+pub fn drawProgress(installing: *const Launcher.Installing) void {
+    const flow = &installing.flow;
+    if (flow.step >= flow.steps.len) return widgets.progress(0, "");
+    const step = flow.steps[flow.step].label;
+    const progress = flow.progress orelse {
+        // Without a size to go by, the last file tells that it goes on.
+        const lines = flow.lines.items;
+        return widgets.progress(0, if (lines.len == 0) step else gui.fill(texts.file, .{ .step = step, .file = trim(lines[lines.len - 1]) }));
+    };
+    widgets.progress(flow.fraction() orelse 0, gui.fill(texts.progress, .{
+        .step = step,
+        .done = gui.size(progress.done),
+        .total = gui.size(progress.total),
+    }));
+}
+
+fn trim(line: []const u8) []const u8 {
+    return std.mem.trim(u8, line, " ");
+}

@@ -9,6 +9,7 @@ const testing = std.testing;
 const contract = @import("game.zig");
 const Game = contract.Game;
 const Engine = @import("engines.zig").Engine;
+const installs = @import("install.zig");
 const launch_options = @import("options.zig");
 const Setting = @import("game_settings.zig").Setting;
 
@@ -62,6 +63,16 @@ pub const Program = struct {
 
     pub fn release(program: *Program) !void {
         try program.tmp.dir.deleteFile(testing.io, "hold");
+    }
+
+    /// Makes it start another program, which stays as long as it is held.
+    pub fn startAnother(program: *Program) !void {
+        try program.tmp.dir.writeFile(testing.io, .{ .sub_path = "starts", .data = "" });
+    }
+
+    /// Waits for the other program to run.
+    pub fn waitAnother(program: *Program) !void {
+        try program.waitFor("another.txt");
     }
 
     /// The arguments it was last given, one on each line, once it has started.
@@ -141,7 +152,8 @@ pub const engine: Engine = .{
 };
 
 /// A game made of one file, `game.dat`, which comes on two discs. A file whose text is a key of
-/// `disc_texts` is an image of one, once there is an engine to read it.
+/// `disc_texts` is an image of one, once there is an engine to read it, and one that starts with
+/// `describes` is for the image beside it that it names.
 pub const game: Game = .{
     .id = "stand-in",
     .name = "Stand-in Game",
@@ -149,6 +161,9 @@ pub const game: Game = .{
     .media = &.{ .{ .name = "Disc 1" }, .{ .name = "Disc 2" } },
     .images = "img",
     .inspect = inspect,
+    .folder = "Stand-in",
+    .room = room,
+    .install = install,
     .arguments = arguments,
     .options = &.{ &quick, &more, &level },
     .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = list }},
@@ -185,7 +200,61 @@ fn refuseLevel(text: []const u8) ?[]const u8 {
     return if (std.fmt.parseInt(u16, text, 10)) |_| null else |_| "It takes a number.";
 }
 
-pub const releases = [_]contract.Release{ .{ .name = "First release" }, .{ .name = "Small release", .one_medium = true } };
+pub const releases = [_]contract.Release{
+    .{ .name = "First release" },
+    .{ .name = "Small release", .one_medium = true },
+    // No disk has the room for it.
+    .{ .name = "Huge release", .one_medium = true },
+};
+
+fn room(request: contract.Request) u64 {
+    return if (request.release == &releases[2]) std.math.maxInt(u64) / 2 else 1000;
+}
+
+/// What an install of the stand-in game does, and how it ends. A test that changes it puts it back.
+pub var script: Script = .{};
+
+pub const Script = struct {
+    acts: []const Act = &.{ .{ .step = 0 }, .{ .say = "  game.dat" }, .make_game, .{ .step = 1 } },
+    outcome: installs.Outcome = .done,
+
+    pub const Act = union(enum) {
+        step: usize,
+        say: []const u8,
+        progress: installs.Progress,
+        /// Makes the game's file in the folder.
+        make_game,
+        warn: installs.Warning,
+        /// Asks for a medium, and says what it got.
+        ask: usize,
+        /// Runs until the install is cancelled.
+        stay,
+    };
+};
+
+fn install(run: *installs.Run, order: contract.Order) contract.InspectError!installs.Outcome {
+    const io = run.job.io;
+    try run.steps(&.{ .{ .label = "Unpack" }, .{ .label = "Copy" } });
+    for (script.acts) |act| switch (act) {
+        .step => |index| try run.step(index),
+        .say => |text| try run.line(text),
+        .progress => |progress| try run.progress(progress.done, progress.total),
+        .make_game => {
+            const file = try std.fs.path.join(run.job.arena(), &.{ order.folder, "game.dat" });
+            Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = "" }) catch |err| return switch (err) {
+                error.Canceled => |canceled| canceled,
+                else => |other| .{ .failed = .{ .why = .{ .unwritable = other } } },
+            };
+        },
+        .warn => |warning| try run.warn(warning),
+        .ask => |medium| switch (try run.medium(medium)) {
+            .path => |path| try run.line(path),
+            .without => try run.line("without"),
+        },
+        .stay => while (true) try io.sleep(.fromMilliseconds(5), .awake),
+    };
+    return script.outcome;
+}
 
 /// What the text of a file says it is an image of. `disc_waits` is one that takes time to read: for as
 /// long as the file holds this text.
@@ -193,9 +262,12 @@ pub const disc_waits = "wait";
 const disc_texts = std.StaticStringMap(contract.Medium.Found).initComptime(.{
     .{ "disc 1", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[0] } } },
     .{ "whole", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[1] } } },
+    .{ "huge", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[2] } } },
     .{ "unknown", contract.Medium.Found{ .medium = 0, .edition = .{ .unknown = .{ .file = "game.cab", .size = 1234 } } } },
     .{ "disc 2", contract.Medium.Found{ .medium = 1, .edition = .untold } },
 });
+
+const describes = "describes ";
 
 fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) contract.InspectError!contract.Inspection {
     if (program == null) return .{ .nothing = .no_engine };
@@ -204,6 +276,11 @@ fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8)
             error.Canceled => |canceled| canceled,
             else => .{ .unreadable = err },
         };
+        if (std.mem.cutPrefix(u8, text, describes)) |name| {
+            const image = try std.fs.path.join(arena, &.{ std.fs.path.dirname(path).?, name });
+            const there = if (Io.Dir.cwd().access(io, image, .{})) |_| true else |_| false;
+            return .{ .nothing = .{ .description = if (there) .{ .image = image } else .{ .missing = name } } };
+        }
         // An empty file is one that the test writes again at this moment.
         if (text.len > 0 and !std.mem.eql(u8, text, disc_waits)) return if (disc_texts.get(text)) |found| .{ .medium = found } else .{ .nothing = .not_image };
         try io.sleep(.fromMilliseconds(5), .awake);

@@ -70,6 +70,10 @@ can start it with, and the settings the player can change. `src/games/` answers 
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
+| `src/core/destination.zig` | The folder to install a game in: what is there, whether it can be written to, the room on its disk |
+| `src/core/install.zig` | An install as a job: what a game's description tells of it, and its log |
+| `src/core/flow.zig` | The course of an install, made from those events alone |
+| `src/core/kept.zig` | The files kept in the folder of logs: their names, and how many stay |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
 | `src/core/leftovers.zig` | The folders of copies that aren't whole yet, named in the settings |
 | `src/core/delete.zig` | Deleting a folder the launcher made |
@@ -84,7 +88,7 @@ can start it with, and the settings the player can change. `src/games/` answers 
 | `src/core/held.zig` | Files that a running program holds, which tell that it still runs |
 | `src/core/crash.zig` | What is kept when the game stops with an error |
 | `src/core/instance.zig` | One launcher at a time on a data folder |
-| `src/core/process.zig` | Running another program with no console window and nothing on its standard input |
+| `src/core/process.zig` | Running another program with no console window and nothing on its standard input, and stopping it with all it started |
 
 An engine is `managed` when it is in the launcher's own folder, and `external` when the player
 picked its program: the launcher runs it where it is, and never changes or deletes it. A program is
@@ -362,7 +366,22 @@ waits as well while an archive of the engine is added, since that may replace th
 A folder that holds a disc's files is recognised as well, by the launcher itself.
 
 The extension counts for one thing: when the tool finds no image in a `.cue`, a `.ccd`, a `.sub` or a
-`.mds`, the launcher asks for the data file beside it. This is in `readImage` alone.
+`.mds`, the file only describes a disc, and `src/games/description.zig` looks for the image:
+
+| File | Its image |
+|---|---|
+| `.cue` | The first data file that it names. Files of sound, and those whose tracks are all music, are skipped |
+| `.ccd`, `.sub` | The `.img` of the same name, or else the `.bin`, then the `.iso` |
+| `.mds` | The `.mdf` of the same name, when the tool can read it. Otherwise the launcher asks for another file |
+
+The image is only looked for in the description's own folder. Where a `.cue` gives a folder, be it on
+another machine or beside its own, only the file's name counts, so a `.cue` never leads elsewhere. A name
+matches in any case on every system. A `.cue` in an old encoding, which it doesn't name, matches a file
+with some letter outside ASCII at each place where it has one, unless two files do.
+Encodings where a letter takes several bytes, such as Shift JIS, aren't matched.
+
+`Nothing.description` holds the answer, and `Discs` goes to the image from there, once. The field then
+holds the image, and shows its path. When the image isn't there, the field says which file it needs.
 
 `Discs` (`src/core/discs.zig`) holds the fields:
 
@@ -378,6 +397,78 @@ needs no second.
 
 **Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
 that was cut short is recognised, since the tool reads only the disc's folders.
+
+## Installing the game
+
+`Launcher.install` installs the game shown from what `Discs.request` gives, in `Launcher.destination`:
+
+1. `src/core/destination.zig` looks at the folder again, and makes it if it isn't there. It refuses a
+   folder that holds the game, that can't be written to, or whose disk lacks the room that the game's
+   description asks for (`Game.room`) and a margin of 200 MB.
+2. The installation goes on the list with its mark `Incomplete`, and the list is saved. If it can't be
+   saved, nothing is installed. `Made` is `yes` only when step 1 made the folder: an empty folder that
+   was there isn't the launcher's.
+3. `src/core/install.zig` runs the game's `install`, a job of its own.
+4. The mark goes only when `install` returned `done`. After a failure, a cancel, or a launcher that
+   stopped halfway, it stays, whatever the folder holds.
+
+The launcher proposes `games/<the game's folder>` in its data folder, with a number after it where that
+one is taken. A folder that holds other files gives a warning. The folder of an installation with the
+mark is installed over, and the installation keeps its entry, so installing there again is how an install
+is taken up.
+
+While it runs, the installation stays selected, and nothing else may use its folder or the engine
+(`Launcher.canPick`). The player can go to the other screens.
+
+### What a game tells
+
+`Game.install` is given an `Order`: the media, the engine's program and the folder. It tells a `Run` what
+it does, and returns how it ended.
+
+| Event | What it says |
+|---|---|
+| `steps`, then `step` | What the install does, and which part has started |
+| `progress` | How far that part is, in bytes |
+| `line` | A line of the log, which also goes to the file |
+| `medium` | The install waits for a medium. `Launcher.answerInstall` gives it, or passes over it |
+| `warning` | Something the player should know, which stops nothing |
+| `ended` | `done`, or a `Failure`: a reason that the launcher has words for, with the installer's own beside it |
+
+`Flow` (`src/core/flow.zig`) takes these in and holds what a screen shows. It does no work of its own, so
+its tests play lists of events.
+
+A new thing to install with, such as a translation, is a field of `Request`, a step of the game's
+`install`, and a reason in `Failure.Why` where it can be refused.
+
+### OpenReliant's installer
+
+`src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes:
+
+- It writes a line for each file, once the file is whole. The line that announces disc 2's archive comes
+  only when that archive is copied, so the line `CD1.HOG` starts that step.
+- Nothing announces the first archive. Its step starts when the size of `CD1.HOG` in the folder changes.
+- How far an archive is comes from its size in the folder and on the disc. The unpacking has no size to go
+  by, and shows the last file.
+- The reasons it gives on its standard error are matched to the launcher's own. One the launcher doesn't
+  know is shown as it is.
+
+An install succeeded when the installer's code is 0, the folder holds the game's files, and each archive
+that was asked for is there. The folder alone proves nothing: the files that tell the game are there
+before the archives are.
+
+`process.follow` runs the installer and gives its lines as they come. When the job is cancelled, it stops
+the program and all that the program started: with a job object on Windows, which also stops them when the
+launcher is killed, and with a process group elsewhere. On Linux and macOS a launcher that is killed
+leaves the installer to finish, and the installation keeps its mark.
+
+**Unverified:** the messages were recorded from OpenReliant 1.1.0-rc.9 with discs made by hand. A full
+disk, the Russian release and real discs weren't tried.
+
+## Closing the launcher
+
+When the window is asked to close during an install, a copy, a deletion, a download, or while an archive
+of the engine is added, the launcher asks first (`src/screens/confirm.zig`). `Launcher.unfinished` says what would stop halfway. The question goes away
+when that is over. The game isn't in it, since it goes on without the launcher.
 
 ## Copying a game
 
@@ -421,7 +512,8 @@ The job looks at the folder itself before anything is deleted, and refuses when:
 - the game isn't in the folder any more, unless the installation is incomplete;
 - one of these can't be told.
 
-An archive of the engine isn't added while an installation is copied or deleted, nor the other way round.
+An install, a copy, a deletion and adding an archive of the engine never run together (`Launcher.canPick`),
+and no install starts while what a copy left is deleted. The folder of an install that runs has to stay too.
 A download can end meanwhile: its engine goes in the data folder, which has to stay.
 
 It then asks the launcher a last time, which answers no while the game runs, and which saves the mark
@@ -476,10 +568,12 @@ the user (`src/platform/user_folder.zig`).
 | `launcher.call` | Nothing. There while a second start asks for the window of the first |
 | `game.running` | Nothing. Held by the game while it runs, and there after |
 | `logs/crash-<date>-<time>.txt` | What was set aside when the game stopped with an error, named after the time in UTC |
+| `logs/install-<date>-<time>.txt` | The log of an install. The last 10 stay |
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
 | `engines/` | The engines the launcher downloaded, as `<engine>/<version>/` |
 | `downloads/` | What isn't finished yet. Deleted when it is empty |
-| `cache/`, `games/` | Named for later, and not made yet |
+| `games/` | The games installed where the launcher proposes |
+| `cache/` | Named for later, and not made yet |
 
 The launcher also writes the game's settings file, in the game's folder.
 

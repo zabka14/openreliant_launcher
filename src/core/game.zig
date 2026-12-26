@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const Engine = @import("engines.zig").Engine;
+const installs = @import("install.zig");
 const Listing = @import("listing.zig").Description;
 const options = @import("options.zig");
 const SettingsFile = @import("game_settings.zig").Description;
@@ -27,13 +28,21 @@ pub const Game = struct {
     engine: *const Engine,
     /// What the game is installed from, in the order the player is asked for it.
     media: []const Medium,
-    /// The usual extensions of an image of a medium, as `Pick.Filter` takes them: a help to find the
-    /// file, since `inspect` goes by what the file holds.
+    /// The usual extensions of an image of a medium, and of a file that describes one, as
+    /// `Pick.Filter` takes them: a help to find the file, since `inspect` goes by what the file holds.
     images: []const u8,
     /// Says what the file or the folder `path` is, without changing anything in it. `engine` is the
     /// engine's program, whose tools read disc images: without it, only folders are known. What it
     /// returns is in `arena`.
     inspect: *const fn (arena: Allocator, io: Io, path: []const u8, engine: ?[]const u8) InspectError!Inspection,
+    /// The name of the folder the launcher proposes to install the game in.
+    folder: []const u8,
+    /// About how many bytes an install from these media writes in the game's folder.
+    room: *const fn (request: Request) u64,
+    /// Installs the game, and tells `run` what it does as it goes. It returns `done` only once it has
+    /// checked that the folder holds what was asked for. When the job is cancelled it stops whatever
+    /// it started, and passes `error.Canceled` on.
+    install: *const fn (run: *installs.Run, order: Order) InspectError!installs.Outcome,
     /// What the engine is given to play the game installed in `folder` with `chosen`, which are
     /// options of the game's own that its `refuse` took.
     arguments: *const fn (arena: Allocator, folder: []const u8, chosen: []const options.Chosen) Allocator.Error![]const []const u8,
@@ -79,7 +88,8 @@ pub const Edition = union(enum) {
     untold,
 };
 
-/// What to install the game from: recognised media that are enough for it.
+/// What to install the game from: recognised media that are enough for it. What an install can also
+/// be asked for, such as a translation, is a field here.
 pub const Request = struct {
     /// In the order of the game's `media`. Without the media that the release doesn't need.
     sources: []const Source,
@@ -91,6 +101,16 @@ pub const Request = struct {
         /// The image, or the folder that holds the medium's files.
         path: []const u8,
     };
+};
+
+/// What `Game.install` is given.
+pub const Order = struct {
+    request: Request,
+    /// The engine's program.
+    engine: []const u8,
+    /// The folder to install in: a full path. It is there, and can be written to. It may hold what an
+    /// install that stopped left.
+    folder: []const u8,
 };
 
 /// What a file or a folder is.
@@ -117,11 +137,21 @@ pub const Nothing = union(enum) {
     /// It isn't a disc image.
     not_image,
     /// It only describes a disc, whose data is in another file.
-    description,
+    description: Description,
     /// It is an image of a disc of something else.
     other_disc,
     /// It is a disc image that can't be read, for this reason in the tool's words.
     damaged: []const u8,
+};
+
+/// Where the data is that a file describes. `inspect` looks no further than the names of the files.
+pub const Description = union(enum) {
+    /// In this file, which is there.
+    image: []const u8,
+    /// In the file of this name, as the player reads it, which isn't beside the description.
+    missing: []const u8,
+    /// The description doesn't lead to an image that can be read.
+    none,
 };
 
 /// Whether `id` can be a game's `id`.

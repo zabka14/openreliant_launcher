@@ -11,6 +11,7 @@ const Disc = @import("disc.zig").Disc;
 const readImage = @import("disc.zig").readImage;
 const Field = @import("../core/field.zig").Field;
 const Setting = @import("../core/game_settings.zig").Setting;
+const installer = @import("installer.zig");
 const launch_options = @import("../core/options.zig");
 const Option = launch_options.Option;
 const words = @import("../core/words.zig");
@@ -21,8 +22,11 @@ pub const game: Game = .{
     .name = "StarLancer",
     .engine = &openreliant.engine,
     .media = &.{ .{ .name = "Disc 1" }, .{ .name = "Disc 2" } },
-    .images = "bin;img;iso;nrg;cdi",
+    .images = "bin;img;iso;nrg;cdi;cue;ccd;sub",
     .inspect = inspect,
+    .folder = suggested_folder,
+    .room = installer.room,
+    .install = installer.install,
     .arguments = arguments,
     .options = &.{ &no_intro, &developer_mode, &others, &original, &no_mods, &mods, &mission },
     .listings = &.{
@@ -90,7 +94,8 @@ const needed = [_][]const []const u8{
     &.{ "LANGUAGE.DLL", "RANGUAGE.DLL" },
 };
 
-/// The folder OpenReliant's guide installs the game in, which is looked at before the others.
+/// The folder OpenReliant's guide installs the game in. It is the one to propose, and is looked at before
+/// the others.
 const suggested_folder = "StarLancer";
 
 /// Finds the game in the folder `path`, or else in a folder directly in it, as OpenReliant does when
