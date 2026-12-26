@@ -5,6 +5,7 @@ const std = @import("std");
 const Io = std.Io;
 const c = @import("c");
 
+const isPage = @import("../core/catalogue.zig").isPage;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const mod_change = @import("../core/mod_change.zig");
 const ModList = @import("../core/mod_list.zig").ModList;
@@ -49,7 +50,7 @@ pub const Mods = struct {
         }
     };
 
-    const Filter = enum { all, on, off };
+    const Filter = enum { all, on, off, updates };
 
     pub fn draw(screen: *Mods, view: *View) void {
         screen.drawPage(view);
@@ -70,7 +71,7 @@ pub const Mods = struct {
         const said = situation(launcher);
         var slots: layout.Slots = .initMany(&.{ .title, .content, .buttons });
         if (said != null) slots.insert(.text);
-        const adding = if (launcher.changing_mods) |changing| changing.what == .adding else false;
+        const adding = isAdding(launcher);
         if (adding) slots.insert(.progress);
         const page: Page = .begin(slots);
         defer page.end();
@@ -92,12 +93,7 @@ pub const Mods = struct {
         if (adding) {
             page.open(.progress);
             defer page.close();
-            const copied = launcher.changing_mods.?.progress orelse mod_change.Progress{ .done = 0, .total = 0 };
-            const total: f32 = @floatFromInt(@max(1, copied.total));
-            widgets.progress(@as(f32, @floatFromInt(copied.done)) / total, if (copied.total == 0) "" else gui.fill(words.progress, .{
-                .done = gui.size(copied.done),
-                .total = gui.size(copied.total),
-            }));
+            drawProgress(launcher);
         }
         {
             page.open(.buttons);
@@ -111,11 +107,15 @@ pub const Mods = struct {
             if (widgets.button(words.apply, .{ .kind = .main, .enabled = changed and launcher.canSetGame() and launcher.canApply(list.?) })) view.mods = .apply;
             if (widgets.button(words.cancel, .{ .enabled = changed })) view.mods = .cancel;
             if (widgets.button(words.refresh, .{ .enabled = list != null and list.?.reading == null })) view.mods = .read;
+            if (launcher.catalogue.exists()) if (widgets.button(strings.catalogue.open, .{})) {
+                view.go = .catalogue;
+            };
             if (widgets.button(strings.common.back, .{})) view.go = .home;
         }
     }
 
     fn drawContent(screen: *Mods, view: *View, list: *const ModList) void {
+        const launcher = view.launcher;
         if (list.listing.mods.len == 0) {
             drawAdd(view);
             if (list.unread == null) widgets.text(gui.fill(words.none, .{ .folder = list.description.folder }));
@@ -135,6 +135,16 @@ pub const Mods = struct {
         _ = c.ImGui_BeginChild("##details", .{ .x = 0, .y = room.y }, c.ImGuiChildFlags_NavFlattened, 0);
         if (list.chosenPlace()) |at| {
             drawDetails(view, list, at);
+            const mod = list.modOf(list.items[at]);
+            if (launcher.updateOf(mod)) |entry| {
+                const update = gui.z(gui.fill(strings.update.install, .{ .version = entry.version.? }));
+                c.ImGui_BeginDisabled(!launcher.canGetMod());
+                defer c.ImGui_EndDisabled();
+                if (c.ImGui_Button(update)) view.catalogue = .{ .install = entry.id };
+            }
+            if (mod.manifest.url) |page| if (isPage(page)) {
+                if (c.ImGui_Button(strings.catalogue.page)) view.open = .{ .page = page };
+            };
             screen.drawRemove(view, list.items[at].name);
         }
         c.ImGui_EndChild();
@@ -156,6 +166,10 @@ pub const Mods = struct {
         };
         c.ImGui_SameLine();
         if (c.ImGui_Button(words.add_folder)) view.pick = .{ .what = .mod, .kind = .folder };
+        const count = launcher.countUpdates();
+        if (count == 0) return;
+        c.ImGui_SameLine();
+        if (c.ImGui_Button(gui.z(gui.fill(strings.catalogue.update_all, .{ .count = gui.print("{d}", .{count}) })))) view.catalogue = .update_all;
     }
 
     fn drawRemove(screen: *Mods, view: *View, name: []const u8) void {
@@ -185,7 +199,7 @@ pub const Mods = struct {
         const shown = gui.frameArena().alloc(usize, list.items.len) catch @panic("out of memory");
         var count: usize = 0;
         for (list.items, 0..) |item, at| {
-            if (item.mod == null or item.beyond or !screen.shows(list, item, search)) continue;
+            if (item.mod == null or item.beyond or !screen.shows(view.launcher, list, item, search)) continue;
             shown[count] = at;
             count += 1;
         }
@@ -198,7 +212,7 @@ pub const Mods = struct {
             const event = mod_row.draw(.{
                 .id = item.name,
                 .name = mod.title(list.description),
-                .detail = if (status.isProblem()) reasonOf(view.launcher, status) else detailOf(list, at),
+                .detail = if (status.isProblem()) reasonOf(view.launcher, status) else detailOf(view.launcher, list, at),
                 .alert = status.isProblem(),
                 .on = item.isOn() or !item.canBeListed(),
                 .selected = list.chosen != null and std.mem.eql(u8, list.chosen.?, item.name),
@@ -235,22 +249,38 @@ pub const Mods = struct {
         return null;
     }
 
-    fn shows(screen: *const Mods, list: *const ModList, item: Item, search: []const u8) bool {
+    fn shows(screen: *const Mods, launcher: *const Launcher, list: *const ModList, item: Item, search: []const u8) bool {
         const on = item.isOn() or !item.canBeListed();
         switch (screen.filter) {
             .all => {},
             .on => if (!on) return false,
             .off => if (on) return false,
+            .updates => if (launcher.updateOf(list.modOf(item)) == null) return false,
         }
         const title = list.modOf(item).title(list.description);
         return std.ascii.findIgnoreCase(title, search) != null or std.ascii.findIgnoreCase(item.name, search) != null;
     }
 };
 
-const Said = struct { words: []const u8, problem: bool = false };
+/// Whether a mod is on its way in, which has a progress and can be stopped.
+pub fn isAdding(launcher: *const Launcher) bool {
+    return if (launcher.changing_mods) |changing| changing.what.canStop() else false;
+}
+
+/// How far the mod is that is on its way in.
+pub fn drawProgress(launcher: *const Launcher) void {
+    const copied = launcher.changing_mods.?.progress orelse mod_change.Progress{ .done = 0, .total = 0 };
+    const total: f32 = @floatFromInt(@max(1, copied.total));
+    widgets.progress(@as(f32, @floatFromInt(copied.done)) / total, if (copied.total == 0) "" else gui.fill(words.progress, .{
+        .done = gui.smallSize(copied.done),
+        .total = gui.smallSize(copied.total),
+    }));
+}
+
+pub const Said = struct { words: []const u8, problem: bool = false };
 
 /// What the player should know before the list: what went wrong, or why nothing can be applied.
-fn situation(launcher: *const Launcher) ?Said {
+pub fn situation(launcher: *const Launcher) ?Said {
     if (launcher.notice) |notice| return .{ .words = notice.text, .problem = true };
     const installation = launcher.installation() orelse return .{ .words = gui.fill(strings.home.no_game, .{ .game = launcher.game.name }) };
     if (launcher.gameRuns()) return .{ .words = gui.fill(words.playing, .{ .game = launcher.game.name }) };
@@ -267,8 +297,9 @@ fn situation(launcher: *const Launcher) ?Said {
     return null;
 }
 
-fn detailOf(list: *const ModList, at: usize) []const u8 {
+fn detailOf(launcher: *const Launcher, list: *const ModList, at: usize) []const u8 {
     const mod = list.modOf(list.items[at]);
+    if (launcher.updateOf(mod)) |entry| return gui.fill(words.update_available, .{ .version = mod.manifest.version.?, .newer = entry.version.? });
     const about = mod.manifest;
     const version = if (about.version) |version| gui.fill(strings.common.version, .{ .version = version }) else null;
     if (version != null and about.author != null) return gui.print("{s}, {s}", .{ version.?, about.author.? });

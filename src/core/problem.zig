@@ -50,6 +50,8 @@ pub const Problem = union(enum) {
     one_mod_at_a_time,
     /// What the player gave, called `file`, isn't added to the mods.
     mod_refused: struct { file: []const u8, why: mod_change.Refusal },
+    /// This mod of a repository wasn't downloaded.
+    mod_not_fetched: struct { name: []const u8, err: anyerror },
     /// `file` wasn't added, or the mod `name` removed, because of this error, for the first with this
     /// file or folder.
     mod_not_added: struct { file: []const u8, path: []const u8, err: anyerror },
@@ -118,6 +120,7 @@ pub const Problem = union(enum) {
             .delete_unkept => |err| strings.fill(arena, texts.delete_unkept, .{ .reason = strings.reason(err) }),
             .one_mod_at_a_time => texts.one_mod_at_a_time,
             .mod_refused => |what| modWords(arena, game, what.file, what.why),
+            .mod_not_fetched => |what| strings.fill(arena, texts.mod_not_fetched, .{ .name = what.name, .reason = strings.repositoryReason(what.err) }),
             .mod_not_added => |what| strings.fill(arena, texts.mod_not_added, .{ .file = what.file, .path = what.path, .reason = strings.modReason(what.err) }),
             .mod_not_removed => |what| strings.fill(arena, texts.mod_not_removed, .{ .name = what.name, .reason = strings.modReason(what.err) }),
             .mod_has_folders => |name| strings.fill(arena, texts.mod_has_folders, .{ .name = name, .game = game.name }),
@@ -175,6 +178,8 @@ pub const Problem = union(enum) {
             .zip_too_large => strings.fill(arena, texts.zip_too_large, .{ .file = file }),
             .bad_name => |name| strings.fill(arena, texts.bad_name, .{ .name = name, .game = game.name }),
             .twin => |name| strings.fill(arena, texts.twin, .{ .file = file, .name = name, .game = game.name }),
+            .by_hand => |name| strings.fill(arena, texts.by_hand, .{ .file = file, .name = name }),
+            .digest_differs => strings.fill(arena, texts.digest_differs, .{ .file = file }),
             .no_room => |room| strings.fill(arena, texts.no_room, .{ .file = file, .needed = try strings.size(arena, room.needed), .free = try strings.size(arena, room.free) }),
         };
     }

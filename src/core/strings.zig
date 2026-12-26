@@ -365,7 +365,12 @@ pub const mods = struct {
         pub const all = "All";
         pub const on = "On";
         pub const off = "Off";
+        pub const updates = "Updates";
     };
+    pub const downloading = "Downloading {name}...";
+    /// When others follow.
+    pub const downloading_more = "Downloading {name}, then {count} more...";
+    pub const update_available = "Version {version}, update to {newer} available";
     pub const reading = "Reading the mods...";
     pub const unread = "The mods can't be read: {reason}.";
     pub const none = "No mods yet. Add one, or drop it here. The game reads them from the {folder} folder in its own.";
@@ -400,6 +405,40 @@ pub const mods = struct {
     pub const twin = "Also there as {name}. The game loads both when both are on.";
     pub const unlistable = "Always on, and loads last: the game's settings can't hold its name. Rename it to change that.";
     pub const manifest_unread = "Its {file} can't be read: {reason}. The game loads the mod without it.";
+};
+
+/// The screen of the catalogue of mods, `src/screens/catalogue.zig`.
+pub const catalogue = struct {
+    pub const open = "Get mods";
+    pub const title = "Get mods";
+    pub const reading = "Reading the catalog...";
+    pub const unread = "{name} can't be read: {reason}.";
+    pub const no_repository = "The game's settings name no mod repository, so there is no catalog.";
+    pub const none = "The catalog has no mods.";
+    pub const refresh = "Refresh";
+    pub const search = "Search";
+    pub const all = "All";
+    pub const updates = "Updates";
+    pub const up_to_date = "Your mods are up to date.";
+    /// The group of the mods without a category.
+    pub const other = "Other mods";
+    /// Where a mod is, in a word or two.
+    pub const installed = "Installed";
+    pub const update = "Update";
+    pub const engine_too_old = "Needs newer {engine}";
+    pub const size = "{size} to download";
+    pub const category = "In {category}";
+    pub const repository = "From {name}";
+    pub const install = "Install";
+    pub const install_again = "Install again";
+    pub const up_to_date_one = "Installed, and up to date.";
+    pub const by_hand = "It is among your mods as the folder {folder}, which you put there. The launcher leaves it alone.";
+    pub const page = "Web page";
+    pub const needs_engine = "Needs {engine} {version} or later. You have {current}.";
+    pub const update_engine = "Update {engine} to {version}";
+    pub const own_engine = "The launcher doesn't update the copy you chose.";
+    pub const no_engine_yet = "No release of {engine} that recent is out yet.";
+    pub const update_all = "Update all ({count})";
 };
 
 /// The questions about one mod, `src/screens/mod_questions.zig`.
@@ -500,6 +539,7 @@ pub const problems = struct {
     pub const delete_stopped = "Only a part of {folder} was deleted, because of {path}: {reason}. Close the programs that use it, and delete the files again.";
     pub const delete_unkept = "Nothing was deleted, because the launcher's settings can't be saved: {reason}.";
     pub const one_mod_at_a_time = "Those are several files or folders. Add one mod at a time: its archive, its folder or a .zip.";
+    pub const mod_not_fetched = "{name} can't be downloaded: {reason}.";
     pub const mod_not_added = "{file} wasn't added, because of {path}: {reason}.";
     pub const mod_not_removed = "{name} wasn't removed: {reason}. Close the programs that use it, and try again.";
     pub const mod_has_folders = "{name} was added. {game} leaves out the folders in it, and only reads the files directly in the mod.";
@@ -531,6 +571,8 @@ pub const mod_refusals = struct {
     pub const zip_too_large = "{file} isn't added: it holds more than the disk has room for, or than a mod can.";
     pub const bad_name = "{game} can't have a mod called {name}. Rename it, and add it again.";
     pub const twin = "{name} is already among the mods, and {game} would load both. Remove {name}, then add {file} again.";
+    pub const by_hand = "{name} is among the mods as a folder that you put there, and was left alone. Remove it, then install {file} again.";
+    pub const digest_differs = "{file} wasn't installed: what came isn't what the repository says. Try again later.";
     pub const no_room = "The disk of the game doesn't have enough room for {file}: {needed} is needed, and {free} is free.";
 };
 
@@ -653,6 +695,34 @@ pub fn modReason(err: anyerror) []const u8 {
         error.TooLarge => "it is too large",
         else => reason(err),
     };
+}
+
+/// Why something of a mod repository can't be fetched, to follow a colon.
+pub fn repositoryReason(err: anyerror) []const u8 {
+    return switch (err) {
+        error.NewerCatalogue => "it is in a newer form than this launcher reads. Update the launcher",
+        error.NotCatalogue => "it isn't a list of mods",
+        error.OwnComputer => "its address is on this computer, and only a repository on this computer may use such an address",
+        error.WrongLength => "it isn't the size that the repository says",
+        error.TooLarge => "it is too large",
+        error.NotHttps => "its address isn't one that the launcher can download from",
+        error.TooManyRequests => "the server takes no more requests from this address for now",
+        else => reason(err),
+    };
+}
+
+/// How large `bytes` is, for the player, in thousands of bytes under a million.
+pub fn smallSize(arena: Allocator, bytes: u64) Allocator.Error![]const u8 {
+    if (bytes >= 1_000_000) return size(arena, bytes);
+    return std.fmt.allocPrint(arena, "{d} KB", .{(bytes + 999) / 1000});
+}
+
+test smallSize {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]struct { u64, []const u8 }{ .{ 0, "0 KB" }, .{ 1, "1 KB" }, .{ 4363, "5 KB" }, .{ 1_000_000, "1 MB" } }) |example| {
+        try std.testing.expectEqualStrings(example[1], try smallSize(arena.allocator(), example[0]));
+    }
 }
 
 /// How large `bytes` is, for the player: in millions of bytes, and from a billion in billions.

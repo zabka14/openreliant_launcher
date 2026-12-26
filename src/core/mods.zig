@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const catalogue = @import("catalogue.zig");
 const digestOf = @import("download.zig").digestOf;
 const hog = @import("hog.zig");
 const Job = @import("job.zig").Job;
@@ -38,6 +39,8 @@ pub const Description = struct {
     /// The section with a line for each archive that was downloaded, which the game doesn't load
     /// without its checksum file.
     downloaded_section: []const u8,
+    /// Where the game finds the mods it offers to download. Null when it offers none.
+    repositories: ?catalogue.Description = null,
     /// How many mods the game's own screen lists.
     most_listed: usize,
     /// The folder of the game's where the mods save, each in a file named as the mod is in its folder,

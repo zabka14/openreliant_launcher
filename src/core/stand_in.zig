@@ -270,6 +270,7 @@ pub const mods: Mods = .{
     .own_extensions = &.{ ".luau", ".md" },
     .order_section = "Mods",
     .downloaded_section = "Downloaded",
+    .repositories = .{ .section = "Repositories", .default = .{ .name = "official", .url = "https://mods.example.test/mods.json" } },
     .most_listed = 4,
     .saved_folder = "kept",
     .saved_extension = ".dat",

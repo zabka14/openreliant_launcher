@@ -307,7 +307,7 @@ pub fn drawCancel(view: *View) bool {
         if (widgets.button(strings.common.cancel, .{ .enabled = !deleting.job.isCanceled() })) view.cancel_delete = true;
         return true;
     }
-    if (view.launcher.changing_mods) |changing| if (changing.what == .adding) {
+    if (view.launcher.changing_mods) |changing| if (changing.what.canStop()) {
         if (widgets.button(strings.common.cancel, .{ .enabled = !changing.job.isCanceled() })) view.mods = .stop;
         return true;
     };
@@ -340,6 +340,10 @@ pub fn busy(launcher: *const Launcher) ?[]const u8 {
         if (changing.job.isCanceled()) return strings.home.canceling;
         return switch (changing.what) {
             .adding => |path| gui.fill(strings.mods.adding, .{ .file = std.fs.path.basename(path) }),
+            .getting => |name| if (launcher.mods_due.items.len == 0)
+                gui.fill(strings.mods.downloading, .{ .name = name })
+            else
+                gui.fill(strings.mods.downloading_more, .{ .name = name, .count = gui.print("{d}", .{launcher.mods_due.items.len}) }),
             .removing => |name| gui.fill(strings.mods.removing, .{ .name = name }),
         };
     }

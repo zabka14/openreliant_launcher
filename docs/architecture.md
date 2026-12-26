@@ -77,6 +77,8 @@ for each game.
 | `src/core/mod_manifest.zig` | What a mod says of itself, and the version of the engine it needs |
 | `src/core/mod_order.zig` | Which mods are on, their order, why one won't load, which replace files of others, and the lines to write |
 | `src/core/mod_list.zig` | The mods of one installation as shown, with the changes that aren't applied |
+| `src/core/catalogue.zig` | The catalogue of mods: the repositories in the game's settings, reading their lists and their pictures, and what can be done with each mod |
+| `src/core/mod_catalogue.zig` | The catalogue as shown: what was read for the installation shown, and the pictures on the screen |
 | `src/core/hog.zig`, `src/core/refpack.zig` | Reading a mod's archive, and the compression of the files in it |
 | `src/core/png.zig` | Reading a picture |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
@@ -212,8 +214,11 @@ downloads, and the launcher doesn't ask for it.
 
 `fetch.Network` is what the rest of the launcher asks for a file, and `fetch.Http` is the real one.
 A request says how much it takes at most, and can report its progress. It stops when its job is
-cancelled, or when nothing comes for 30 seconds. Every address is HTTPS, including those that a
-server sends to. A request names `OpenReliant-Launcher`, and says nothing else of the player or of the
+cancelled, or when nothing comes for 30 seconds, or for what the request says instead. It can also say
+how long the whole may take, and that the file must be exactly as long as the limit. A server may send
+to another address 5 times. Every address is HTTPS, including those that a server sends to: a repository
+of mods may name a file as `http`, which is fetched over HTTPS (`fetch.Reach`). Only what a repository
+on the player's own computer names may be on that computer, and be fetched over HTTP. A request names `OpenReliant-Launcher`, and says nothing else of the player or of the
 machine.
 
 Two limits come from Zig's standard library. On Windows a search for a server's address can't be
@@ -326,9 +331,10 @@ said in About. Pre-releases of the launcher aren't offered: `Prereleases` is abo
 
 ## What goes on the network by itself
 
-`CheckUpdates` is the one switch for all of it. Two places read it, `Launcher.begin` and the change of a
-preference in `Launcher.update`, and anything new that the launcher fetches without being asked goes
-there. Turned off, it stops what the launcher is looking for. A download that runs goes on until the player
+`CheckUpdates` is the one switch for all of it. It is read in `Launcher.begin` and where a preference
+changes in `Launcher.update`, for the engine and the launcher, and once more in `Launcher.update` for the
+catalogue of mods, which is read when the player looks at their mods. Anything new that the launcher
+fetches without being asked goes there. Turned off, it stops what the launcher is looking for. A download that runs goes on until the player
 cancels it, and one that the player asked for and that waits its turn (`Launcher.managed_due`) still
 starts. Turned on, the launcher looks at once. Tests start the whole launcher with a stand-in network
 and count what it asks for.
@@ -595,7 +601,7 @@ the new mod is a folder, or the other way round, the new one is refused: the gam
 the player removes one first.
 
 **Putting a mod in place** is `Place` in `src/core/mod_place.zig`, the only code that adds to the folder of
-the mods or takes from it. The catalogue (issue #23) uses it too:
+the mods or takes from it, for what the player gives and for what is downloaded:
 
 1. `Place.open` makes `.launcher` in the folder of the mods, which the game leaves out as any name that
    starts with a dot.
@@ -626,6 +632,44 @@ The changes that aren't applied stay through both. Until the folder is read agai
 
 Limits: what a mod saved in a saved game stays there.
 **Unverified:** all of this on macOS.
+
+## The catalogue of mods
+
+A repository is the address of a list of mods, `mods.json`. The game reads the repositories from a section
+of its settings file (`Description.repositories`), and so does the launcher, by the game's rules
+(`catalogue.repositories`):
+
+- without the section, the game's official repository is read alone;
+- with it, those it lists are read, in its order, and an empty section means no catalogue;
+- the first repository that lists a mod wins, whatever the case of its id;
+- a repository that fails doesn't stop the others. `Catalogue.failed` keeps it with the reason, and the
+  screen names it. One whose list is in a later format asks the player to update the launcher.
+
+**When it is read**: once when the player looks at their mods, if the launcher may go on the network by
+itself, to tell which have a newer version; when the player opens the catalogue; and when they press
+Refresh. Opening it again doesn't read it again, unless a repository failed.
+
+**What can be done** with a mod is `catalogue.actionOf`, by the game's rules. A mod that is there as an
+archive can be updated when the catalogue has a newer version, and installed again when one of the two
+versions can't be read. One that is there as a folder was put there by the player, and is left alone. One
+that needs a newer engine can't be installed: the screen offers what helps (`Launcher.remedyFor`).
+
+**Installing** (`mod_change.get`) downloads the archive to `Place.making`, stops as soon as more comes
+than the list says, compares the size and the SHA-256 digest, checks that the game can open it, and puts it
+in place with its checksum file. The settings then get the line that says which repository it comes from,
+as the game writes it. The line comes last, since the game refuses a downloaded archive without a checksum
+file. "Update all" does this for each mod in turn; when one fails, the others are still updated. A
+download that is cancelled leaves nothing, and stops those that follow.
+
+**A repository isn't trusted.** A list may have 4 MiB and 4,096 mods, and may take a minute, 15 seconds of
+them without an answer. A mod is left out when its id can't be the name of a file on every system, or when
+it lacks its archive, its size or its digest. Texts are cut, lose the characters that aren't text, and are
+shown as they are. A picture may have 2 MiB and a million pixels. The browser opens a mod's page only when
+the player asks, and only an `http` or `https` address.
+
+The pictures are kept in the data folder under a name made from their address and the mod's digest. Those
+of mods that no repository lists any more are deleted when all could be read. Only the pictures of the
+mods on the screen are fetched, 4 at a time.
 
 ## One launcher at a time
 
@@ -967,6 +1011,7 @@ the user (`src/platform/user_folder.zig`).
 | `downloads/` | What isn't finished yet. Deleted when it is empty |
 | `cache/openreliant-launcher-releases.json` | GitHub's last answer about the launcher's latest release |
 | `cache/<engine>-releases.json` | GitHub's last answer about the engine's latest release. With pre-releases, `cache/<engine>-prereleases.json` |
+| `cache/thumbnails/` | The pictures of the mods in the catalogue |
 | `games/` | The games installed where the launcher proposes |
 
 The launcher also writes the game's settings file, in the game's folder.

@@ -42,6 +42,10 @@ pub const mods: Mods = .{
     .own_extensions = &.{ ".luau", ".frag", ".glsl", ".md" },
     .order_section = "OpenReliantMods",
     .downloaded_section = "OpenReliantInstalledMods",
+    .repositories = .{
+        .section = "OpenReliantModRepositories",
+        .default = .{ .name = "openreliant-mods", .url = "https://mods.openreliant.space/mods.json" },
+    },
     .most_listed = 255,
     .saved_folder = "storage",
     .saved_extension = ".data",

@@ -31,6 +31,9 @@ const launch = @import("launch.zig");
 const leftovers = @import("leftovers.zig");
 const hog = @import("hog.zig");
 const mod_change = @import("mod_change.zig");
+const catalogues = @import("catalogue.zig");
+const ModCatalogue = @import("mod_catalogue.zig").ModCatalogue;
+const Mod = @import("mods.zig").Mod;
 const ModList = @import("mod_list.zig").ModList;
 const library = @import("library.zig");
 const listings = @import("listing.zig");
@@ -118,6 +121,12 @@ pub const Launcher = struct {
     mod_lists: std.ArrayList(*ModList) = .empty,
     /// Adding a mod to the installation shown, or removing one.
     changing_mods: ?ChangingMods = null,
+    /// What the repositories of the game shown offer.
+    catalogue: ModCatalogue,
+    /// Whether `begin` was called: without it, nothing is asked of the network by itself.
+    begun: bool = false,
+    /// The ids of the mods of the catalogue that are to be installed after the one that is.
+    mods_due: std.ArrayList([]const u8) = .empty,
     /// What waits for the player to say what becomes of those changes.
     question: ?Question = null,
     /// Whether the player said that the launcher can close.
@@ -210,6 +219,13 @@ pub const Launcher = struct {
             /// From this file or folder.
             adding: []const u8,
             removing: []const u8,
+            /// The mod of the catalogue that is called this.
+            getting: []const u8,
+
+            /// Whether it can be stopped, and leaves nothing then.
+            pub fn canStop(what: @This()) bool {
+                return what != .removing;
+            }
         },
         progress: ?mod_change.Progress = null,
         /// The mod that is there already, while the player is asked whether to replace it.
@@ -349,9 +365,11 @@ pub const Launcher = struct {
             .notice_memory = .init(gpa),
             .news = .init(gpa),
             .own = .init(gpa),
+            .catalogue = .init(gpa, io, wake),
         };
         try launcher.readGameSettings();
         errdefer if (launcher.game_settings) |*file| file.deinit();
+        errdefer launcher.catalogue.deinit();
         try launcher.startSurvey();
         return launcher;
     }
@@ -371,6 +389,9 @@ pub const Launcher = struct {
         if (launcher.playing) |playing| playing.destroy();
         // A mod that isn't in place yet leaves nothing.
         if (launcher.changing_mods) |changing| changing.job.destroy();
+        launcher.forgetDue();
+        launcher.mods_due.deinit(launcher.gpa);
+        launcher.catalogue.deinit();
         if (launcher.listing) |listing| listing.job.destroy();
         for (launcher.mod_lists.items) |list| list.destroy();
         launcher.mod_lists.deinit(launcher.gpa);
@@ -394,6 +415,7 @@ pub const Launcher = struct {
     /// if the player wants that. If the player lets it go on the network, it looks for a newer version
     /// of itself, gets the engine when it has none, and looks for a newer one otherwise.
     pub fn begin(launcher: *Launcher) Allocator.Error!void {
+        launcher.begun = true;
         try launcher.cleanLeftovers();
         const chosen = launcher.preferences();
         // One that an earlier launcher started may still run.
@@ -416,6 +438,7 @@ pub const Launcher = struct {
                 if (!value.toggle) {
                     if (launcher.looking) |looking| looking.job.cancel();
                     if (launcher.own.looking) |job| job.cancel();
+                    try launcher.catalogue.stopLooking();
                 }
             },
             .prereleases => launcher.look_due = true,
@@ -556,7 +579,7 @@ pub const Launcher = struct {
         if (launcher.copying) |copying| if (!copying.job.isCanceled()) return .copy;
         if (launcher.deleting) |deleting| if (!deleting.job.isCanceled()) return .delete;
         // One that is removed is gone in a moment.
-        if (launcher.changing_mods) |changing| if (changing.what == .adding and !changing.job.isCanceled()) return .mod;
+        if (launcher.changing_mods) |changing| if (changing.what.canStop() and !changing.job.isCanceled()) return .mod;
         if (launcher.checking) |checking| if (checking.unpacking and !checking.job.isCanceled()) return .archive;
         if (launcher.getting) |getting| if (!getting.job.isCanceled()) return .download;
         return null;
@@ -586,6 +609,7 @@ pub const Launcher = struct {
             null else null;
         if (launcher.game_settings) |*file| file.deinit();
         launcher.game_settings = read;
+        try launcher.followRepositories();
         try launcher.followMods();
     }
 
@@ -614,6 +638,152 @@ pub const Launcher = struct {
             error.OutOfMemory => |other| return other,
             else => try launcher.report(.{ .no_thread = err }),
         };
+    }
+
+    /// Has the catalogue follow the repositories that the game's settings name now.
+    fn followRepositories(launcher: *Launcher) Allocator.Error!void {
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        const file = if (launcher.game_settings) |*file| file else return launcher.catalogue.follow(&.{});
+        const description = if (launcher.installation().?.game.mods) |kept| kept.repositories else null;
+        // A file that can't be read may name others.
+        const known = description != null and file.unread == null;
+        try launcher.catalogue.follow(if (known) try catalogues.repositories(memory.allocator(), description.?, &file.document) else &.{});
+    }
+
+    /// Reads the repositories of the game shown because the player asks for it.
+    pub fn readCatalogue(launcher: *Launcher) Allocator.Error!void {
+        try launcher.lookInCatalogue(true);
+    }
+
+    /// Has the catalogue there for the player, who opened it: it is read when it wasn't, or not whole.
+    pub fn openCatalogue(launcher: *Launcher) Allocator.Error!void {
+        const found = launcher.catalogue.found();
+        if (found == null or found.?.failed.len > 0) try launcher.readCatalogue();
+    }
+
+    fn lookInCatalogue(launcher: *Launcher, asked: bool) Allocator.Error!void {
+        const network = launcher.network orelse return;
+        const description = (launcher.installation() orelse return).game.mods orelse return;
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        launcher.catalogue.look(network, description, try launcher.keptPictures(memory.allocator()), asked) catch |err| switch (err) {
+            error.OutOfMemory => |other| return other,
+            else => try launcher.report(.{ .no_thread = err }),
+        };
+    }
+
+    /// The folder that keeps the pictures of the catalogue. Null when the launcher keeps nothing.
+    fn keptPictures(launcher: *const Launcher, arena: Allocator) Allocator.Error!?[]const u8 {
+        const folder = launcher.settings.folder orelse return null;
+        return try std.fs.path.join(arena, &.{ try folder.join(arena, .cache), "thumbnails" });
+    }
+
+    /// Fetches the pictures of the mods at `places` in the catalogue, which the player sees.
+    pub fn showPictures(launcher: *Launcher, places: []const usize) Allocator.Error!void {
+        const network = launcher.network orelse return;
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        try launcher.catalogue.show(network, try launcher.keptPictures(memory.allocator()), places);
+    }
+
+    /// What the player can do with a mod of the catalogue. Null while the launcher doesn't know which mods
+    /// are there.
+    pub fn actionOf(launcher: *const Launcher, entry: *const catalogues.Entry) ?catalogues.Action {
+        const list = launcher.mods() orelse return null;
+        if (!list.isRead() or list.unread != null or list.stale) return null;
+        return catalogues.actionOf(list.description, entry, list.listing.mods, launcher.engineVersion(launcher.installation()));
+    }
+
+    /// The newer version of `mod`, one of the mods shown, that the catalogue has and that can be installed.
+    pub fn updateOf(launcher: *const Launcher, mod: *const Mod) ?*const catalogues.Entry {
+        const found = launcher.catalogue.found() orelse return null;
+        const list = launcher.mods() orelse return null;
+        if (mod.kind == .folder) return null;
+        const entry = &found.entries[found.find(list.description.plainName(mod.name)) orelse return null];
+        return if ((launcher.actionOf(entry) orelse return null) == .update) entry else null;
+    }
+
+    /// How many of the mods shown have a newer version.
+    pub fn countUpdates(launcher: *const Launcher) usize {
+        const list = launcher.mods() orelse return 0;
+        var count: usize = 0;
+        for (list.listing.mods) |*mod| count += @intFromBool(launcher.updateOf(mod) != null);
+        return count;
+    }
+
+    /// Whether a mod of the catalogue can be installed now.
+    pub fn canGetMod(launcher: *const Launcher) bool {
+        return launcher.network != null and launcher.canChangeMods();
+    }
+
+    /// Installs the mod `id` of the catalogue, or its newer version.
+    pub fn getMod(launcher: *Launcher, id: []const u8) Allocator.Error!void {
+        if (!launcher.canGetMod()) return;
+        launcher.notice = null;
+        try launcher.addDue(id);
+        try launcher.getNext();
+    }
+
+    /// Installs the newer version of each mod that has one, one after the other.
+    pub fn updateMods(launcher: *Launcher) Allocator.Error!void {
+        if (!launcher.canGetMod()) return;
+        const list = launcher.mods() orelse return;
+        launcher.notice = null;
+        for (list.listing.mods) |*mod| if (launcher.updateOf(mod)) |entry| try launcher.addDue(entry.id);
+        try launcher.getNext();
+    }
+
+    fn addDue(launcher: *Launcher, id: []const u8) Allocator.Error!void {
+        try launcher.mods_due.ensureUnusedCapacity(launcher.gpa, 1);
+        launcher.mods_due.appendAssumeCapacity(try launcher.gpa.dupe(u8, id));
+    }
+
+    fn forgetDue(launcher: *Launcher) void {
+        for (launcher.mods_due.items) |id| launcher.gpa.free(id);
+        launcher.mods_due.clearRetainingCapacity();
+    }
+
+    /// Starts installing the next of the mods that are due.
+    fn getNext(launcher: *Launcher) Allocator.Error!void {
+        while (launcher.mods_due.items.len > 0 and launcher.changing_mods == null) {
+            const id = launcher.mods_due.orderedRemove(0);
+            defer launcher.gpa.free(id);
+            const found = launcher.catalogue.found() orelse continue;
+            const entry = &found.entries[found.find(id) orelse continue];
+            if (entry.needs(launcher.engineVersion(launcher.installation())) != null) continue;
+            const job: *mod_change.Change = try .create(launcher.gpa, launcher.io, launcher.wake);
+            errdefer job.destroy();
+            // The catalogue may be read again meanwhile.
+            const arena = job.arena();
+            const wanted: mod_change.Wanted = .{
+                .id = try arena.dupe(u8, entry.id),
+                .url = try arena.dupe(u8, entry.archive),
+                .reach = entry.reach,
+                .size = entry.size,
+                .digest = entry.digest,
+                .repository = try arena.dupe(u8, entry.repository),
+            };
+            try launcher.startModChange(job, .{ .getting = try arena.dupe(u8, entry.title()) }, mod_change.get, .{ launcher.network.?, wanted });
+        }
+    }
+
+    /// What can be done about a mod that needs the version `needed` of the engine.
+    pub const Remedy = enum {
+        /// `updateEngine`.
+        update,
+        /// The engine is the player's own copy, which the launcher doesn't update: `manageEngine`.
+        manage,
+        /// The launcher hasn't found such a version yet, and can look: `lookForUpdates`.
+        look,
+        /// The launcher found none.
+        wait,
+    };
+
+    pub fn remedyFor(launcher: *const Launcher, needed: engines.Version) Remedy {
+        if (launcher.engine()) |installed| if (installed.kind == .external) return .manage;
+        if (launcher.offer()) |found| if (found.kind != .external and found.release.version.order(needed) != .lt) return .update;
+        return if (launcher.canLook() or launcher.looking != null) .look else .wait;
     }
 
     /// Puts the mods shown in the order the game's settings give now.
@@ -723,7 +893,8 @@ pub const Launcher = struct {
 
     fn startModChange(launcher: *Launcher, job: *mod_change.Change, what: @FieldType(ChangingMods, "what"), comptime work: anytype, args: anytype) Allocator.Error!void {
         const installed = launcher.installation().?;
-        launcher.notice = null;
+        // What went wrong with one of several stays.
+        if (what != .getting) launcher.notice = null;
         // Nothing of the folder may be open.
         if (launcher.mods()) |list| list.rest();
         const order: mod_change.Order = .{ .description = installed.game.mods.?, .game = try job.arena().dupe(u8, installed.folder) };
@@ -742,8 +913,9 @@ pub const Launcher = struct {
         changing.job.answer(replace);
     }
 
-    /// Asks the mod being added to stop, which leaves nothing of it.
+    /// Asks the mod being added to stop, which leaves nothing of it. Those that are due aren't installed.
     pub fn cancelMod(launcher: *Launcher) void {
+        launcher.forgetDue();
         if (launcher.changing_mods) |changing| changing.job.cancel();
     }
 
@@ -761,6 +933,12 @@ pub const Launcher = struct {
                 if (mod.has_folders) try launcher.report(.{ .mod_has_folders = mod.name });
                 return mod.name;
             },
+            .downloaded => |mod| {
+                if (list) |known| known.stale = true;
+                try launcher.noteDownload(installed, mod.name, mod.repository);
+                return mod.name;
+            },
+            .not_fetched => |err| try launcher.reportOne(.{ .mod_not_fetched = .{ .name = changing.what.getting, .err = err } }),
             .removed => |name| {
                 if (list) |known| known.stale = true;
                 // Another mod can share its lines, on a disk that tells the cases apart.
@@ -769,10 +947,17 @@ pub const Launcher = struct {
                 } else false else false;
                 if (!shared) _ = try launcher.dropLines(installed, name, &.{ description.order_section, description.downloaded_section });
             },
-            .refused => |why| try launcher.report(.{ .mod_refused = .{ .file = std.fs.path.basename(changing.what.adding), .why = why } }),
+            .refused => |why| try launcher.reportOne(.{ .mod_refused = .{
+                .file = switch (changing.what) {
+                    .adding => |path| std.fs.path.basename(path),
+                    .getting, .removing => |name| name,
+                },
+                .why = why,
+            } }),
             .failed => |failed| {
                 if (list) |known| known.stale = true;
-                try launcher.report(switch (changing.what) {
+                try launcher.reportOne(switch (changing.what) {
+                    .getting => |name| .{ .mod_not_added = .{ .file = name, .path = failed.path, .err = failed.err } },
                     .adding => |path| .{ .mod_not_added = .{ .file = std.fs.path.basename(path), .path = failed.path, .err = failed.err } },
                     .removing => |name| .{ .mod_not_removed = .{ .name = name, .err = failed.err } },
                 });
@@ -780,6 +965,16 @@ pub const Launcher = struct {
             .left => |path| try launcher.report(.{ .mod_left = path }),
         }
         return null;
+    }
+
+    /// Has the game's settings say that the mod `name` was downloaded from `repository`.
+    fn noteDownload(launcher: *Launcher, installed: library.Installation, name: []const u8, repository: []const u8) Allocator.Error!void {
+        var other: ?game_settings.File = null;
+        defer if (other) |*file| file.deinit();
+        const file = try launcher.settingsOf(installed, &other);
+        const line: game_settings.Change = .{ .section = installed.game.mods.?.downloaded_section, .key = name, .value = repository };
+        // The mod loads without it.
+        file.change(launcher.io, &.{line}) catch |err| try launcher.reportOne(.{ .game_settings_not_kept = .{ .file = file.name, .err = err } });
     }
 
     /// Takes the lines of the mod `name` out of `sections` of the game's settings. Returns whether they
@@ -1782,7 +1977,10 @@ pub const Launcher = struct {
             const version = launcher.engineVersion(launcher.installation());
             const same = if (version) |now| if (list.version) |then| now.order(then) == .eq else false else list.version == null;
             if (try list.update() or !same) try launcher.followMods();
+            // The player looks at their mods: which have a newer version is told, if the launcher may ask.
+            if (launcher.begun and launcher.catalogue.isNew() and launcher.preferences().check_updates) try launcher.lookInCatalogue(false);
         }
+        try launcher.catalogue.update();
         if (launcher.checking) |*checking| {
             // What the events point at is the job's. An install starts once nothing else reads the drives.
             while (if (checking.purpose == .install and !launcher.drives.isStopped()) null else checking.job.next()) |event| switch (event) {
@@ -1939,6 +2137,8 @@ pub const Launcher = struct {
                 const job = changing.job;
                 defer job.destroy();
                 launcher.changing_mods = null;
+                try launcher.getNext();
+                // Not before the last.
                 try launcher.readMods();
                 // The player sees the new one.
                 if (added) |name| if (launcher.mods()) |list| try list.choose(name);
@@ -2225,6 +2425,16 @@ pub const Launcher = struct {
         launcher.settings.save(launcher.io) catch |err| try launcher.report(.{ .not_kept = err });
     }
 
+    /// Shows a problem with one of the mods that are installed one after the other, under those of the
+    /// others.
+    fn reportOne(launcher: *Launcher, problem: Problem) Allocator.Error!void {
+        const notice = launcher.notice orelse return launcher.report(problem);
+        const before = try launcher.gpa.dupe(u8, notice.text);
+        defer launcher.gpa.free(before);
+        try launcher.report(problem);
+        launcher.notice.?.text = try std.mem.join(launcher.notice_memory.allocator(), "\n", &.{ before, launcher.notice.?.text });
+    }
+
     /// Shows a problem, in place of the last one.
     pub fn report(launcher: *Launcher, problem: Problem) Allocator.Error!void {
         launcher.notice = null;
@@ -2329,7 +2539,7 @@ const Fixture = struct {
             try fixture.launcher.update();
             const launcher = &fixture.launcher;
             const reading = if (launcher.mods()) |list| list.isBusy() else false;
-            if (launcher.canPick() and !launcher.discs.isLooking() and launcher.surveying == null and launcher.getting == null and launcher.looking == null and launcher.own.looking == null and !launcher.look_due and launcher.starting == null and launcher.cleaning.items.len == 0 and !launcher.tidy_due and !reading) return;
+            if (launcher.canPick() and !launcher.discs.isLooking() and launcher.surveying == null and launcher.getting == null and launcher.looking == null and launcher.own.looking == null and !launcher.look_due and launcher.starting == null and launcher.cleaning.items.len == 0 and !launcher.tidy_due and !reading and !launcher.catalogue.isReading()) return;
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
         return error.TestTimedOut;
@@ -5275,4 +5485,187 @@ test "the engine lists something for the game shown, and its program stays until
     try fixture.settle();
     try testing.expectEqual(null, launcher.listing);
     try testing.expect(launcher.canPlay());
+}
+
+/// Puts a repository on `network`, at the address of the stand-in game's own, and an archive for each
+/// mod of `offered`.
+fn putMods(fixture: *Fixture, network: *StandInNetwork, offered: []const struct { id: []const u8, version: []const u8, engine: []const u8 = "1.0" }) !void {
+    const arena = fixture.program.arena();
+    var out: std.ArrayList(u8) = .empty;
+    for (offered) |mod| {
+        const url = try std.fmt.allocPrint(arena, "https://mods.example.test/{s}.pak", .{mod.id});
+        const bytes = try hog.build(arena, &.{
+            .{ .name = "mod.ini", .data = try std.fmt.allocPrint(arena, "[Mod]\r\nVersion={s}\r\n", .{mod.version}) },
+            .{ .name = "a.shp", .data = mod.id },
+        });
+        try network.put(url, .{ .bytes = bytes });
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        try out.print(arena, "{s}{{\"id\":\"{s}\",\"version\":\"{s}\",\"openreliant\":\"{s}\",\"size\":{d},\"archive\":\"{s}\",\"sha256\":\"{x}\"}}", .{ if (out.items.len > 0) "," else "", mod.id, mod.version, mod.engine, bytes.len, url, &digest });
+    }
+    try network.put(stand_in.mods.repositories.?.default.url, .{ .bytes = try std.fmt.allocPrint(arena, "{{\"mods\":[{s}]}}", .{out.items}) });
+}
+
+test "a mod of the catalogue is installed and recorded, then updated" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try prepareMods(fixture);
+    launcher.network = network.network();
+    try putMods(fixture, &network, &.{ .{ .id = "viper", .version = "1.0" }, .{ .id = "one", .version = "9.0" }, .{ .id = "coyote", .version = "1.0" }, .{ .id = "late", .version = "1.0", .engine = "1.2" } });
+    try launcher.openCatalogue();
+    try fixture.settle();
+    const found = launcher.catalogue.found().?;
+    try testing.expectEqual(4, found.entries.len);
+    try testing.expectEqual(.by_hand, std.meta.activeTag(launcher.actionOf(&found.entries[found.find("one").?]).?));
+    try testing.expectEqual(.engine_too_old, std.meta.activeTag(launcher.actionOf(&found.entries[found.find("late").?]).?));
+    try launcher.mods().?.toggle("two");
+
+    try launcher.getMod("viper");
+    try testing.expectEqual(.mod, launcher.unfinished().?);
+    try testing.expect(!launcher.canPlay());
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try expectMods(fixture, "one -two two.pak viper.pak");
+    try testing.expect(launcher.mods().?.hasChanges());
+    try testing.expectEqual(.loads, std.meta.activeTag(launcher.mods().?.statuses[3]));
+    try expectSettings(fixture, "[Mods]\r\none=1\r\ntwo=1\r\nTWO.pak=1\r\ntwo.pak=0\r\ngone=0\r\n[Sound]\r\nMusic=3\r\n[Downloaded]\r\ntwo.pak=there\r\nother.pak=there\r\nviper.pak=official\r\n");
+    try files.access(testing.io, "game/mods/viper.pak.sum", .{});
+    try testing.expectEqual(.none, std.meta.activeTag(launcher.actionOf(&found.entries[found.find("viper").?]).?));
+    // One that needs a newer engine isn't installed, however it is asked for.
+    try launcher.getMod("late");
+    try testing.expectEqual(null, launcher.changing_mods);
+    try launcher.getMod("coyote");
+    try fixture.settle();
+
+    // Both have a newer version, and one can't be downloaded any more.
+    try putMods(fixture, &network, &.{ .{ .id = "viper", .version = "1.1" }, .{ .id = "coyote", .version = "1.1" }, .{ .id = "one", .version = "9.0" } });
+    try network.put("https://mods.example.test/coyote.pak", .{ .fails = error.NoNetwork });
+    try launcher.readCatalogue();
+    try fixture.settle();
+    try testing.expectEqual(2, launcher.countUpdates());
+    try launcher.updateMods();
+    try fixture.settle();
+    try fixture.expectNotice(.mod_not_fetched);
+    try testing.expectEqual(1, launcher.countUpdates());
+    try testing.expectEqual(0, launcher.mods_due.items.len);
+    try files.access(testing.io, "game/mods/coyote.pak", .{});
+    try files.access(testing.io, "game/mods/one", .{});
+    try putMods(fixture, &network, &.{.{ .id = "coyote", .version = "1.1" }});
+    try launcher.readCatalogue();
+    try fixture.settle();
+    try launcher.updateMods();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(0, launcher.countUpdates());
+}
+
+test "a mod that is downloaded can be stopped, with those that follow" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try prepareMods(fixture);
+    launcher.network = network.network();
+    try putMods(fixture, &network, &.{ .{ .id = "viper", .version = "1.0" }, .{ .id = "coyote", .version = "1.0" } });
+    try launcher.openCatalogue();
+    try fixture.settle();
+    try network.put("https://mods.example.test/viper.pak", .{ .stays = "x" });
+    try launcher.addDue("viper");
+    try launcher.addDue("coyote");
+    try launcher.getNext();
+    try network.waiting.wait(testing.io);
+    launcher.cancelMod();
+    try testing.expectEqual(null, launcher.unfinished());
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try expectMods(fixture, "one two two.pak");
+    try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, "game/mods/.launcher", .{}));
+
+    // Nor while the game runs.
+    try fixture.program.hold();
+    try launcher.play();
+    _ = try fixture.waitTurn();
+    try launcher.getMod("coyote");
+    try testing.expectEqual(null, launcher.changing_mods);
+    try fixture.program.release();
+    try fixture.settle();
+}
+
+test "the catalogue is read by itself only when the player looks at their mods, and lets the launcher ask" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const address = stand_in.mods.repositories.?.default.url;
+    try prepareMods(fixture);
+    try putMods(fixture, &network, &.{.{ .id = "two", .version = "2.0" }});
+    try launcher.setPreference(.check_updates, .{ .toggle = false });
+    try fixture.restartOn(&network);
+    try launcher.readMods();
+    try fixture.settle();
+    try testing.expectEqual(0, network.asked.items.len);
+    // Opening the catalogue asks for it, once.
+    try launcher.openCatalogue();
+    try fixture.settle();
+    try launcher.openCatalogue();
+    try fixture.settle();
+    try testing.expectEqual(1, network.asked.items.len);
+    try testing.expectEqualStrings(address, network.asked.items[0]);
+
+    // On, the home screen alone asks for the engine and the launcher, and the mods for the catalogue.
+    try launcher.setPreference(.check_updates, .{ .toggle = true });
+    try fixture.restartOn(&network);
+    var before = network.asked.items.len;
+    try testing.expectEqual(3, before);
+    for (0..2) |_| {
+        try launcher.readMods();
+        try fixture.settle();
+    }
+    try testing.expectEqual(before + 1, network.asked.items.len);
+    // A repository that fails isn't tried again by itself.
+    try network.put(address, .{ .fails = error.NoNetwork });
+    try fixture.restartOn(&network);
+    before = network.asked.items.len;
+    for (0..2) |_| {
+        try launcher.readMods();
+        try fixture.settle();
+    }
+    try testing.expectEqual(before + 1, network.asked.items.len);
+    try testing.expectEqual(1, launcher.catalogue.found().?.failed.len);
+    try testing.expectEqual(null, launcher.notice);
+    // An empty list is no catalogue.
+    try stand_in.replaceFile(fixture.program.tmp.dir, "game/game.ini", "[Repositories]\r\n");
+    try launcher.readMods();
+    try fixture.settle();
+    try testing.expect(!launcher.catalogue.exists());
+    try testing.expectEqual(before + 1, network.asked.items.len);
+}
+
+test "a mod that needs a newer engine says what can be done about it" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const needed: engines.Version = try .parse("1.2.0");
+    try fixture.pickBoth("game");
+    try testing.expectEqual(Launcher.Remedy.manage, launcher.remedyFor(needed));
+    fixture.close();
+    try fixture.program.tmp.dir.deleteTree(testing.io, "data");
+    try fixture.open();
+    try fixture.updateThrough(&network, &.{"1.1.0"});
+    try testing.expectEqual(Launcher.Remedy.wait, launcher.remedyFor(needed));
+    _ = try network.publish(.{ .version = "1.2.0" });
+    launcher.news.answered = null;
+    try testing.expectEqual(Launcher.Remedy.look, launcher.remedyFor(needed));
+    try launcher.lookForUpdates();
+    try fixture.settle();
+    try testing.expectEqual(Launcher.Remedy.update, launcher.remedyFor(needed));
+    try testing.expectEqual(Launcher.Remedy.wait, launcher.remedyFor(try .parse("1.3.0")));
 }

@@ -81,6 +81,7 @@ pub const Network = struct {
                 return error.NoNetwork;
             },
         };
+        if (request.exact and answer == .bytes and bytes.len != request.limit) return error.WrongLength;
         if (bytes.len > request.limit) return error.TooLarge;
         try out.writeAll(bytes);
         const total = if (answer == .stays) bytes.len * 2 else bytes.len;

@@ -94,7 +94,7 @@ pub const Manifest = struct {
 };
 
 /// `text` in at most `most` bytes, without cutting a character.
-fn cut(text: []const u8, most: usize) []const u8 {
+pub fn cut(text: []const u8, most: usize) []const u8 {
     if (text.len <= most) return text;
     var end = most;
     // The bytes that go on with a character start with the bits 10.
@@ -113,7 +113,8 @@ pub fn parseVersion(written: []const u8) ?Version {
     return Version.parse(full) catch null;
 }
 
-fn keep(arena: Allocator, version: ?Version) Allocator.Error!?Version {
+/// `version` with its words in `arena`.
+pub fn keep(arena: Allocator, version: ?Version) Allocator.Error!?Version {
     var kept = version orelse return null;
     if (kept.pre) |pre| kept.pre = try arena.dupe(u8, pre);
     if (kept.build) |build| kept.build = try arena.dupe(u8, build);

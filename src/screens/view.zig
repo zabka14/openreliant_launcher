@@ -2,6 +2,8 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const std = @import("std");
+
 const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
@@ -9,6 +11,7 @@ const Preferences = @import("../core/preferences.zig").Preferences;
 const Listing = @import("../core/listing.zig").Description;
 const LaunchOption = @import("../core/launch_options.zig").Option;
 const sheets = @import("../core/sheet.zig");
+const catalogue_row = @import("../ui/catalogue_row.zig");
 const Screen = @import("screens.zig").Screen;
 
 pub const View = struct {
@@ -92,6 +95,12 @@ pub const View = struct {
     mods: ?ModAction = null,
     /// The picture of the mod the player looks at, drawn by the platform.
     picture: ?Picture = null,
+    /// Set to do something with the catalogue of mods.
+    catalogue: ?CatalogueAction = null,
+    /// The pictures of the mods of the catalogue, drawn by the platform.
+    thumbnails: []const Thumbnail = &.{},
+    /// The places in the catalogue of the mods on the screen, whose pictures are wanted.
+    pictured: std.ArrayList(usize) = .empty,
     /// Set to answer the launcher's question.
     answer: ?Launcher.Answer = null,
     /// Set, when the player clicked for it alone, to open something outside the launcher.
@@ -118,12 +127,27 @@ pub const ModAction = union(enum) {
     stop,
 };
 
-pub const Picture = struct {
-    /// What Dear ImGui draws it by.
-    texture: u64,
-    width: u32,
-    height: u32,
+/// A mod is named by its id.
+pub const CatalogueAction = union(enum) {
+    /// Read the repositories, unless they were.
+    open,
+    /// Read them again.
+    read,
+    choose: []const u8,
+    /// Install the mod, or its newer version.
+    install: []const u8,
+    /// Install the newer version of each mod that has one.
+    update_all,
 };
+
+pub const Thumbnail = struct {
+    /// The mod's place in the catalogue.
+    place: usize,
+    picture: Picture,
+};
+
+/// A picture, with what Dear ImGui draws it by.
+pub const Picture = catalogue_row.Picture;
 
 pub const RemoveEngine = struct {
     id: []const u8,

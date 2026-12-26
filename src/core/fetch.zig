@@ -25,6 +25,10 @@ pub const Error = error{
     /// Nothing came for too long.
     Timeout,
     TooLarge,
+    /// The answer isn't as long as the caller knows it must be.
+    WrongLength,
+    /// The address, or the one the server sent to, is on this computer.
+    OwnComputer,
     NotFound,
     /// The server takes no more requests from this address for now.
     TooManyRequests,
@@ -41,8 +45,85 @@ pub const Request = struct {
     accept: ?[]const u8 = null,
     /// The most bytes to take. A longer answer is `error.TooLarge`.
     limit: u64,
+    /// Whether the answer must have `limit` bytes. Any other length is `error.WrongLength`, as soon as
+    /// it is known.
+    exact: bool = false,
+    reach: Reach = .https,
+    /// How long the server may send nothing. Null for what the network is set to.
+    patience: ?Io.Duration = null,
+    /// How long it may take in all.
+    within: ?Io.Duration = null,
     progress: ?Progress = null,
 };
+
+/// The addresses a request may go to, those that a server sends to included.
+pub const Reach = enum {
+    /// Those that say HTTPS.
+    https,
+    /// What a stranger wrote may name them: one of HTTP is asked over HTTPS, and this computer is
+    /// refused.
+    stranger,
+    /// As `stranger`, but this computer may be asked, over HTTP too. A server elsewhere can't send to it.
+    own_computer,
+
+    /// The address to ask in place of `uri`. `from_own` is whether what named it is on this computer.
+    fn secured(reach: Reach, uri: Uri, from_own: bool) error{ NotHttps, OwnComputer }!Uri {
+        const is_https = std.ascii.eqlIgnoreCase(uri.scheme, "https");
+        if (reach == .https) return if (is_https or isTestServer(uri)) uri else error.NotHttps;
+        if (!is_https and !std.ascii.eqlIgnoreCase(uri.scheme, "http")) return error.NotHttps;
+        const own = isOwnComputer(uri);
+        if (own and !(reach == .own_computer and from_own)) return error.OwnComputer;
+        var asked = uri;
+        asked.scheme = if (is_https or !own) "https" else "http";
+        return asked;
+    }
+};
+
+/// Whether `uri` names this computer by a name or an address that always does, in any of the forms that
+/// systems take. One whose name can't be read counts too. A name of the network's that leads here
+/// isn't told apart.
+pub fn isOwnComputer(uri: Uri) bool {
+    var buffer: [Io.net.HostName.max_len]u8 = undefined;
+    const raw = (uri.host orelse return false).toRaw(&buffer) catch return true;
+    const name = std.mem.trimEnd(u8, std.mem.trim(u8, raw, "[]"), ".");
+    if (std.ascii.eqlIgnoreCase(name, "localhost") or std.ascii.endsWithIgnoreCase(name, ".localhost")) return true;
+    if (parseIp4(name)) |address| return isOwnIp4(address);
+    const bytes = (Io.net.Ip6Address.parse(name, 0) catch return false).bytes;
+    if (std.mem.allEqual(u8, bytes[0..15], 0)) return bytes[15] <= 1;
+    const holds_ip4 = std.mem.allEqual(u8, bytes[0..10], 0) and bytes[10] == 0xff and bytes[11] == 0xff;
+    return holds_ip4 and isOwnIp4(std.mem.readInt(u32, bytes[12..16], .big));
+}
+
+fn isOwnIp4(address: u32) bool {
+    return address >> 24 == 127 or address == 0;
+}
+
+/// The IPv4 address `name`, as systems read one: up to four numbers between dots, in base ten, in
+/// base eight after a `0` or in base sixteen after `0x`, the last of which fills what is left.
+fn parseIp4(name: []const u8) ?u32 {
+    var value: u32 = 0;
+    var left: u6 = 32;
+    var parts = std.mem.splitScalar(u8, name, '.');
+    while (parts.next()) |part| {
+        if (part.len == 0) return null;
+        const base: u8, const digits = if (std.ascii.startsWithIgnoreCase(part, "0x"))
+            .{ 16, part[2..] }
+        else if (part.len > 1 and part[0] == '0')
+            .{ 8, part[1..] }
+        else
+            .{ 10, part };
+        const number: u32 = if (digits.len == 0) 0 else std.fmt.parseInt(u32, digits, base) catch return null;
+        if (parts.peek() == null) {
+            if (left < 32 and number >> @intCast(left) != 0) return null;
+            return value | number;
+        }
+        // The last of four has 8 bits left.
+        if (number > 0xff or left == 8) return null;
+        left -= 8;
+        value |= number << @intCast(left);
+    }
+    unreachable;
+}
 
 /// Told how far a request is, a few times a second, from the thread that made the request.
 pub const Progress = struct {
@@ -118,23 +199,29 @@ pub const Http = struct {
         // Once it has ended, this does nothing.
         defer running.cancel(io) catch {};
 
+        const patience = request.patience orelse http.patience;
+        const started: Io.Timestamp = .now(io, .awake);
         var told: u64 = 0;
-        var moved: Io.Timestamp = .now(io, .awake);
+        var heard: u32 = 0;
+        var moved = started;
         while (true) {
             transfer.ended.waitTimeout(io, .{ .duration = .{ .raw = pace, .clock = .awake } }) catch |err| switch (err) {
                 error.Timeout => {},
                 error.Canceled => |canceled| return canceled,
             };
             const ended = transfer.ended.isSet();
+            const answers = transfer.answers.load(.monotonic);
             const received = transfer.received.load(.monotonic);
+            if (received != told or answers != heard) moved = .now(io, .awake);
+            heard = answers;
             if (received != told) {
                 told = received;
-                moved = .now(io, .awake);
                 const total = transfer.total.load(.monotonic);
                 if (request.progress) |progress| try progress.report(progress.context, received, if (total == 0) null else total);
             }
             if (ended) return running.await(io);
-            if (moved.untilNow(io, .awake).nanoseconds >= http.patience.nanoseconds) return error.Timeout;
+            if (moved.untilNow(io, .awake).nanoseconds >= patience.nanoseconds) return error.Timeout;
+            if (request.within) |within| if (started.untilNow(io, .awake).nanoseconds >= within.nanoseconds) return error.Timeout;
         }
     }
 };
@@ -146,18 +233,23 @@ const Transfer = struct {
     received: std.atomic.Value(u64) = .init(0),
     /// 0 while the server hasn't said.
     total: std.atomic.Value(u64) = .init(0),
+    /// The answers that began to come, with those that sent elsewhere.
+    answers: std.atomic.Value(u32) = .init(0),
     ended: Io.Event = .unset,
 
     const longest_redirects = 5;
+    const longest_address = 8 * 1024;
 
     fn run(transfer: *Transfer) Error!void {
         defer transfer.ended.set(transfer.client.io);
-        var addresses: [16 * 1024]u8 = undefined;
+        var addresses: [longest_redirects * longest_address]u8 = undefined;
         var spare: []u8 = &addresses;
         var uri = Uri.parse(transfer.request.url) catch return error.BadAnswer;
         // Each address is checked before it is asked, where the client would follow any.
+        var from_own = true;
         for (0..longest_redirects + 1) |_| {
-            if (!isSecure(uri)) return error.NotHttps;
+            uri = try transfer.request.reach.secured(uri, from_own);
+            from_own = isOwnComputer(uri);
             uri = try transfer.ask(uri, &spare) orelse return;
         }
         return error.BadAnswer;
@@ -185,41 +277,47 @@ const Transfer = struct {
             else => connectionError(err),
         };
         const head = &response.head;
-        switch (head.status.class()) {
-            .success => {},
+        _ = transfer.answers.fetchAdd(1, .monotonic);
+        if (head.status != .ok) switch (head.status.class()) {
             .redirect => {
                 const location = head.location orelse return error.BadAnswer;
-                if (location.len > spare.len) return error.BadAnswer;
+                if (location.len > @min(longest_address, spare.len)) return error.BadAnswer;
                 @memcpy(spare.*[0..location.len], location);
                 return uri.resolveInPlace(location.len, spare) catch return error.BadAnswer;
             },
             else => return statusError(head),
-        }
+        };
 
+        const limit = transfer.request.limit;
+        const exact = transfer.request.exact;
+        const too_large: Error = if (exact) error.WrongLength else error.TooLarge;
         const expected = head.content_length;
         if (expected) |length| {
-            if (length > transfer.request.limit) return error.TooLarge;
+            if (length > limit) return too_large;
+            if (exact and length != limit) return error.WrongLength;
             transfer.total.store(length, .monotonic);
         }
         var buffer: [4096]u8 = undefined;
         const body = response.reader(&buffer);
         var received: u64 = 0;
         while (true) {
-            received += body.stream(transfer.out, .limited64(transfer.request.limit - received +| 1)) catch |err| switch (err) {
+            received += body.stream(transfer.out, .limited64(limit - received +| 1)) catch |err| switch (err) {
                 // The client doesn't tell when an answer is shorter than the server said.
-                error.EndOfStream => return if (received == expected orelse received) null else error.Interrupted,
+                error.EndOfStream => {
+                    if (received != expected orelse received) return error.Interrupted;
+                    return if (exact and received != limit) error.WrongLength else null;
+                },
                 error.WriteFailed => |failed| return failed,
                 error.ReadFailed => return error.Interrupted,
             };
-            if (received > transfer.request.limit) return error.TooLarge;
+            if (received > limit) return too_large;
             transfer.received.store(received, .monotonic);
         }
     }
 };
 
-fn isSecure(uri: Uri) bool {
-    if (std.ascii.eqlIgnoreCase(uri.scheme, "https")) return true;
-    // The tests' own server has no certificate.
+/// Whether `uri` is on the tests' own server, which has no certificate.
+fn isTestServer(uri: Uri) bool {
     if (!builtin.is_test or !std.mem.eql(u8, uri.scheme, "http")) return false;
     return switch (uri.host orelse return false) {
         .raw, .percent_encoded => |host| std.mem.eql(u8, host, "127.0.0.1"),
@@ -314,12 +412,18 @@ const Server = struct {
 
 /// Asks a server that gives `answers` for `/file`.
 fn testRead(arena: Allocator, answers: []const Server.Answer, limit: u64, patience: Io.Duration) ![]const u8 {
+    return testAsk(arena, answers, .{ .url = "", .limit = limit, .patience = patience });
+}
+
+/// Asks a server that gives `answers` for `/file`, as `request` says for the rest.
+fn testAsk(arena: Allocator, answers: []const Server.Answer, request: Request) ![]const u8 {
     const server: *Server = try .create(answers);
     defer server.destroy();
     var http: Http = .init(testing.allocator, testing.io);
     defer http.deinit();
-    http.patience = patience;
-    return http.network().read(arena, .{ .url = try server.url(arena, "/file"), .limit = limit });
+    var asked = request;
+    asked.url = try server.url(arena, "/file");
+    return http.network().read(arena, asked);
 }
 
 const patient: Io.Duration = .fromSeconds(20);
@@ -360,6 +464,7 @@ test "an answer that isn't the file says why" {
         .{ "HTTP/1.1 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nContent-Length: 0\r\n\r\n", error.TooManyRequests },
         .{ "HTTP/1.1 403 Forbidden\r\nX-RateLimit-Remaining: 12\r\nContent-Length: 0\r\n\r\n", error.BadAnswer },
         .{ "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n", error.TooManyRequests },
+        .{ "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\n\r\nhello", error.BadAnswer },
         .{ "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n", error.ServerFailed },
         .{ "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nhello", error.Interrupted },
         .{ "HTTP/1.1 200 OK\r\nContent-Length: 101\r\n\r\nhello", error.TooLarge },
@@ -389,6 +494,76 @@ test "a redirect is followed, but never out of HTTPS" {
     var http: Http = .init(testing.allocator, testing.io);
     defer http.deinit();
     try testing.expectError(error.NotHttps, http.network().read(arena, .{ .url = "http://example.test/file", .limit = 100 }));
+}
+
+test "what a stranger names is asked over HTTPS, and never on this computer" {
+    for ([_]struct { []const u8, anyerror![]const u8, anyerror![]const u8 }{
+        .{ "https://example.test/a", "https", "https" },
+        .{ "HTTP://example.test/a", "https", "https" },
+        .{ "ftp://example.test/a", error.NotHttps, error.NotHttps },
+        .{ "file:///a", error.NotHttps, error.NotHttps },
+        .{ "http://127.0.0.1/a", error.OwnComputer, "http" },
+        .{ "https://localhost/a", error.OwnComputer, "https" },
+    }) |case| {
+        const address, const stranger, const own = case;
+        const uri: Uri = try .parse(address);
+        for ([_]Reach{ .stranger, .own_computer }, [_]anyerror![]const u8{ stranger, own }) |reach, expected| {
+            if (expected) |scheme| {
+                try testing.expectEqualStrings(scheme, (try reach.secured(uri, true)).scheme);
+            } else |err| try testing.expectError(err, reach.secured(uri, true));
+        }
+        // A server elsewhere can't send here.
+        if (isOwnComputer(uri)) try testing.expectError(error.OwnComputer, Reach.own_computer.secured(uri, false));
+    }
+}
+
+test isOwnComputer {
+    for ([_][]const u8{
+        "localhost",  "LOCALHOST.", "a.localhost", "127.0.0.1", "127.1",      "127.255.255.255", "0.0.0.0",            "0",            "2130706433", "0x7f.1",
+        "0177.0.0.1", "[::1]",      "[::]",        "0x",        "0x7f000001", "%6cocalhost",     "[::ffff:127.0.0.1]", "[::ffff:0:0]",
+    }) |host| {
+        var buffer: [64]u8 = undefined;
+        try testing.expect(isOwnComputer(try .parse(try std.fmt.bufPrint(&buffer, "http://{s}/a", .{host}))));
+    }
+    for ([_][]const u8{
+        "example.test", "localhost.example.test", "notlocalhost",  "128.0.0.1", "10.0.0.1",          "1",          "127.0.0.1.example.test", "127.0.0.0.1",
+        "127.0.0.256",  "[::2]",                  "[2001:db8::1]", "127..1",    "[::ffff:10.0.0.1]", "4294967296",
+    }) |host| {
+        var buffer: [64]u8 = undefined;
+        try testing.expect(!isOwnComputer(try .parse(try std.fmt.bufPrint(&buffer, "http://{s}/a", .{host}))));
+    }
+}
+
+test "a repository on this computer is read, and one elsewhere can't lead here" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    const elsewhere: Server.Answer = .{ .text = "HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n" };
+    try testing.expectEqualStrings("hello", try testAsk(arena, &.{ elsewhere, .{ .text = whole } }, .{ .url = "", .limit = 100, .reach = .own_computer }));
+    try testing.expectError(error.OwnComputer, testAsk(arena, &.{.{ .text = whole }}, .{ .url = "", .limit = 100, .reach = .stranger }));
+}
+
+test "an answer of another length than the one it must have is refused at once" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    try testing.expectEqualStrings("hello", try testAsk(arena, &.{.{ .text = whole }}, .{ .url = "", .limit = 5, .exact = true }));
+    // The server says it, and stays silent after.
+    for ([_]u64{ 4, 6 }) |limit| {
+        try testing.expectError(error.WrongLength, testAsk(arena, &.{.{ .text = whole, .stays = true }}, .{ .url = "", .limit = limit, .exact = true, .patience = patient }));
+    }
+    // It doesn't say it.
+    try testing.expectError(error.WrongLength, testAsk(arena, &.{.{ .text = "HTTP/1.1 200 OK\r\n\r\nhello, and more", .stays = true }}, .{ .url = "", .limit = 5, .exact = true, .patience = patient }));
+    try testing.expectError(error.WrongLength, testAsk(arena, &.{.{ .text = "HTTP/1.1 200 OK\r\n\r\nhell" }}, .{ .url = "", .limit = 5, .exact = true, .patience = patient }));
+}
+
+test "a request can have a time in all" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const started: Io.Timestamp = .now(testing.io, .awake);
+    const answer = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nhello";
+    try testing.expectError(error.Timeout, testAsk(memory.allocator(), &.{.{ .text = answer, .stays = true }}, .{ .url = "", .limit = 100, .patience = patient, .within = .fromMilliseconds(300) }));
+    try testing.expect(started.untilNow(testing.io, .awake).toSeconds() < 10);
 }
 
 test "a server that isn't there is no network" {

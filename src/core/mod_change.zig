@@ -1,7 +1,8 @@
-//! Adding a mod from a file or a folder of the player's to a game, and removing one, in a job. What
-//! comes from the player is looked at before it is copied, and `mod_place.zig` puts it in place.
+//! Adding a mod to a game, from a file or a folder of the player's or from a repository, and removing
+//! one, in a job. What comes from the player is looked at before it is copied, and what is downloaded
+//! is compared with what its repository says of it. `mod_place.zig` puts it in place.
 //!
-//! A mod can be given as:
+//! The player can give a mod as:
 //!
 //! - an archive of the game's format;
 //! - a folder that is a mod, or that holds one;
@@ -18,6 +19,7 @@ const archives = @import("archive.zig");
 const copy = @import("copy.zig");
 const digestOf = @import("download.zig").digestOf;
 const disk = @import("disk.zig");
+const fetch = @import("fetch.zig");
 const hog = @import("hog.zig");
 const Job = @import("job.zig").Job;
 const mods = @import("mods.zig");
@@ -30,6 +32,7 @@ const profile = @import("profile.zig");
 const spelled = @import("game_settings.zig").spelled;
 const stand_in = @import("stand_in.zig");
 const stand_in_archive = @import("stand_in_archive.zig");
+const StandInNetwork = @import("stand_in_network.zig").Network;
 
 pub const Event = union(enum) {
     progress: Progress,
@@ -42,7 +45,12 @@ pub const Event = union(enum) {
     ready: []const u8,
     /// Even one that was cancelled too late sends it.
     added: struct { name: []const u8, has_folders: bool },
+    /// The mod is in place under this name. The game's settings have to say where it comes from. Even one
+    /// that was cancelled too late sends it.
+    downloaded: struct { name: []const u8, repository: []const u8 },
     removed: []const u8,
+    /// It couldn't be downloaded, and nothing was changed.
+    not_fetched: anyerror,
     /// Nothing was changed.
     refused: Refusal,
     /// Nothing was changed, because of this file or folder.
@@ -54,7 +62,7 @@ pub const Event = union(enum) {
 /// In bytes.
 pub const Progress = struct { done: u64, total: u64 };
 
-/// Why what the player gave isn't added.
+/// Why what the player gave, or what was downloaded, isn't added.
 pub const Refusal = union(enum) {
     /// It is no mod, and holds none.
     no_mod,
@@ -76,6 +84,10 @@ pub const Refusal = union(enum) {
     /// This one has the same name, as an archive where the new one is a folder, or the other way round:
     /// the game would load both.
     twin: []const u8,
+    /// The player put a mod of this name there as a folder, which is left alone.
+    by_hand: []const u8,
+    /// What was downloaded isn't what its repository says.
+    digest_differs,
     /// In bytes.
     no_room: struct { needed: u64, free: u64 },
 };
@@ -102,6 +114,24 @@ pub fn add(job: *Change, order: Order, path: []const u8) Io.Cancelable!void {
     try work.finish(work.addMod(path));
 }
 
+/// A mod of a repository, as `catalogue.Entry` has it.
+pub const Wanted = struct {
+    /// The name of its archive, without the ending: a plain name.
+    id: []const u8,
+    url: []const u8,
+    reach: fetch.Reach,
+    size: u64,
+    digest: mods.Digest,
+    repository: []const u8,
+};
+
+/// Downloads the mod `wanted`, in the place of the archive of it that is there. A folder of its name is
+/// left alone. What the arguments point at must live as long as the job.
+pub fn get(job: *Change, order: Order, network: fetch.Network, wanted: Wanted) Io.Cancelable!void {
+    var work: Work = .{ .job = job, .arena = job.arena(), .io = job.io, .order = order, .at = wanted.id };
+    try work.finish(work.getMod(network, wanted));
+}
+
 /// Removes the mod called `name`, exactly as the folder has it, and with `saved` what it saved.
 pub fn remove(job: *Change, order: Order, name: []const u8, saved: bool) Io.Cancelable!void {
     var work: Work = .{ .job = job, .arena = job.arena(), .io = job.io, .order = order, .at = name };
@@ -119,6 +149,8 @@ const Work = struct {
     progress: Progress = .{ .done = 0, .total = 0 },
     /// The bytes copied when the last event was sent.
     told: u64 = 0,
+    /// Why the disk didn't take what was downloaded, after `error.NotWritten`.
+    unwritten: anyerror = error.WriteFailed,
 
     /// What it found to add, before it is copied.
     const Source = struct {
@@ -137,6 +169,7 @@ const Work = struct {
             error.Canceled => null,
             // The player's answer.
             error.Declined => null,
+            error.NotWritten => .{ .failed = .{ .path = work.at, .err = work.unwritten } },
             else => .{ .failed = .{ .path = work.at, .err = err } },
         };
         if (last) |event| work.job.sendLast(event);
@@ -152,6 +185,77 @@ const Work = struct {
             else => return err,
         };
         return .{ .removed = name };
+    }
+
+    fn getMod(work: *Work, network: fetch.Network, wanted: Wanted) !Event {
+        const io = work.io;
+        const name = try std.mem.concat(work.arena, u8, &.{ wanted.id, work.order.description.archive_extension });
+        const place = try work.openPlace();
+        work.at = try std.fs.path.join(work.arena, &.{ place.folder, name });
+        if (try place.findTwin(name)) |folder| return .{ .refused = .{ .by_hand = folder } };
+        const over = try place.find(name);
+        if (over) |there| {
+            const stat = try Io.Dir.cwd().statFile(io, try std.fs.path.join(work.arena, &.{ place.folder, there }), .{});
+            if (stat.kind == .directory) return .{ .refused = .{ .by_hand = there } };
+        }
+        if (try work.lacksRoom(wanted.size)) |why| return .{ .refused = why };
+
+        work.progress.total = wanted.size;
+        try work.job.send(.{ .progress = work.progress });
+        const made = try work.copied();
+        const digest = work.fetchTo(network, wanted, made) catch |err| switch (err) {
+            error.Canceled, error.NotWritten => |other| return other,
+            else => return .{ .not_fetched = err },
+        };
+        if (!std.mem.eql(u8, &digest, &wanted.digest)) return .{ .refused = .digest_differs };
+        if (try work.lookAt(made)) |why| return .{ .refused = why };
+        // The settings name a mod that was downloaded only once it is there with its checksum file: the
+        // game refuses one without.
+        const own = try place.put(.{ .path = made, .name = name, .digest = digest }, over);
+        return .{ .downloaded = .{ .name = own, .repository = wanted.repository } };
+    }
+
+    /// Fetches the archive of `wanted` to `path`, and returns the digest of what came.
+    fn fetchTo(work: *Work, network: fetch.Network, wanted: Wanted, path: []const u8) !mods.Digest {
+        const Sha256 = std.crypto.hash.sha2.Sha256;
+        const file = Io.Dir.cwd().createFile(work.io, path, .{ .exclusive = true }) catch |err| return work.notWritten(err);
+        defer file.close(work.io);
+        var buffers: [2][64 * 1024]u8 = undefined;
+        var out = file.writer(work.io, &buffers[0]);
+        var hashed: Io.Writer.Hashed(Sha256) = .initHasher(&out.interface, .init(.{}), &buffers[1]);
+        network.get(.{
+            .url = wanted.url,
+            .limit = wanted.size,
+            .exact = true,
+            .reach = wanted.reach,
+            .progress = .{ .context = work, .report = fetched },
+        }, &hashed.writer) catch |err| return switch (err) {
+            error.WriteFailed => work.notWritten(out.err orelse err),
+            else => |other| other,
+        };
+        hashed.writer.flush() catch return work.notWritten(out.err orelse error.WriteFailed);
+        out.interface.flush() catch return work.notWritten(out.err orelse error.WriteFailed);
+        return hashed.hasher.finalResult();
+    }
+
+    /// Tells what went wrong with the disk from what did with the network.
+    fn notWritten(work: *Work, err: anyerror) error{ Canceled, NotWritten } {
+        if (err == error.Canceled) return error.Canceled;
+        work.unwritten = err;
+        return error.NotWritten;
+    }
+
+    fn fetched(context: *anyopaque, received: u64, _: ?u64) Io.Cancelable!void {
+        const work: *Work = @ptrCast(@alignCast(context));
+        work.progress.done = received;
+        try work.job.send(.{ .progress = work.progress });
+    }
+
+    /// Why the disk can't take `size` more bytes, or null.
+    fn lacksRoom(work: *Work, size: u64) !?Refusal {
+        const free = try disk.free(work.job.gpa, work.place.?.making) orelse return null;
+        const needed = size +| margin;
+        return if (free < needed) .{ .no_room = .{ .needed = needed, .free = free } } else null;
     }
 
     fn addMod(work: *Work, given: []const u8) !Event {
@@ -350,10 +454,7 @@ const Work = struct {
                 }
             },
         }
-        if (try disk.free(work.job.gpa, work.place.?.making)) |free| {
-            const needed = work.progress.total +| margin;
-            if (free < needed) return .{ .no_room = .{ .needed = needed, .free = free } };
-        }
+        if (try work.lacksRoom(work.progress.total)) |why| return why;
         for (folders.items) |inside| try cwd.createDirPath(io, try std.fs.path.join(arena, &.{ to, inside }));
         try work.job.send(.{ .progress = work.progress });
         const buffer = try work.job.gpa.alloc(u8, copy.buffer_size);
@@ -426,7 +527,11 @@ const Fixture = struct {
         try fixture.write(name, try stand_in_archive.make(fixture.memory.allocator(), .zip, entries));
     }
 
-    const What = union(enum) { add: []const u8, remove: struct { name: []const u8, saved: bool } };
+    const What = union(enum) {
+        add: []const u8,
+        remove: struct { name: []const u8, saved: bool },
+        get: struct { network: *StandInNetwork, wanted: Wanted },
+    };
 
     fn start(fixture: *Fixture, what: What) !*Change {
         const job: *Change = try .create(testing.allocator, testing.io, null);
@@ -435,6 +540,7 @@ const Fixture = struct {
         switch (what) {
             .add => |name| try job.start(module.add, .{ order, try fixture.path(name) }),
             .remove => |mod| try job.start(module.remove, .{ order, mod.name, mod.saved }),
+            .get => |given| try job.start(module.get, .{ order, given.network.network(), given.wanted }),
         }
         return job;
     }
@@ -466,9 +572,11 @@ const Fixture = struct {
                 .added => |mod| last = .{ .added = .{ .name = try arena.dupe(u8, mod.name), .has_folders = mod.has_folders } },
                 .removed => |name| last = .{ .removed = try arena.dupe(u8, name) },
                 .refused => |why| last = .{ .refused = switch (why) {
-                    inline .several, .bad_name, .twin => |words, tag| @unionInit(Refusal, @tagName(tag), try arena.dupe(u8, words)),
+                    inline .several, .bad_name, .twin, .by_hand => |words, tag| @unionInit(Refusal, @tagName(tag), try arena.dupe(u8, words)),
                     else => why,
                 } },
+                .downloaded => |mod| last = .{ .downloaded = .{ .name = try arena.dupe(u8, mod.name), .repository = mod.repository } },
+                .not_fetched => last = event,
                 .failed => |failed| last = .{ .failed = .{ .path = try arena.dupe(u8, failed.path), .err = failed.err } },
             };
             if (job.isOver()) return last;
@@ -728,4 +836,96 @@ test "a mod is removed with what it saved only when the player says so" {
     try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "game/kept/one.dat", .{}));
     try fixture.expectText("game/kept/one.pak.dat", "x");
     try testing.expectEqual(error.FileNotFound, (try fixture.run(.{ .remove = .{ .name = "one", .saved = true } })).?.failed.err);
+}
+
+/// The mod `viper` of a repository, whose archive is `bytes`.
+fn testWanted(network: *StandInNetwork, bytes: []const u8) !Wanted {
+    const url = "https://mods.example.test/viper.pak";
+    try network.put(url, .{ .bytes = bytes });
+    var digest: mods.Digest = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+    return .{ .id = "viper", .url = url, .reach = .stranger, .size = bytes.len, .digest = digest, .repository = "official" };
+}
+
+test "a mod is downloaded with its checksum file, and takes the place of its older archive" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const wanted = try testWanted(&network, try fixture.archive("ship"));
+    const what: Fixture.What = .{ .get = .{ .network = &network, .wanted = wanted } };
+    const first = (try fixture.run(what)).?.downloaded;
+    try testing.expectEqualStrings("viper.pak", first.name);
+    try testing.expectEqualStrings("official", first.repository);
+    try fixture.expectMods(&.{ "viper.pak", "viper.pak.sum" });
+    try fixture.expectText("game/mods/viper.pak", try fixture.archive("ship"));
+    try fixture.expectText("game/mods/viper.pak.sum", try std.fmt.allocPrint(fixture.memory.allocator(), "{x}  viper.pak\n", .{&wanted.digest}));
+
+    // It keeps the name that the disk has, which the game's settings go by.
+    try fixture.tmp.dir.deleteTree(testing.io, "game/mods");
+    try fixture.write("game/mods/VIPER.pak", "old");
+    try testing.expectEqualStrings("VIPER.pak", (try fixture.run(what)).?.downloaded.name);
+    try fixture.expectMods(&.{ "VIPER.pak", "VIPER.pak.sum" });
+    try testing.expectEqual(0, fixture.left);
+}
+
+test "a folder that the player put there is left alone, and nothing is downloaded" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const wanted = try testWanted(&network, try fixture.archive("ship"));
+    for ([_][]const u8{ "Viper", "viper.pak" }) |name| {
+        try fixture.write(try std.fmt.allocPrint(fixture.memory.allocator(), "game/mods/{s}/a.shp", .{name}), "mine");
+        try testing.expectEqualStrings(name, (try fixture.run(.{ .get = .{ .network = &network, .wanted = wanted } })).?.refused.by_hand);
+        try fixture.expectMods(&.{name});
+        try fixture.tmp.dir.deleteTree(testing.io, "game/mods");
+    }
+    try testing.expectEqual(0, network.asked.items.len);
+}
+
+test "what isn't what the repository says is refused, and the archive that was there stays" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const good = try testWanted(&network, try fixture.archive("ship"));
+    try fixture.write("game/mods/viper.pak", "old");
+    try fixture.write("game/mods/viper.pak.sum", "sum");
+    var wrong = good;
+    wrong.digest[31] ^= 1;
+    try testing.expectEqual(.digest_differs, std.meta.activeTag((try fixture.run(.{ .get = .{ .network = &network, .wanted = wrong } })).?.refused));
+    for ([_]u64{ good.size - 1, good.size + 1 }) |size| {
+        wrong = good;
+        wrong.size = size;
+        try testing.expectEqual(error.WrongLength, (try fixture.run(.{ .get = .{ .network = &network, .wanted = wrong } })).?.not_fetched);
+    }
+    wrong = good;
+    wrong.url = "https://mods.example.test/gone.pak";
+    try testing.expectEqual(error.NotFound, (try fixture.run(.{ .get = .{ .network = &network, .wanted = wrong } })).?.not_fetched);
+    const words = try testWanted(&network, "words");
+    try testing.expectEqual(.unreadable, std.meta.activeTag((try fixture.run(.{ .get = .{ .network = &network, .wanted = words } })).?.refused));
+    try fixture.expectMods(&.{ "viper.pak", "viper.pak.sum" });
+    try fixture.expectText("game/mods/viper.pak", "old");
+    try fixture.expectText("game/mods/viper.pak.sum", "sum");
+}
+
+test "a download that is cancelled leaves nothing" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    for ([_]bool{ false, true }) |there| {
+        var network: StandInNetwork = .init();
+        defer network.deinit();
+        var wanted = try testWanted(&network, try fixture.archive("ship"));
+        try network.put(wanted.url, .{ .stays = "sh" });
+        wanted.size = 1000;
+        if (there) try fixture.write("game/mods/viper.pak", "old");
+        const job = try fixture.start(.{ .get = .{ .network = &network, .wanted = wanted } });
+        defer job.destroy();
+        try network.waiting.wait(testing.io);
+        job.cancel();
+        try testing.expectEqual(null, try fixture.wait(job));
+        try fixture.expectMods(if (there) &.{"viper.pak"} else null);
+    }
+    try fixture.expectText("game/mods/viper.pak", "old");
 }

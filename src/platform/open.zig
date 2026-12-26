@@ -8,7 +8,8 @@ const c = @import("c");
 
 /// Opens the web page `address` in the browser. Returns why it couldn't, in the system's words.
 pub fn page(arena: Allocator, address: []const u8) Allocator.Error!?[]const u8 {
-    std.debug.assert(std.mem.startsWith(u8, address, "https://"));
+    // Any other address could start another program.
+    std.debug.assert(std.ascii.startsWithIgnoreCase(address, "https://") or std.ascii.startsWithIgnoreCase(address, "http://"));
     return open(arena, address);
 }
 
