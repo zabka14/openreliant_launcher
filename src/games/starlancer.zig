@@ -16,7 +16,7 @@ pub const game: Game = .{
     .name = "StarLancer",
     .engine = &openreliant.engine,
     .media = &.{ .{ .name = "Disc 1" }, .{ .name = "Disc 2" } },
-    .images = "bin;img;iso;nrg;cdi",
+    .images = "bin;img;iso;nrg;cdi;cue;ccd;sub",
     .inspect = inspect,
     .arguments = arguments,
     .settings = @import("starlancer_settings.zig").described,

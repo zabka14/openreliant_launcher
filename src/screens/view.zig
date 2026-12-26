@@ -41,8 +41,12 @@ pub const View = struct {
     rename: ?[]const u8 = null,
     /// Set to take the installation shown off the list.
     remove: bool = false,
+    /// Set to delete the files of the installation shown, once the player has confirmed it.
+    delete: bool = false,
     /// Set to stop the copy that runs.
     cancel_copy: bool = false,
+    /// Set to stop deleting.
+    cancel_delete: bool = false,
     /// Set, when the player clicked for it alone, to open something outside the launcher.
     open: ?Open = null,
 };
@@ -75,6 +79,8 @@ pub const Pick = struct {
         moved_folder,
         /// The folder to copy the installation shown in.
         copy_folder,
+        /// The folder to copy the installation shown in, as another installation.
+        duplicate_folder,
         /// The place of the medium that it is for, in the game's `media`.
         disc: usize,
         /// The path one of the game's settings holds.

@@ -62,6 +62,7 @@ pub const home = struct {
     pub const canceling = "Canceling...";
     pub const copying = "Copying {game} to {folder}.";
     pub const stopping = "Stopping the copy...";
+    pub const deleting = "Deleting {folder}.";
     pub const progress = "{done} of {total}";
     /// After the game stopped with an error.
     pub const open_log = "Open log";
@@ -89,6 +90,7 @@ pub const install = struct {
     pub const no_tool = "The launcher reads discs with {program}, which can't be started: {reason}. Choose {engine} again.";
     pub const not_image = "This file isn't a disc image. Choose the .bin, .img, .iso or .nrg file of the disc.";
     pub const description = "This file only describes the disc. Choose the data file beside it, such as a .bin or .img file.";
+    pub const no_data = "This file only describes the disc, and the data file it needs isn't beside it: {file}. Put it there, or choose the disc image itself.";
     pub const other_disc = "This isn't a {game} disc. Choose another image.";
     pub const damaged = "This disc image is damaged or incomplete: {reason}. Copy it or make it again.";
 };
@@ -118,6 +120,11 @@ pub const library = struct {
     pub const about = "Play and the other screens use the one you pick.";
     pub const add_folder = "Add installed game";
     pub const rename = "Rename";
+    pub const duplicate = "Duplicate";
+    pub const delete = "Delete files";
+    /// The question before the files are deleted.
+    pub const confirm = "Delete {folder}?";
+    pub const confirm_what = "Everything in this folder is deleted, saved games included. It can't be undone.";
 };
 
 /// The states of an installation in a word or two, for a list of them.
@@ -132,7 +139,7 @@ pub const state_labels = struct {
 /// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
 pub const states = struct {
     pub const ready = "Ready to play.";
-    pub const incomplete = "The install of {game} didn't finish, so the game can't be played.";
+    pub const incomplete = "{game} can't be played: its install, or its deletion, didn't finish.";
     pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
     pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
     pub const disc_files = "The folder holds the files of a disc now, not {game}. Find where the game is now, or remove it from the list.";
@@ -180,6 +187,10 @@ pub const problems = struct {
     pub const no_room = "The disk of {folder} doesn't have enough room: the copy needs {needed}, and {free} is free. Choose a folder on another disk.";
     pub const copy_failed = "{game} wasn't copied, because of {path}: {reason}.";
     pub const copy_left = "What was copied of {game} couldn't be removed. Delete {folder} yourself.";
+    pub const delete_refused = "{folder} wasn't deleted, because {reason}. You can still remove it from the list, which leaves its files alone.";
+    pub const delete_failed = "{folder} wasn't deleted, because of {path}: {reason}. Close the programs that use it, and try again.";
+    pub const delete_stopped = "Only a part of {folder} was deleted, because of {path}: {reason}. Close the programs that use it, and delete the files again.";
+    pub const delete_unkept = "Nothing was deleted, because the launcher's settings can't be saved: {reason}.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
     pub const download_failed = "{engine} can't be downloaded: {reason}. Try again, or choose a copy of {engine} already on this computer.";
@@ -191,6 +202,17 @@ pub const problems = struct {
     pub const archive_not_engine = "{file} isn't an archive of {engine}.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
+};
+
+/// Why the launcher doesn't delete a folder (`src/core/delete.zig`), to follow "because".
+pub const refusals = struct {
+    pub const not_made = "the launcher didn't make it";
+    pub const root = "it is the root of a disk";
+    pub const link = "it is a link to another folder";
+    pub const keeps = "it holds {place}, which has to stay";
+    pub const gone = "it isn't there";
+    pub const other = "it doesn't hold {game} any more";
+    pub const unreadable = "the launcher can't tell what it is: {reason}";
 };
 
 /// The file kept when the game stops with an error (`src/core/crash.zig`).
@@ -225,6 +247,9 @@ pub fn reason(err: anyerror) []const u8 {
         error.TookTooLong => "it takes too long",
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
+        error.OtherDisk => "it is on another disk",
+        error.NotDir => "it isn't a folder",
+        error.DirNotEmpty => "something was added to it",
         error.NotKept => "the launcher's settings file can't be read",
         error.Unwritable => "the path has characters the settings file can't hold",
         error.NoFolder => "the system gives the launcher no folder for its files",
