@@ -30,6 +30,8 @@ the network through the `std.Io` it is given.
 - **A screen** is a file in `src/screens/` and a line in `Screens` (`src/screens/screens.zig`). It is
   a struct that keeps its state between frames, with a `draw` that takes a `View`: what the program
   gives a screen, and where a screen asks for what it can't do itself, such as opening another one.
+- **A way to add an installation** is a field of `Add` (`src/screens/add.zig`), with its words and what
+  it asks for. Every screen that offers the ways has its button then.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
@@ -75,6 +77,28 @@ answers anything else, or a version older than the oldest the launcher drives.
 
 Nothing is changed in the folder the player picks. When it doesn't hold the game and a folder
 directly in it does, the launcher takes that one.
+
+## The installation shown
+
+`Launcher.installation` is the one place that says which installation is selected. Play, and each
+screen about an installation, asks it at every frame. `Launcher.select` makes it another one, and
+`Launcher.shownChanged` runs each time it is another one or in another folder: what the launcher keeps
+about the installation shown is read again there.
+
+The selection stays while the game runs, and while a folder, an engine or a copy is worked on, since
+those are about the installation shown. A download lets the player go on: its engine goes to the
+installation that was shown when it started.
+
+At the start, the launcher shows the installation played last: the last one whose game Play started.
+Before any was played, or once that one is off the list, it shows the one shown last.
+
+The home screen shows the installation and its Play button. "Change" opens the list
+(`src/screens/library.zig`), which gives each installation's name, folder and state. Under the one
+selected are its buttons: rename it, open its folder, and take it off the list. What its state asks for,
+such as finding a folder again, is on the home screen.
+
+A new installation is named after its game, with a number where that name is taken. The player can give
+two installations the same name: the folder tells them apart.
 
 ## Downloading the engine
 
@@ -291,7 +315,7 @@ The settings have these sections:
 
 | Section | Keys |
 |---|---|
-| `[Launcher]` | `Installation`: the id of the installation shown. `Engine`: the id of the engine chosen last, which a new installation gets |
+| `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets |
 | `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 

@@ -35,7 +35,8 @@ pub fn note(words: []const u8) void {
     label(theme.text_off, words);
 }
 
-fn label(color: theme.Color, words: []const u8) void {
+/// Text in a colour of its own.
+pub fn label(color: theme.Color, words: []const u8) void {
     c.ImGui_PushStyleColor(c.ImGuiCol_Text, color);
     defer c.ImGui_PopStyleColor();
     c.ImGui_TextUnformattedEx(words.ptr, words.ptr + words.len);
@@ -87,7 +88,7 @@ pub fn choice(options: Choice) bool {
     return pressed;
 }
 
-const button_height = 44;
+pub const button_height = 44;
 
 pub const ButtonKind = enum {
     /// The one action the screen is for.

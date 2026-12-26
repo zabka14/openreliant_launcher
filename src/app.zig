@@ -72,7 +72,11 @@ pub const App = struct {
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.cancel_copy) app.launcher.cancelCopy();
         // An open dialog may be for the installation shown, so that one stays.
-        if (view.remove and !app.dialog.isOpen()) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
+        if (!app.dialog.isOpen()) {
+            if (view.select) |id| try app.launcher.select(id);
+            if (view.remove) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
+        }
+        if (view.rename) |name| if (app.launcher.installation()) |installation| try app.launcher.rename(installation.id, name);
         if (view.open) |what| {
             const arena = gui.frameArena();
             // A copy, since it may be the notice's, which the report takes the place of.

@@ -37,6 +37,8 @@ pub const common = struct {
     pub const choose = "Choose";
     pub const change = "Change";
     pub const cancel = "Cancel";
+    pub const save = "Save";
+    pub const back = "Back";
     pub const version = "Version {version}";
 };
 
@@ -47,6 +49,7 @@ pub const home = struct {
     pub const importing = "Checking and unpacking {file}...";
     pub const playing = "{game} is running.";
     pub const folder = "Game folder";
+    pub const installation = "Installation";
     pub const none = "None yet";
     pub const getting = "You can play as soon as the download is over.";
     pub const cancel_download = "Cancel download";
@@ -60,6 +63,23 @@ pub const home = struct {
     /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
+};
+
+/// The screen of the installations, `src/screens/library.zig`.
+pub const library = struct {
+    pub const title = "Installations";
+    pub const about = "Play and the other screens use the one you pick.";
+    pub const add_folder = "Add installed game";
+    pub const rename = "Rename";
+};
+
+/// The states of an installation in a word or two, for a list of them.
+pub const state_labels = struct {
+    pub const ready = "Ready";
+    pub const incomplete = "Incomplete";
+    pub const not_found = "Not found";
+    pub const not_writable = "Not writable";
+    pub const no_engine = "No engine";
 };
 
 /// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
