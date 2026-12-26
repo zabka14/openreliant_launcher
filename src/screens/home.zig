@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const c = @import("c");
 
 const archives = @import("../core/archive.zig");
 const Launcher = @import("../core/launcher.zig").Launcher;
@@ -237,6 +238,38 @@ pub const Home = struct {
             .button = if (engine == null) strings.common.choose else strings.common.change,
             .enabled = launcher.canPick(),
         })) view.pick = enginePick(launcher);
+        drawOtherEngines(view);
+    }
+
+    /// A link to each engine that the installation can be switched to.
+    fn drawOtherEngines(view: *View) void {
+        const launcher = view.launcher;
+        const engine = launcher.engine() orelse return;
+        const width = c.ImGui_GetContentRegionAvail().x;
+        var kept = engine.kind == .managed;
+        var any = false;
+        for (launcher.otherEngines(gui.frameArena()) catch @panic("out of memory")) |other| {
+            any = true;
+            c.ImGui_PushID(gui.z(other.id));
+            defer c.ImGui_PopID();
+            const version = gui.print("{f}", .{other.version});
+            const words = switch (other.kind) {
+                .managed => gui.fill(strings.home.use_kept, .{ .version = version }),
+                .external => gui.fill(strings.home.use_own, .{
+                    .version = version,
+                    // The whole path is there once it plays, and on the versions screen.
+                    .folder = std.fs.path.basename(std.fs.path.dirname(other.program) orelse other.program),
+                }),
+            };
+            if (other.kind == .managed) kept = true;
+            if (widgets.link(words, .{ .enabled = launcher.canChangeEngines(), .width = width })) view.use_engine = other.id;
+        }
+        if (!kept and launcher.getting == null) {
+            any = true;
+            const words = gui.fill(strings.home.manage_engine, .{ .engine = engine.engine.name });
+            if (widgets.link(words, .{ .enabled = launcher.canChangeEngines(), .width = width })) view.manage_engine = true;
+        }
+        if (any) widgets.gap();
     }
 
     /// Where the player is, when nothing went wrong.
