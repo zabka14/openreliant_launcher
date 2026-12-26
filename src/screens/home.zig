@@ -46,8 +46,7 @@ pub const Home = struct {
             defer page.close();
             drawChoices(view);
             drawOffer(launcher);
-            widgets.note(gui.fill(strings.launcher.about, .{ .version = view.version }));
-            drawLook(view);
+            drawLauncher(view);
         }
         // An install or a copy is what the player asked for, so it comes before a download.
         if (launcher.installRuns()) {
@@ -81,13 +80,22 @@ pub const Home = struct {
         }
     }
 
-    /// The switch between the neutral look and the game's. It belongs with the launcher's settings (issue
-    /// #16).
-    fn drawLook(view: *View) void {
-        const launcher = view.launcher;
-        if (!launcher.offersLook()) return;
-        const on = launcher.preferences().disc_look;
-        if (widgets.link(if (on) strings.home.leave_look else strings.home.take_look, .{ .width = gui.px(400) })) view.set_look = !on;
+    /// The launcher's own line: its version, its screens, and a newer version of it.
+    fn drawLauncher(view: *View) void {
+        if (view.launcher.own.newer(view.version)) |newer| {
+            const words = strings.about;
+            widgets.noteBeforeLinks(gui.fill(words.available, .{ .name = strings.launcher.name, .version = gui.print("{f}", .{newer.version}) }));
+            if (linkAfter(words.release_page)) view.open = .{ .page = newer.page };
+        }
+        widgets.noteBeforeLinks(gui.fill(strings.launcher.about, .{ .version = view.version }));
+        if (linkAfter(strings.preferences.open)) view.go = .preferences;
+        if (linkAfter(strings.about.open)) view.go = .about;
+    }
+
+    /// A link on the line of what was drawn before it.
+    fn linkAfter(words: []const u8) bool {
+        c.ImGui_SameLine();
+        return widgets.link(words, .{ .width = c.ImGui_GetContentRegionAvail().x });
     }
 
     pub fn drawProgress(copying: Launcher.Copying) void {

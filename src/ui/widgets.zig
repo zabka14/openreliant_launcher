@@ -45,6 +45,14 @@ pub fn note(words: []const u8) void {
     label(theme.text_off, words);
 }
 
+/// A discreet line with room for links after it, at the same height.
+pub fn noteBeforeLinks(words: []const u8) void {
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = 0, .y = gui.px(2) });
+    defer c.ImGui_PopStyleVar();
+    c.ImGui_AlignTextToFramePadding();
+    note(words);
+}
+
 /// A small line that tells the player something about a control, `wrong` or not.
 pub fn remark(words: []const u8, wrong: bool) void {
     fonts.push(.regular, fonts.size.small);
