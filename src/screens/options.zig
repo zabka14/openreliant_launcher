@@ -84,8 +84,8 @@ pub const Options = struct {
         const option = options[event.row];
         const value = switch (event.what) {
             .changed => |value| value,
-            // No option is a path.
-            .pick => return,
+            // No option is a path, and no row is given what to put it back to.
+            .pick, .reset => return,
         };
         if (option.refusal(value) != null) {
             var refused: Refused = .{ .option = option, .buffer = undefined, .len = value.text.len };

@@ -200,7 +200,7 @@ pub const Home = struct {
     fn drawOptions(view: *View) void {
         const installation = view.launcher.installation() orelse return;
         if (installation.game.options.len == 0) return;
-        if (widgets.link(strings.options.title)) view.go = .options;
+        if (widgets.screenLink(strings.options.title)) view.go = .options;
         for ([_]struct { options.Lasts, []const u8 }{
             .{ .installation, strings.options.every_start_with },
             .{ .start, strings.options.next_start_with },

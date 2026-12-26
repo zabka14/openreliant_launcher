@@ -7,6 +7,7 @@ const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Listing = @import("../core/listing.zig").Description;
 const Option = @import("../core/options.zig").Option;
+const sheets = @import("../core/sheet.zig");
 const Screen = @import("screens.zig").Screen;
 
 pub const View = struct {
@@ -18,8 +19,10 @@ pub const View = struct {
     go: ?Screen = null,
     /// Set to start the game.
     play: bool = false,
-    /// Set to change one of the game's settings.
-    set: ?struct { setting: *const Setting, value: Value } = null,
+    /// What this machine can do, for the game's settings.
+    machine: sheets.Machine = .{},
+    /// Set to change the game's settings.
+    set: ?sheets.Sheet.Wish = null,
     /// Set to change what the installation shown is started with, to a value the option takes.
     set_option: ?struct { option: *const Option, value: Value } = null,
     /// Set to have the engine list something, and to stop showing it.
