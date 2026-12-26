@@ -301,12 +301,13 @@ pub fn carry(arena: Allocator, base: []const Item, changed: []const Item, moved:
             try result.append(arena, try copyItem(arena, fresh[place]));
         }
         for (fresh) |item| if (!changed_names.contains(item.name)) try result.append(arena, try copyItem(arena, item));
-        settle(result.items);
     }
     for (result.items) |*item| {
         const own = changed[changed_names.get(item.name) orelse continue];
         if (isToggled(base, base_names, own)) item.value = if (own.isOn()) on_value else off_value;
     }
+    // As after any change.
+    if (differ(fresh, result.items)) settle(result.items);
     return result.items;
 }
 
@@ -638,6 +639,17 @@ test "changes that aren't applied survive what changes meanwhile" {
     try bench.expectOrder("c a -b", try carry(bench.arena(), shorter, waiting, true, base));
     // As it was: nothing is left to apply.
     try testing.expect(!differ(base, try carry(bench.arena(), base, base, false, base)));
+}
+
+test "a mod that can't have a line stays after the others when the folder is read again" {
+    var bench: Bench = try .init("", &.{ "a", "b=", "c" });
+    defer bench.deinit();
+    const base = try bench.order();
+    try bench.expectOrder("a b= c", try carry(bench.arena(), base, base, false, base));
+    const items = try bench.arena().dupe(Item, base);
+    settle(items);
+    toggle(items, 0);
+    try bench.expectOrder("-a c b=", try carry(bench.arena(), base, items, false, base));
 }
 
 test "mods past the room of the game's screen are left as they are" {

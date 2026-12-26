@@ -157,7 +157,8 @@ pub const Window = struct {
         window.busy_frames = settle_frames;
         switch (event.type) {
             c.SDL_EVENT_QUIT, c.SDL_EVENT_WINDOW_CLOSE_REQUESTED => window.close_asked = true,
-            c.SDL_EVENT_WINDOW_FOCUS_GAINED => window.returned = true,
+            // A window can come back from the taskbar without the system saying it lost the keyboard.
+            c.SDL_EVENT_WINDOW_FOCUS_GAINED, c.SDL_EVENT_WINDOW_RESTORED => window.returned = true,
             c.SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED => if (!window.fixed_scale) {
                 window.scale = displayScale(window.handle);
                 setMinimumSize(window.handle, window.scale);
@@ -167,8 +168,8 @@ pub const Window = struct {
         }
     }
 
-    /// Whether the window got the keyboard since the last call, such as when the player comes back
-    /// from another program.
+    /// Whether the player came back to the window since the last call, from another program or the
+    /// taskbar.
     pub fn takeReturn(window: *Window) bool {
         defer window.returned = false;
         return window.returned;

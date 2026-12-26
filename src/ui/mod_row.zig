@@ -55,24 +55,10 @@ pub fn draw(row: Row) ?Event {
 
     c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_ItemSpacing, .{ .x = gui.px(4), .y = 0 });
     defer c.ImGui_PopStyleVar();
-    if (c.ImGui_SelectableEx("##row", row.selected, c.ImGuiSelectableFlags_AllowOverlap, .{ .x = 0, .y = height })) event = .pick;
-    const end = c.ImGui_GetCursorPos();
-    const from = c.ImGui_GetItemRectMin();
-    const to = c.ImGui_GetItemRectMax();
-    if (row.selected) c.ImDrawList_AddRectFilled(c.ImGui_GetWindowDrawList(), from, .{ .x = from.x + gui.px(3), .y = to.y }, theme.accent);
-    if (row.can_change) {
-        if (c.ImGui_BeginDragDropSource(0)) {
-            _ = c.ImGui_SetDragDropPayload(dragged, row.id.ptr, row.id.len, 0);
-            widgets.label(theme.text, row.name);
-            c.ImGui_EndDragDropSource();
-        }
-        if (c.ImGui_BeginDragDropTarget()) {
-            const payload = c.ImGui_AcceptDragDropPayload(dragged, 0);
-            if (payload != null) event = .{ .drop = droppedId(payload) };
-            c.ImGui_EndDragDropTarget();
-        }
-    }
-
+    // The controls come first, so that they take the mouse before the row that is under them.
+    const drawing = c.ImGui_GetWindowDrawList();
+    c.ImDrawList_ChannelsSplit(drawing, 2);
+    c.ImDrawList_ChannelsSetCurrent(drawing, 1);
     const box_size = gui.px(box);
     const box_y = start.y + (height - box_size) / 2;
     c.ImGui_SetCursorPos(.{ .x = start.x + gui.px(pad), .y = box_y });
@@ -98,6 +84,28 @@ pub fn draw(row: Row) ?Event {
             c.ImGui_EndDisabled();
         }
     }
+
+    c.ImDrawList_ChannelsSetCurrent(drawing, 0);
+    c.ImGui_SetCursorPos(start);
+    if (c.ImGui_SelectableEx("##row", row.selected, 0, .{ .x = 0, .y = height })) event = .pick;
+    const end = c.ImGui_GetCursorPos();
+    const from = c.ImGui_GetItemRectMin();
+    const to = c.ImGui_GetItemRectMax();
+    if (row.selected) c.ImDrawList_AddRectFilled(drawing, from, .{ .x = from.x + gui.px(3), .y = to.y }, theme.accent);
+    if (row.can_change) {
+        if (c.ImGui_BeginDragDropSource(0)) {
+            _ = c.ImGui_SetDragDropPayload(dragged, row.id.ptr, row.id.len, 0);
+            widgets.label(theme.text, row.name);
+            c.ImGui_EndDragDropSource();
+        }
+        if (c.ImGui_BeginDragDropTarget()) {
+            const payload = c.ImGui_AcceptDragDropPayload(dragged, 0);
+            if (payload != null) event = .{ .drop = droppedId(payload) };
+            c.ImGui_EndDragDropTarget();
+        }
+    }
+
+    c.ImDrawList_ChannelsMerge(drawing);
 
     const text_x = gui.px(pad) + box_size + gui.px(12);
     c.ImGui_PushClipRect(.{ .x = from.x + text_x, .y = from.y }, .{ .x = from.x + arrows_x - start.x - gui.px(8), .y = to.y }, true);

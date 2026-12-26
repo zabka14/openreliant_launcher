@@ -114,8 +114,8 @@ pub const Mods = struct {
             const item = list.items[at];
             const mod = list.modOf(item);
             const status = list.statuses[at];
-            const above: ?Item = if (place > 0) list.items[shown[place - 1]] else null;
-            const below: ?Item = if (place + 1 < count) list.items[shown[place + 1]] else null;
+            const above = nearest(list, shown[0..place], .last);
+            const below = nearest(list, shown[place + 1 .. count], .first);
             const event = mod_row.draw(.{
                 .id = item.name,
                 .name = mod.title(list.description),
@@ -124,14 +124,14 @@ pub const Mods = struct {
                 .on = item.isOn() or !item.canBeListed(),
                 .selected = list.chosen != null and std.mem.eql(u8, list.chosen.?, item.name),
                 .can_change = item.canChange(),
-                .can_rise = above != null and above.?.canChange(),
-                .can_sink = below != null and below.?.canChange(),
+                .can_rise = above != null,
+                .can_sink = below != null,
             }) orelse continue;
             view.mods = switch (event) {
                 .pick => .{ .choose = item.name },
                 .toggle => .{ .toggle = item.name },
-                .rise => .{ .move = .{ .name = item.name, .to = above.?.name } },
-                .sink => .{ .move = .{ .name = item.name, .to = below.?.name } },
+                .rise => .{ .move = .{ .name = item.name, .to = above.? } },
+                .sink => .{ .move = .{ .name = item.name, .to = below.? } },
                 .drop => |name| .{ .move = .{ .name = name, .to = item.name } },
             };
         }
@@ -145,6 +145,15 @@ pub const Mods = struct {
                 .count = gui.print("{d}", .{beyond}),
             }));
         }
+    }
+
+    /// The name of the first or the last mod of `places` that can move.
+    fn nearest(list: *const ModList, places: []const usize, end: enum { first, last }) ?[]const u8 {
+        for (0..places.len) |index| {
+            const item = list.items[places[if (end == .first) index else places.len - 1 - index]];
+            if (item.canChange()) return item.name;
+        }
+        return null;
     }
 
     fn shows(screen: *const Mods, list: *const ModList, item: Item, search: []const u8) bool {
