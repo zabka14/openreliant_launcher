@@ -9,6 +9,7 @@ const gui = @import("../ui/gui.zig");
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const home = @import("home.zig");
+const pin = @import("pin.zig");
 const view_file = @import("view.zig");
 const View = view_file.View;
 
@@ -36,7 +37,7 @@ pub const Install = struct {
             for (0..launcher.discs.game.media.len) |index| if (launcher.discs.needs(index)) drawField(view, index);
             drawDrives(view);
             drawDestination(view);
-            if (launcher.discs.options.list.len > 0) drawOptions(view);
+            if (launcher.discs.options.list.len > 0 or pin.row(launcher, .next_install, "") != null) drawOptions(view);
         }
         {
             page.open(.buttons);
@@ -101,6 +102,9 @@ pub const Install = struct {
         for (options.list, 0..) |option, index| if (options.isOn(index)) {
             labels.append(gui.frameArena(), option.field.label) catch @panic("out of memory");
         };
+        if (view.launcher.install_version) |version| {
+            labels.append(gui.frameArena(), gui.fill(strings.pin.stay, .{ .version = gui.print("{f}", .{version}) })) catch @panic("out of memory");
+        }
         if (labels.items.len == 0) return;
         const all = std.mem.join(gui.frameArena(), ", ", labels.items) catch @panic("out of memory");
         widgets.beside();

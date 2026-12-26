@@ -147,6 +147,11 @@ pub const App = struct {
         if (view.look_for_updates) try app.launcher.lookForUpdates();
         if (view.use_engine) |id| try app.launcher.useVersion(id);
         if (view.manage_engine) try app.launcher.manageEngine();
+        if (view.stay_on) |version| try app.launcher.stayOn(version);
+        if (view.install_with) |choice| try app.launcher.installWith(switch (choice) {
+            .follow => null,
+            .stay => |version| version,
+        });
         if (view.go_back) try app.launcher.goBack();
         if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();
