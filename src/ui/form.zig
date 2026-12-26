@@ -88,6 +88,7 @@ pub const Form = struct {
                 const path = row.field.kind.path;
                 const words = strings.common;
                 const chosen = row.value.path.len > 0;
+                c.ImGui_SetCursorPosX(c.ImGui_GetCursorPosX() + gui.px(indent));
                 const pressed = widgets.choices(.{
                     .label = row.field.label,
                     .value = if (chosen) row.value.path else null,

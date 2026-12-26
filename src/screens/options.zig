@@ -49,6 +49,8 @@ pub const Options = struct {
                     .file => .file,
                 },
             },
+            // No row offers it: a switch is put back by itself, and a path has its own button.
+            .reset => unreachable,
         }
     }
 };
