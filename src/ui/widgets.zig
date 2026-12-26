@@ -60,6 +60,23 @@ pub fn remarkBeforeLinks(words: []const u8) void {
     remark(words, true);
 }
 
+/// A discreet line that wraps at the slot's width.
+pub fn wrappedNote(words: []const u8) void {
+    c.ImGui_PushTextWrapPos(0);
+    defer c.ImGui_PopTextWrapPos();
+    note(words);
+}
+
+/// What a program wrote, over the rest of the slot: it scrolls, and the player can select in it and
+/// copy, but not change it.
+pub fn output(words: [:0]const u8) void {
+    fonts.push(.fixed, fonts.size.small);
+    defer fonts.pop();
+    const fill = -std.math.floatMin(f32);
+    // ImGui writes nothing in the text of a field that is read only.
+    _ = c.ImGui_InputTextMultilineEx("##output", @constCast(words.ptr), words.len + 1, .{ .x = fill, .y = fill }, c.ImGuiInputTextFlags_ReadOnly | c.ImGuiInputTextFlags_WordWrap, null, null);
+}
+
 /// A small line that tells the player something about a control, `wrong` or not.
 pub fn remark(words: []const u8, wrong: bool) void {
     fonts.push(.regular, fonts.size.small);

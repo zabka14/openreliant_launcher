@@ -7,6 +7,7 @@ const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const chosen_options = @import("chosen_options.zig");
 const View = @import("view.zig").View;
 
 pub const StartingScreen = struct {
@@ -29,6 +30,7 @@ pub const StartingScreen = struct {
             page.open(.content);
             defer page.close();
             widgets.text(strings.starting.why);
+            chosen_options.draw(launcher);
         }
         {
             page.open(.buttons);

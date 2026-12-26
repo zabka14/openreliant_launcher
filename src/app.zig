@@ -63,7 +63,7 @@ pub const App = struct {
         };
         if (app.instance) |instance| if (instance.called()) app.window.show();
         // Mods come and go in the system's own windows.
-        if (app.window.takeReturn() and app.screen == .mods) try app.launcher.readMods();
+        if (app.window.takeReturn() and (app.screen == .mods or app.launcher.namesMods())) try app.launcher.readMods();
         const unfinished = app.launcher.unfinished() != null;
         if (app.window.close_asked and unfinished) {
             app.window.close_asked = false;
@@ -139,6 +139,9 @@ pub const App = struct {
         }
         if (view.set) |wish| try app.launcher.setGame(wish);
         if (view.set_preference) |change| try app.launcher.setPreference(change.name, change.value);
+        if (view.set_launch_option) |change| try app.launcher.setLaunchOption(change.option, change.value);
+        if (view.close_listing) app.launcher.closeListing();
+        if (view.list) |what| try app.launcher.startListing(what);
         if (view.play) try app.launcher.play();
         if (view.start_now) try app.launcher.startNow();
         if (view.cancel_start) app.launcher.cancelStart();
