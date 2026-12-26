@@ -459,15 +459,17 @@ pub const Launcher = struct {
         if (launcher.surveying) |surveying| surveying.destroy();
         if (launcher.checking) |checking| checking.job.destroy();
         // A copy that isn't whole is removed.
-        if (launcher.copying) |copying| copying.job.destroy();
+        launcher.finish("copying", followCopy);
         // One that isn't over leaves the installation incomplete.
-        if (launcher.deleting) |deleting| deleting.job.destroy();
+        launcher.finish("deleting", followDelete);
+        // A mod that isn't in place yet leaves nothing.
+        launcher.forgetDue();
+        launcher.finish("changing_mods", followModChange);
+        // The settings don't keep a version whose files are gone by now.
+        launcher.finish("removing", followRemoval);
         for (launcher.cleaning.items) |cleaning| cleaning.job.destroy();
         launcher.cleaning.deinit(launcher.gpa);
         if (launcher.playing) |playing| playing.destroy();
-        // A mod that isn't in place yet leaves nothing.
-        if (launcher.changing_mods) |changing| changing.job.destroy();
-        launcher.forgetDue();
         launcher.mods_due.deinit(launcher.gpa);
         launcher.catalogue.deinit();
         if (launcher.listing) |listing| listing.job.destroy();
@@ -477,15 +479,6 @@ pub const Launcher = struct {
         if (launcher.getting) |getting| getting.job.destroy();
         launcher.drives.deinit();
         if (launcher.looking) |looking| looking.job.destroy();
-        if (launcher.removing) |removing| {
-            // The settings don't keep a version whose files are gone by now.
-            removing.job.cancel();
-            while (!removing.job.isOver()) {
-                while (removing.job.next()) |event| launcher.tookRemoval(removing.asked, event) catch {};
-                launcher.io.sleep(.fromMilliseconds(1), .awake) catch {};
-            }
-            removing.job.destroy();
-        }
         launcher.news.deinit();
         launcher.own.deinit();
         launcher.discs.deinit();
@@ -497,6 +490,16 @@ pub const Launcher = struct {
         launcher.beside_memory.deinit();
         launcher.notice_memory.deinit();
         launcher.* = undefined;
+    }
+
+    /// Has the job in `field` stop, and waits until `follow` has seen it to its end: what it did by then is
+    /// kept.
+    fn finish(launcher: *Launcher, comptime field: []const u8, comptime follow: fn (*Launcher) Allocator.Error!void) void {
+        if (@field(launcher, field)) |running| running.job.cancel();
+        while (@field(launcher, field) != null) {
+            follow(launcher) catch {};
+            launcher.io.sleep(.fromMilliseconds(1), .awake) catch {};
+        }
     }
 
     /// What the launcher does by itself when it opens: it deletes what copies left, and starts the game
@@ -2534,13 +2537,7 @@ pub const Launcher = struct {
                 try launcher.lookForUpdates();
             }
         }
-        if (launcher.removing) |removing| {
-            while (removing.job.next()) |event| try launcher.tookRemoval(removing.asked, event);
-            if (removing.job.isOver()) {
-                removing.job.destroy();
-                launcher.removing = null;
-            }
-        }
+        try launcher.followRemoval();
         if (launcher.managed_due and launcher.canGet()) {
             launcher.managed_due = false;
             try launcher.getLatest();
@@ -2555,55 +2552,10 @@ pub const Launcher = struct {
             const held_back = found.kind != .update or launcher.engines.left(launcher.game.engine) != null;
             if (!held_back) try launcher.updateEngine();
         };
-        if (launcher.copying) |*copying| {
-            while (copying.job.next()) |event| switch (event) {
-                .progress => |progress| copying.progress = progress,
-                .making => |folder| {
-                    // The work waits for the answer, so its memory is free to use.
-                    copying.noted = leftovers.note(launcher.settings, copying.job.arena(), folder) catch |err| noted: {
-                        if (err == error.OutOfMemory) return error.OutOfMemory;
-                        break :noted null;
-                    };
-                    try launcher.keep();
-                    copying.job.answer({});
-                },
-                .done => |made| try launcher.tookCopy(copying.*, made.folder, made.origin),
-                .no_room => |room| try launcher.report(.{ .no_room = .{ .folder = copying.parent, .needed = room.needed, .free = room.free } }),
-                .failed => |failed| try launcher.report(.{ .copy_failed = .{ .path = failed.path, .err = failed.err } }),
-                .left => |folder| {
-                    copying.left = true;
-                    try launcher.report(.{ .copy_left = folder });
-                },
-            };
-            if (copying.job.isOver()) {
-                // One that is left is tried again at the next start.
-                if (copying.noted) |id| if (!copying.left) try launcher.forgetLeftover(id);
-                copying.job.destroy();
-                launcher.copying = null;
-            }
-        }
+        try launcher.followCopy();
         try launcher.updateDrives();
-        if (launcher.deleting) |deleting| {
-            while (deleting.job.next()) |event| try launcher.tookDelete(deleting, event);
-            if (deleting.job.isOver()) {
-                deleting.job.destroy();
-                launcher.deleting = null;
-            }
-        }
-        if (launcher.changing_mods) |*changing| {
-            var added: ?[]const u8 = null;
-            while (changing.job.next()) |event| added = try launcher.tookMod(changing, event) orelse added;
-            if (changing.job.isOver()) {
-                const job = changing.job;
-                defer job.destroy();
-                launcher.changing_mods = null;
-                try launcher.getNext();
-                // Not before the last.
-                try launcher.readMods();
-                // The player sees the new one.
-                if (added) |name| if (launcher.mods()) |list| try list.choose(name);
-            }
-        }
+        try launcher.followDelete();
+        try launcher.followModChange();
         var index: usize = 0;
         while (index < launcher.cleaning.items.len) {
             const cleaning = launcher.cleaning.items[index];
@@ -2662,6 +2614,70 @@ pub const Launcher = struct {
             try launcher.readGameSettings();
         };
         try launcher.goOnStarting();
+    }
+
+    /// Takes in what the copy did.
+    fn followCopy(launcher: *Launcher) Allocator.Error!void {
+        const copying = if (launcher.copying) |*copying| copying else return;
+        while (copying.job.next()) |event| switch (event) {
+            .progress => |progress| copying.progress = progress,
+            .making => |folder| {
+                // The work waits for the answer, so its memory is free to use.
+                copying.noted = leftovers.note(launcher.settings, copying.job.arena(), folder) catch |err| noted: {
+                    if (err == error.OutOfMemory) return error.OutOfMemory;
+                    break :noted null;
+                };
+                try launcher.keep();
+                copying.job.answer({});
+            },
+            .done => |made| try launcher.tookCopy(copying.*, made.folder, made.origin),
+            .no_room => |room| try launcher.report(.{ .no_room = .{ .folder = copying.parent, .needed = room.needed, .free = room.free } }),
+            .failed => |failed| try launcher.report(.{ .copy_failed = .{ .path = failed.path, .err = failed.err } }),
+            .left => |folder| {
+                copying.left = true;
+                try launcher.report(.{ .copy_left = folder });
+            },
+        };
+        if (copying.job.isOver()) {
+            // One that is left is tried again at the next start.
+            if (copying.noted) |id| if (!copying.left) try launcher.forgetLeftover(id);
+            copying.job.destroy();
+            launcher.copying = null;
+        }
+    }
+
+    /// Takes in what the deletion did.
+    fn followDelete(launcher: *Launcher) Allocator.Error!void {
+        const deleting = launcher.deleting orelse return;
+        while (deleting.job.next()) |event| try launcher.tookDelete(deleting, event);
+        if (!deleting.job.isOver()) return;
+        deleting.job.destroy();
+        launcher.deleting = null;
+    }
+
+    /// Takes in what the change of the mods did, and starts the next one that is due.
+    fn followModChange(launcher: *Launcher) Allocator.Error!void {
+        const changing = if (launcher.changing_mods) |*changing| changing else return;
+        var added: ?[]const u8 = null;
+        while (changing.job.next()) |event| added = try launcher.tookMod(changing, event) orelse added;
+        if (!changing.job.isOver()) return;
+        const job = changing.job;
+        defer job.destroy();
+        launcher.changing_mods = null;
+        try launcher.getNext();
+        // Not before the last.
+        try launcher.readMods();
+        // The player sees the new one.
+        if (added) |name| if (launcher.mods()) |list| try list.choose(name);
+    }
+
+    /// Takes in what the removal of versions of the engine did.
+    fn followRemoval(launcher: *Launcher) Allocator.Error!void {
+        const removing = launcher.removing orelse return;
+        while (removing.job.next()) |event| try launcher.tookRemoval(removing.asked, event);
+        if (!removing.job.isOver()) return;
+        removing.job.destroy();
+        launcher.removing = null;
     }
 
     /// Keeps which installation was played last. The one shown can't change while its game starts.
@@ -5028,6 +5044,40 @@ fn waitAsking(fixture: *Fixture) !void {
         try testing.io.sleep(.fromMilliseconds(5), .awake);
     }
     return error.TestTimedOut;
+}
+
+test "what a job did before the launcher closed is kept, though the launcher hadn't seen it" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try prepareMods(fixture);
+    // A mod that is removed.
+    try launcher.removeMod("two.pak", false);
+    while (files.access(testing.io, "game/mods/two.pak", .{})) |_| try testing.io.sleep(.fromMilliseconds(1), .awake) else |_| {}
+    try fixture.restart();
+    try expectSettings(fixture, "[Mods]\r\none=1\r\ntwo=1\r\ngone=0\r\n[Sound]\r\nMusic=3\r\n[Downloaded]\r\nother.pak=there\r\n");
+
+    // One that is downloaded.
+    launcher.network = network.network();
+    try putMods(fixture, &network, &.{.{ .id = "viper", .version = "1.0" }});
+    try launcher.readMods();
+    try launcher.openCatalogue();
+    try fixture.settle();
+    try launcher.getMod("viper");
+    while (std.meta.isError(files.access(testing.io, "game/mods/viper.pak", .{}))) try testing.io.sleep(.fromMilliseconds(1), .awake);
+    try fixture.restart();
+    try expectSettings(fixture, "[Mods]\r\none=1\r\ntwo=1\r\ngone=0\r\n[Sound]\r\nMusic=3\r\n[Downloaded]\r\nother.pak=there\r\nviper.pak=official\r\n");
+
+    // A copy that is whole.
+    try launcher.duplicate(try fixture.path("copies"));
+    while (launcher.copying.?.noted == null) try launcher.update();
+    while (std.meta.isError(files.access(testing.io, "copies/game", .{}))) try testing.io.sleep(.fromMilliseconds(1), .awake);
+    try fixture.restart();
+    try testing.expectEqual(2, launcher.library.items.items.len);
+    try testing.expectEqual(0, (try leftovers.all(launcher.settings, fixture.program.arena())).len);
 }
 
 test "a mod is added, and the changes that aren't applied stay" {
