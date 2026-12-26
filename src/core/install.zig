@@ -19,6 +19,8 @@ pub const Event = union(enum) {
     steps: []const Step,
     /// The step at this place in `steps` has started, and the ones before it are over.
     step: usize,
+    /// The step at this place isn't done, since the player went on without the medium it needs.
+    passed: usize,
     /// How far the step that runs is.
     progress: Progress,
     /// A line of the installer's log.
@@ -120,6 +122,10 @@ pub const Run = struct {
 
     pub fn step(run_: *Run, index: usize) Io.Cancelable!void {
         try run_.job.send(.{ .step = index });
+    }
+
+    pub fn pass(run_: *Run, index: usize) Io.Cancelable!void {
+        try run_.job.send(.{ .passed = index });
     }
 
     pub fn progress(run_: *Run, done: u64, total: u64) Io.Cancelable!void {

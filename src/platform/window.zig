@@ -261,6 +261,13 @@ pub const Window = struct {
         window.busy_frames = settle_frames;
     }
 
+    /// Makes the window ask for attention, without taking the front, until the player looks at it.
+    pub fn callAttention(window: *Window) void {
+        window.busy_frames = settle_frames;
+        // Not every system can.
+        if (!c.SDL_FlashWindow(window.handle, c.SDL_FLASH_UNTIL_FOCUSED)) logError("SDL_FlashWindow");
+    }
+
     fn isMinimized(window: *const Window) bool {
         return c.SDL_GetWindowFlags(window.handle) & c.SDL_WINDOW_MINIMIZED != 0;
     }
