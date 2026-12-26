@@ -255,6 +255,11 @@ pub fn endLine() void {
     c.ImGui_Dummy(.{ .x = 0, .y = gui.px(12) });
 }
 
+/// Room between two groups of controls or texts.
+pub fn gap() void {
+    c.ImGui_Dummy(.{ .x = 0, .y = gui.px(12) });
+}
+
 pub const LinkOptions = struct {
     enabled: bool = true,
     /// The widest it can be, in ImGui's pixels.
