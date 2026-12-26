@@ -168,7 +168,10 @@ const Work = struct {
             work.at = to;
             try disk.move(job.io, files_folder, to);
         }
-        job.sendLast(.{ .done = .{ .folder = to, .origin = try disk.originAt(io, to) } });
+        // The game is there now: a cancel is too late, and must not hide it.
+        const protection = io.swapCancelProtection(.blocked);
+        defer _ = io.swapCancelProtection(protection);
+        job.sendLast(.{ .done = .{ .folder = to, .origin = disk.originAt(io, to) catch null } });
         // Only two empty folders are left of it.
         work.remove(partial);
     }
