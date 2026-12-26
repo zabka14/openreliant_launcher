@@ -5,6 +5,7 @@
 //! `play` for anything else. From its own folder it then:
 //!
 //! - writes the arguments it was given to `arguments.txt`, one on each line;
+//! - adds them to `installs.txt` when it is asked to install;
 //! - copies `<reply>.stdout.txt` and `<reply>.stderr.txt`, where they exist, to its outputs;
 //! - starts itself again where there is a file named `starts`: that one writes `another.txt`, waits in
 //!   the same way, and writes `another-ended.txt`;
@@ -37,9 +38,18 @@ pub fn main(init: std.process.Init) !u8 {
 
     var given: std.ArrayList(u8) = .empty;
     for (args[1..]) |arg| try given.print(arena, "{s}\n", .{arg});
-    // Written whole under another name first: a test waits for the file, then reads it.
-    try folder.writeFile(io, .{ .sub_path = "arguments.part", .data = given.items });
-    try folder.rename("arguments.part", folder, "arguments.txt", io);
+    // Written whole under another name first: a test waits for the file, then reads it. Each run has its
+    // own name, since the launcher may ask for the version while the game starts.
+    var number: u64 = undefined;
+    io.random(std.mem.asBytes(&number));
+    const part = try std.fmt.allocPrint(arena, "arguments-{x}.part", .{number});
+    try folder.writeFile(io, .{ .sub_path = part, .data = given.items });
+    try folder.rename(part, folder, "arguments.txt", io);
+
+    if (std.mem.eql(u8, first, "install")) {
+        const before = try read(io, arena, folder, "installs.txt") orelse "";
+        try folder.writeFile(io, .{ .sub_path = "installs.txt", .data = try std.mem.concat(arena, u8, &.{ before, given.items }) });
+    }
 
     const reply = if (std.mem.eql(u8, first, "--version")) "version" else if (std.mem.eql(u8, first, "install")) "install" else "play";
     for ([_]struct { []const u8, Io.File }{ .{ "stdout", .stdout() }, .{ "stderr", .stderr() } }) |output| {

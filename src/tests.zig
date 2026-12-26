@@ -11,6 +11,7 @@ test {
     _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
     _ = @import("core/stand_in_archive.zig");
+    _ = @import("core/beside.zig");
     _ = @import("core/condition.zig");
     _ = @import("core/copy.zig");
     _ = @import("core/delete.zig");
@@ -19,6 +20,7 @@ test {
     _ = @import("core/data_folder.zig");
     _ = @import("core/discs.zig");
     _ = @import("core/disk.zig");
+    _ = @import("core/drives.zig");
     _ = @import("core/engines.zig");
     _ = @import("core/field.zig");
     _ = @import("core/game.zig");
@@ -57,6 +59,8 @@ test {
     _ = @import("core/updates.zig");
     _ = @import("core/library.zig");
     _ = @import("core/launch.zig");
+    _ = @import("core/options.zig");
+    _ = @import("screens/options.zig");
     _ = @import("core/problem.zig");
     _ = @import("core/launcher.zig");
     _ = @import("core/paths.zig");
@@ -73,10 +77,12 @@ test {
     _ = @import("games/starlancer.zig");
     _ = @import("games/starlancer_settings.zig");
     _ = @import("platform/dialog.zig");
+    _ = @import("platform/drives.zig");
     _ = @import("platform/open.zig");
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
     _ = @import("screens/add.zig");
+    _ = @import("screens/beside.zig");
     _ = @import("screens/confirm.zig");
     _ = @import("screens/home.zig");
     _ = @import("screens/install.zig");

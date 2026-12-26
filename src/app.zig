@@ -10,6 +10,7 @@ const Launcher = @import("core/launcher.zig").Launcher;
 const dialogs = @import("platform/dialog.zig");
 const open = @import("platform/open.zig");
 const Window = @import("platform/window.zig").Window;
+const beside = @import("screens/beside.zig");
 const confirm = @import("screens/confirm.zig");
 const screens = @import("screens/screens.zig");
 const Screen = screens.Screen;
@@ -33,6 +34,8 @@ pub const App = struct {
     screen: Screen = .home,
     /// Whether the player is asked if the launcher may close.
     closing: bool = false,
+    /// Whether the player was told that the install waits for a disc.
+    asked: bool = false,
     /// The picture of the mod shown, as the window has it, and the number the list gives it.
     picture: ?struct { number: u32, shown: ?views.Picture } = null,
 
@@ -43,7 +46,14 @@ pub const App = struct {
             .canceled => {},
             .failed => |why| try app.launcher.report(.{ .no_dialog = why }),
         };
+        app.launcher.preparing = app.screen == .install or app.screen == .options;
         try app.launcher.update();
+        const asks = app.launcher.awaited() != null;
+        if (asks and !app.asked) {
+            app.screen = .installing;
+            app.window.callAttention();
+        }
+        app.asked = asks;
         if (app.launcher.takeTurn()) |turn| switch (turn) {
             .started => switch (app.while_playing) {
                 .stay => {},
@@ -86,6 +96,7 @@ pub const App = struct {
             .install_folder => try app.launcher.pickDestination(path),
             .mod => try app.launcher.addMod(&.{path}),
             .disc => |index| try app.launcher.pickDisc(index, path),
+            .install_option => |index| try app.launcher.setOption(index, .{ .path = path }),
         }
     }
 
@@ -98,6 +109,13 @@ pub const App = struct {
             if (answer == .confirm) app.window.close_asked = app.launcher.askClose();
             return;
         };
+        if (app.launcher.beside != null) {
+            switch (beside.draw(app.launcher) orelse return) {
+                .manage => try app.launcher.manageEngine(),
+                .use => try app.launcher.useBeside(),
+            }
+            return;
+        }
         if (app.screen == .install) try app.launcher.proposeDestination();
         const dropped = app.window.takeDrop();
         var view: views.View = .{
@@ -126,6 +144,7 @@ pub const App = struct {
         if (view.update_engine) try app.launcher.updateEngine();
         if (view.look_for_updates) try app.launcher.lookForUpdates();
         if (view.use_engine) |id| try app.launcher.useVersion(id);
+        if (view.manage_engine) try app.launcher.manageEngine();
         if (view.go_back) try app.launcher.goBack();
         if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();
@@ -135,7 +154,11 @@ pub const App = struct {
             const count = app.launcher.discs.game.media.len;
             for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
         };
+        if (view.clear_disc) |index| app.launcher.clearDisc(index);
+        if (view.take_drive) |index| try app.launcher.takeDrive(index);
+        if (view.install_without) try app.launcher.answerInstall(.without);
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
+        if (view.set_option) |change| try app.launcher.setOption(change.index, change.value);
         if (view.install) try app.launcher.install();
         if (view.add_from_destination) try app.launcher.addFromDestination();
         if (view.cancel_copy) app.launcher.cancelCopy();

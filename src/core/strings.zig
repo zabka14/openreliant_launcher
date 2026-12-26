@@ -41,6 +41,9 @@ pub const common = struct {
     pub const back = "Back";
     pub const version = "Version {version}";
     pub const none = "None";
+    pub const file = "File";
+    pub const folder = "Folder";
+    pub const clear = "Clear";
     pub const on = "On";
     pub const off = "Off";
 };
@@ -56,6 +59,10 @@ pub const home = struct {
     pub const none = "None yet";
     pub const getting = "You can play as soon as the download is over.";
     pub const cancel_download = "Cancel download";
+    /// Under the engine, to switch to another one.
+    pub const use_kept = "Use the launcher's version {version}";
+    pub const use_own = "Use your copy in {folder}, version {version}";
+    pub const manage_engine = "Let the launcher look after {engine}";
     pub const looking = "Looking for the latest {engine}...";
     pub const downloading = "Downloading {engine} {version}: {done} of {total}";
     pub const unpacking = "Checking and unpacking {engine} {version}...";
@@ -107,11 +114,25 @@ pub const versions = struct {
     pub const keep = "Keep it";
 };
 
+/// The question about the engine that came with a game, `src/screens/beside.zig`.
+pub const beside = struct {
+    pub const title = "Who looks after {engine}?";
+    pub const found = "{engine} {version} came with this game: {file}";
+    pub const too_old = "{engine} {version} came with this game, but it is too old for this launcher, which needs {minimum} or later: {file}";
+    pub const stranger = "This program came with the game, but it isn't {engine}: {file}";
+    pub const unstartable = "This program came with the game, but it can't be started, because {reason}: {file}";
+    pub const manage = "Let the launcher do it";
+    pub const manage_recommended = manage ++ " (recommended)";
+    pub const manage_what = "The launcher keeps its own copy of {engine}, and downloads one if it has none. It tells you when a newer version is out. The program that is there stays as it is.";
+    pub const use = "Use the one that is there";
+    pub const use_what = "The launcher runs it where it is, and never changes or deletes it. You update it yourself.";
+};
+
 /// The screen that installs from disc images, `src/screens/install.zig`, and what the launcher says of
 /// the files given there (`src/core/discs.zig`).
 pub const install = struct {
     pub const title = "Install {game}";
-    pub const about = "Choose an image of each disc, or drop it on its field.";
+    pub const about = "Put a disc in a drive, or choose an image of each disc.";
     pub const from_discs = "Install from discs";
     pub const images = "Disc images";
     pub const none = "None yet";
@@ -128,6 +149,11 @@ pub const install = struct {
     pub const looking = "Reading the disc...";
     pub const known = "{medium}, {release}";
     pub const unknown = "{medium}, from a release the launcher doesn't know: its {file} is {size} bytes.";
+    pub const unknown_offer = unknown ++ " An advanced option installs from it all the same.";
+    pub const unneeded = "This is {medium}, which the install leaves out. Choose {wanted} here.";
+    pub const report_release = "Report it to {engine}";
+    pub const options = "Advanced options";
+    pub const options_set = "On: {options}";
     pub const twice = "{medium} is given twice. Choose {wanted} here.";
     pub const installed = "This folder holds {game}, already installed. Add it as an installed game instead.";
     pub const folder = "This folder holds neither {medium} nor {game}. Choose the disc image itself.";
@@ -142,16 +168,33 @@ pub const install = struct {
     pub const damaged = "This disc image is damaged or incomplete: {reason}. Copy it or make it again.";
 };
 
+/// The screen of the options of an install, `src/screens/options.zig`.
+pub const options = struct {
+    pub const title = install.options;
+    pub const about = "For the next install of {game}. Most players need none of them.";
+};
+
+/// The discs in the machine's drives, on the screens that install (`src/core/drives.zig`).
+pub const drives = struct {
+    pub const drive = "In {drive}";
+    pub const use = "Use";
+    pub const later = "Asked for once {medium} is installed";
+    pub const unreadable = "This disc can't be read: {reason}. Clean it, or try another drive.";
+    pub const insert = "Insert {medium}. The install goes on by itself once the disc is read.";
+    pub const without = "Go on without {medium}";
+};
+
 /// The screen of the install that runs, `src/screens/installing.zig`.
 pub const installing = struct {
     pub const running = "Installing {game} in {folder}. You can use the launcher meanwhile.";
-    pub const waiting = "The install needs {medium} to go on.";
     pub const done = "{game} is installed in {folder}.";
     pub const without = "{medium} isn't installed. The game works without it, but lacks what is on it.";
     pub const said = "{engine} said: {text}";
     pub const canceled = "The install was stopped, so {game} can't be played yet.";
     pub const runs = "In progress";
+    pub const waits = "Waiting for the disc";
     pub const over = "Done";
+    pub const passed = "Skipped";
     pub const stopped = "Stopped here";
     pub const file = "{step}: {file}";
     pub const progress = "{step}: {done} of {total}";
@@ -418,12 +461,16 @@ pub const crash = struct {
 /// Why an install stopped, and what the player can do (`src/core/install.zig`). What the installer said
 /// of it stands beside these.
 pub const install_problems = struct {
-    pub const gone = "{path} isn't there any more. Choose the disc again.";
+    pub const gone = "{path} isn't there any more. Choose it again.";
     pub const not_image = "{path} isn't a disc image. Choose the disc again.";
     pub const other_disc = "{path} isn't a {game} disc. Choose the disc again.";
     pub const twice = "{medium} was given twice. Choose an image of each disc.";
     pub const needs = "{game} isn't in this folder yet, so {medium} is needed to install it.";
     pub const unknown_release = "{engine} doesn't know this release, so it can't be installed.";
+    pub const not_translation = "{path} isn't a translation that {engine} can read. Choose the folder that holds its files, or the program that installs it.";
+    pub const translation_lacks = "{path} isn't a whole translation: it doesn't have {file}. Choose another one.";
+    pub const translation_damaged = "The translation {path} is damaged. Copy it or download it again.";
+    pub const translation_unreadable = "The translation {path} can't be read: {reason}.";
     pub const a_disc = "A disc";
     pub const damaged = "{medium} can't be read. Its image is damaged or incomplete. Copy it or make it again.";
     pub const damaged_after = "{medium} can't be read to its end: the install stopped after {file}. Its image is damaged or incomplete. Copy it or make it again.";
@@ -446,6 +493,8 @@ pub const install_log = struct {
         \\
     ;
     pub const source = "{medium}:  {path}\n";
+    pub const unknown_release = "Release: unknown\n";
+    pub const translation = "Text:    {path}\n";
     pub const done = "\nThe install succeeded.\n";
     pub const failed = "\nThe install failed.\n";
     pub const canceled = "\nThe install was stopped.\n";

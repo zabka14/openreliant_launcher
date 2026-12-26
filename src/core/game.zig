@@ -15,6 +15,7 @@ const Io = std.Io;
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
 const Mods = @import("mods.zig").Description;
+const Option = @import("options.zig").Option;
 const SettingsFile = @import("game_settings.zig").Description;
 
 pub const Game = struct {
@@ -34,6 +35,8 @@ pub const Game = struct {
     /// engine's program, whose tools read disc images: without it, only folders are known. What it
     /// returns is in `arena`.
     inspect: *const fn (arena: Allocator, io: Io, path: []const u8, engine: ?[]const u8) InspectError!Inspection,
+    /// What the player can ask of an install beyond its default way.
+    options: []const Option = &.{},
     /// The name of the folder the launcher proposes to install the game in.
     folder: []const u8,
     /// About how many bytes an install from these media writes in the game's folder.
@@ -85,12 +88,19 @@ pub const Edition = union(enum) {
     untold,
 };
 
-/// What to install the game from: recognised media that are enough for it. What an install can also
-/// be asked for, such as a translation, is a field here.
+/// What to install the game from, and what else the install is asked for.
 pub const Request = struct {
-    /// In the order of the game's `media`. Without the media that the release doesn't need.
+    /// Recognised media, in the order of the game's `media`. Without those that the release doesn't
+    /// need, and those the player leaves out.
     sources: []const Source,
-    release: *const Release,
+    /// Null for one the launcher doesn't know, which the player asked to install from all the same.
+    release: ?*const Release,
+    /// Whether the media are changed in a drive during the install: once those in `sources` are
+    /// installed and free to be taken out, it asks for the others that the release needs.
+    asks: bool = false,
+    /// A translation to put over the game's text: the folder that holds its files, or the program that
+    /// installs it. The program is read, and never run.
+    translation: ?[]const u8 = null,
 
     pub const Source = struct {
         /// Its place in the game's `media`.
@@ -98,6 +108,11 @@ pub const Request = struct {
         /// The image, or the folder that holds the medium's files.
         path: []const u8,
     };
+
+    /// Whether one medium holds the whole game.
+    pub fn isOneMedium(request: Request) bool {
+        return if (request.release) |release| release.one_medium else false;
+    }
 };
 
 /// What `Game.install` is given.
@@ -108,6 +123,9 @@ pub const Order = struct {
     /// The folder to install in: a full path. It is there, and can be written to. It may hold what an
     /// install that stopped left.
     folder: []const u8,
+    /// Whether an install that stopped was in the folder, so that a file of the game there may be cut
+    /// short.
+    unfinished: bool = false,
 };
 
 /// What a file or a folder is.

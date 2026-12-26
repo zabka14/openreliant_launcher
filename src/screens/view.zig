@@ -2,6 +2,7 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const sheets = @import("../core/sheet.zig");
@@ -28,6 +29,8 @@ pub const View = struct {
     look_for_updates: bool = false,
     /// Set to play with the engine that has this id.
     use_engine: ?[]const u8 = null,
+    /// Set to have the launcher look after the engine of the installation shown.
+    manage_engine: bool = false,
     /// Set to play with the version before the one in use.
     go_back: bool = false,
     /// Set to remove an engine.
@@ -43,8 +46,16 @@ pub const View = struct {
     /// Set to the place of the medium whose field took the drop. What is dropped with a first file is
     /// for the fields that follow.
     drop_disc: ?usize = null,
+    /// Set to the place of the medium whose field to empty.
+    clear_disc: ?usize = null,
+    /// Set to the place, among what the drives hold, of the disc to install from.
+    take_drive: ?usize = null,
+    /// Set to go on with the install without the medium it waits for.
+    install_without: bool = false,
     /// Set to add the installed game that was given for this medium.
     add_from_disc: ?usize = null,
+    /// Set to change the option at this place in the game's install options.
+    set_option: ?struct { index: usize, value: Value } = null,
     /// Set to install the game from the discs given.
     install: bool = false,
     /// Set to add the game that the folder to install in holds already.
@@ -140,6 +151,8 @@ pub const Pick = struct {
         disc: usize,
         /// A mod to add: its archive or its folder.
         mod,
+        /// The path of the option at this place in the game's install options.
+        install_option: usize,
         /// The path one of the game's settings holds.
         game_setting: *const Setting,
     };

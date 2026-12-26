@@ -37,6 +37,8 @@ the network through the `std.Io` it is given.
   game's file has it under. The settings screen draws it as it is. For StarLancer the list is in
   `src/games/starlancer_settings.zig`, to be read again at each release of OpenReliant.
 - **A file** of any kind is also a line in `src/tests.zig`.
+- **An option of an install** is a line in the list the game's description gives, with what it asks for
+  (`Option.What` in `src/core/options.zig`). The options' screen draws it as it is.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
 - **Something that can go wrong** is a field in `Problem` (`src/core/problem.zig`), with its text in
@@ -57,6 +59,7 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | File | Holds |
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
+| `src/core/beside.zig` | The engine that comes with an installed game: finding its program |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
@@ -71,6 +74,8 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
+| `src/core/options.zig` | The options of an install, as data, and what the player set them to |
+| `src/core/drives.zig` | The game's discs that are in the machine's drives |
 | `src/core/destination.zig` | The folder to install a game in: what is there, whether it can be written to, the room on its disk |
 | `src/core/install.zig` | An install as a job: what a game's description tells of it, and its log |
 | `src/core/flow.zig` | The course of an install, made from those events alone |
@@ -216,6 +221,42 @@ have chosen an external engine for it, whose id is then in its entry. Otherwise 
 and the installation follows the version in use: one managed version for each engine, which
 `Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
 installation that follows. A version that is only added to the list doesn't become the one in use.
+
+The home screen shows the engine of the installation, and under it a link to each engine that it can
+be switched to at once, from `Launcher.otherEngines`: the version in use, for an installation with an
+external engine, and the external engines that can be used. When the launcher keeps no version, the
+link of the first is `Launcher.manageEngine`, which downloads the latest.
+
+### An engine that comes with a game
+
+OpenReliant's installation guide has the player unpack the archive, and install the game in a folder
+inside it. When the player adds an installed game, `beside.find` looks for a file with the engine's
+exact name in the game's folder, and in the one above. The first that can be used counts, or else the
+first there is.
+
+A program that is found is run to ask for its version, on the same terms as one picked by hand. It is
+left alone, and nothing is said of it, when:
+
+- it is on a CD or a DVD, or on an image of one that the system shows as a disk;
+- the game's folder is itself inside the folder of an installed game, since what is there came with a
+  mod.
+
+The installation is added first, as any other. `Launcher.beside` then holds what was found, and the
+program shows a question (`src/screens/beside.zig`) in place of the current screen:
+
+| The player's choice | What it does |
+|---|---|
+| The launcher does it, which is recommended | `Launcher.manageEngine`: the installation follows the version in use, and the launcher downloads the latest when it has none. The program that is there isn't touched, and isn't on the list |
+| The one that is there | `Launcher.useBeside`: it becomes the installation's external engine, where it is |
+
+A program that is too old, isn't the engine or can't be started leaves the first choice alone, with
+the reason. A player who closes the launcher without an answer has an installation without a choice,
+and isn't asked again.
+
+Nothing is asked when the installation is played with that program already, when the launcher keeps
+that program itself, or when the program is of no use and an external engine plays the installation.
+A game that is on the list already, or is found again in another folder, is asked about only when its
+engine can't be used.
 
 ### Looking for a newer version
 
@@ -372,9 +413,9 @@ out when another change makes the settings a look, and the launcher keeps it. Th
 
 A `Field` (`src/core/field.zig`) has an id, a group, a label, an explanation, and a kind: a switch, a
 choice, a range, a text or a path. `Form` (`src/ui/form.zig`) draws any list of fields and tells what
-the player did. It marks a field that can be put back, and gives it a button. A slider or a text counts as
-one change, once the player lets go of it. The form knows nothing of a file or a game, so that other
-options can use it.
+the player did. It marks a field that can be put back, and gives it a button. A path takes a file, a
+folder or either, and can be cleared. A slider or a text counts as one change, once the player lets go
+of it. The form knows nothing of a file or a game, so that the options of an install use it too.
 
 ## The mods
 
@@ -436,8 +477,8 @@ time, and never with an install, a copy or a deletion, nor while the game runs.
 | Anything that holds no mod | It is refused |
 
 A folder is a mod when it has a manifest, or else a file that can replace one of the game's. Documents,
-such as a readme, don't count. Files beside an archive or beside a folder with a manifest come along with
-the mod, and aren't part of it. Without a manifest, a folder with files and with other folders that have
+such as a readme, don't count. Files beside an archive, or beside a folder with a manifest, are left out.
+Without a manifest, a folder with files and with other folders that have
 some is refused: which of them is the mod can't be told.
 
 What is given isn't trusted. An archive that the game wouldn't open is refused, and a `.zip` goes through
@@ -472,8 +513,8 @@ A new mod gets no line in the order: it is on, and loads after the others.
 **Removing a mod** asks first, and names what goes: the mod, its checksum file and its lines in the
 settings. A box, off at first, deletes what the mod saved too (`Description.savedFile`): the name of that
 file is the mod's as its folder spells it, extension included. `Place.take` only takes a name that is
-exactly that of a mod directly in the folder, moves it to `.launcher` in one step, and `Place.close` deletes it by the
-rules of `src/core/delete.zig`. The game never finds half a mod, and one that another program holds stays
+exactly that of a mod directly in the folder, and moves it to `.launcher` in one step. `Place.close` then
+deletes it by the rules of `src/core/delete.zig`. The game never finds half a mod, and one that another program holds stays
 whole. A link is removed, and what it leads to stays. A folder and an archive of the same name are two
 mods, and only the chosen one goes.
 
@@ -568,11 +609,55 @@ holds the image, and shows its path. When the image isn't there, the field says 
 - An installed game is offered as one to add to the list.
 
 `Discs.request` gives what an install needs: the path of each medium, and the release. It is null
-while a medium is missing or being read, or when the release isn't known. A release on one disc
-needs no second.
+while a medium is missing or being read, or when the release isn't known and the player didn't accept
+that. A release on one disc needs no second, and a medium the player leaves out isn't in it. With a disc
+in a drive, a medium that is missing is asked for during the install (`Request.asks`), unless the release
+or the player needs none.
 
 **Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
 that was cut short is recognised, since the tool reads only the disc's folders.
+
+## Discs in a drive
+
+`src/platform/drives.zig` lists the places where the system shows a disc, each with a number that tells
+one disc from the next in the same drive:
+
+| System | What counts | What tells the disc |
+|---|---|---|
+| Windows | Drives of the type CD-ROM with a disc in them. A disc image that Windows mounts is one too | Its serial number and label |
+| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A disc that isn't mounted isn't found | The date of its root and the names there |
+| macOS | The folders in `/Volumes` | The same |
+
+`Drives` (`src/core/drives.zig`) asks for that list every 2 seconds, in a job of its own, and gives each new
+disc to the game's `inspect`, as a folder. That is done once, or up to 3 times when it can't be read,
+and nothing on the disc stays open between two looks. It looks while the install screen or its options are
+shown and while an install waits for a disc, and at no other time. An install starts once the looking has
+stopped.
+
+On the install screen, a disc of the game goes in its field when that is empty, and leaves it with the
+drive. What the player chose stays, and the drives that no field holds are listed with a button to use them.
+
+With the first disc in a drive and no second one, the second field says that it is asked for later:
+
+1. The installer runs with disc 1 alone. OpenReliant's installer never asks for a disc without a
+   terminal.
+2. Once it has ended, nothing holds disc 1. The install asks for disc 2 through `Run.medium`, and the
+   launcher shows the screen that asks and makes its window call for attention.
+3. `Launcher.updateDrives` answers when a drive holds disc 2, and the installer runs again with it alone.
+   The player can also go on without it, which is a success with a warning.
+4. A translation goes to a last run of its own, without a disc: OpenReliant leaves it out, without a word,
+   when it adds disc 2 to a game.
+
+The options of an install count here too. An unknown release that the player accepts is installed from its
+drive, and its disc 2 is asked for. A disc that the player leaves out isn't asked for, and one that is in
+another drive isn't listed. The root of a drive that is given as a folder counts as the disc in it.
+
+The installation keeps its mark until the end. When the player goes on without disc 2, or left it out,
+where an install had stopped, the archive that it left is deleted, since it may be cut short.
+
+**Unverified:** the drives were tried with images that Windows mounts, and on Linux with an image mounted
+by hand, not with real discs. macOS wasn't tried. A drive that is slow to answer can hold back the closing
+of the launcher until it does.
 
 ## Installing the game
 
@@ -607,18 +692,45 @@ it does, and returns how it ended.
 | `progress` | How far that part is, in bytes |
 | `line` | A line of the log, which also goes to the file |
 | `medium` | The install waits for a medium. `Launcher.answerInstall` gives it, or passes over it |
+| `passed` | A step that isn't done, since the player passed over its medium |
 | `warning` | Something the player should know, which stops nothing |
 | `ended` | `done`, or a `Failure`: a reason that the launcher has words for, with the installer's own beside it |
 
 `Flow` (`src/core/flow.zig`) takes these in and holds what a screen shows. It does no work of its own, so
 its tests play lists of events.
 
-A new thing to install with, such as a translation, is a field of `Request`, a step of the game's
-`install`, and a reason in `Failure.Why` where it can be refused.
+A new thing to install with is a field of `Request`, a step of the game's `install`, and a reason in
+`Failure.Why` where it can be refused. The translation is one.
+
+### The options of an install
+
+A game's description lists its options (`Game.options`), each a `Field` with what it asks for. None asks
+for anything at its default. They are behind "Advanced options", under the folder to install in, where
+the ones that are on are named. `Discs` holds what they are set to, since they change what an install
+needs, and forgets them once an install has succeeded. The settings don't keep them.
+
+| `Option.What` | What it does |
+|---|---|
+| `without` | Leaves a medium out. Its field goes away, and what it held isn't used |
+| `unknown_release` | Accepts a medium whose release the launcher doesn't know: `Request.release` is then null |
+| `folders` | Adds a button to each field that chooses a folder. A folder dropped on a field works without it |
+| `translation` | `Request.translation`: the folder that holds a translation's files, or the program that installs it |
+
+`Discs.needs` says which fields to show. A release on one disc needs no other, so the second field goes
+away once the first is recognised.
+
+For a release the launcher doesn't know, the field shows the size it found, with a link that opens the
+list of issues of the engine (`Engine.issues`).
+
+OpenReliant reads the program of a translation and never runs it, and the launcher only passes its path
+on. It is added last, so the launcher looks at a translation's folder before the
+install starts: one that lacks a file is refused then. A program that OpenReliant can't read is refused
+only at the end, after the discs were copied.
 
 ### OpenReliant's installer
 
-`src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes:
+`src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes.
+It adds `--force` for an unknown release, and `--translation <path>` for a translation.
 
 - It writes a line for each file, once the file is whole. The line that announces disc 2's archive comes
   only when that archive is copied, so the line `CD1.HOG` starts that step.

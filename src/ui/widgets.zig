@@ -104,17 +104,26 @@ pub const Choice = struct {
     wrong: bool = false,
     /// The button's words.
     button: []const u8,
+    /// The words of the buttons after it, for `choices`.
+    more: []const []const u8 = &.{},
     enabled: bool = true,
 };
 
 /// Something the player chooses elsewhere, such as in a dialog: its name, what is chosen, and at the
 /// end of the line a button to choose. Returns whether the player pressed the button.
 pub fn choice(options: Choice) bool {
+    return choices(options) != null;
+}
+
+/// The same with several buttons. Returns which one the player pressed: 0 is the first.
+pub fn choices(options: Choice) ?usize {
     c.ImGui_PushID(gui.z(options.label));
     defer c.ImGui_PopID();
     const start = c.ImGui_GetCursorPos();
-    const button_width = gui.px(112);
-    const button_x = start.x + c.ImGui_GetContentRegionAvail().x - button_width;
+    const button_width: f32 = if (options.more.len == 0) 112 else 88;
+    const count: f32 = @floatFromInt(options.more.len);
+    const buttons_width = (count + 1) * gui.px(button_width) + count * c.ImGui_GetStyle().*.ItemSpacing.x;
+    const button_x = start.x + c.ImGui_GetContentRegionAvail().x - buttons_width;
 
     c.ImGui_BeginGroup();
     c.ImGui_PushTextWrapPos(button_x - gui.px(24));
@@ -126,7 +135,10 @@ pub fn choice(options: Choice) bool {
     const height = c.ImGui_GetItemRectSize().y;
 
     c.ImGui_SetCursorPos(.{ .x = button_x, .y = start.y });
-    const pressed = button(options.button, .{ .enabled = options.enabled, .width = 112 });
+    var pressed: ?usize = if (button(options.button, .{ .enabled = options.enabled, .width = button_width })) 0 else null;
+    for (options.more, 1..) |words, index| {
+        if (button(words, .{ .enabled = options.enabled, .width = button_width })) pressed = index;
+    }
     // Ends the button's line, whose height would move the text that comes next.
     c.ImGui_NewLine();
     c.ImGui_SetCursorPos(.{ .x = start.x, .y = start.y + @max(height, gui.px(button_height)) });
@@ -205,9 +217,19 @@ pub const Area = struct {
     }
 };
 
+/// Puts the next control on the line of the last one.
+pub fn beside() void {
+    c.ImGui_SameLine();
+}
+
 /// Ends a line of buttons in the middle of a slot, for what comes under it.
 pub fn endLine() void {
     c.ImGui_NewLine();
+    c.ImGui_Dummy(.{ .x = 0, .y = gui.px(12) });
+}
+
+/// Room between two groups of controls or texts.
+pub fn gap() void {
     c.ImGui_Dummy(.{ .x = 0, .y = gui.px(12) });
 }
 

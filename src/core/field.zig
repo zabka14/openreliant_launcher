@@ -47,8 +47,8 @@ pub const Field = struct {
         unit: []const u8 = "",
     };
 
-    /// A file or a folder, which starts empty.
-    pub const Path = enum { file, folder };
+    /// What the player can choose for it, which starts empty.
+    pub const Path = enum { file, folder, either };
 
     pub fn default(field: Field) Value {
         return switch (field.kind) {
