@@ -46,10 +46,32 @@ pub fn isMount(parent: Io.Dir, folder: Io.Dir) !bool {
     }
 }
 
+/// What tells a folder from every other one, however its path is written.
+pub const Identity = struct { disk: u64, folder: u64 };
+
+pub fn identify(folder: Io.Dir) !Identity {
+    switch (builtin.os.tag) {
+        .windows => {
+            var about: FileInformation = undefined;
+            if (GetFileInformationByHandle(folder.handle, &about) == 0) return error.Unexpected;
+            return .{ .disk = about.volume, .folder = @as(u64, about.index_high) << 32 | about.index_low };
+        },
+        .linux => {
+            const about = try statx(folder);
+            return .{ .disk = @as(u64, about.dev_major) << 32 | about.dev_minor, .folder = about.ino };
+        },
+        else => {
+            var about: std.c.Stat = undefined;
+            if (std.c.fstat(folder.handle, &about) != 0) return error.Unexpected;
+            return .{ .disk = @as(u32, @bitCast(about.dev)), .folder = about.ino };
+        },
+    }
+}
+
 fn statx(folder: Io.Dir) !std.os.linux.Statx {
     const linux = std.os.linux;
     var stat: linux.Statx = undefined;
-    if (linux.errno(linux.statx(folder.handle, "", linux.AT.EMPTY_PATH, .{ .TYPE = true }, &stat)) != .SUCCESS) return error.Unexpected;
+    if (linux.errno(linux.statx(folder.handle, "", linux.AT.EMPTY_PATH, .{ .TYPE = true, .INO = true }, &stat)) != .SUCCESS) return error.Unexpected;
     return stat;
 }
 
@@ -76,6 +98,22 @@ pub fn move(io: Io, from: []const u8, to: []const u8) Io.Dir.RenameError!void {
 }
 
 extern "kernel32" fn GetDiskFreeSpaceExW(folder: [*:0]const u16, available: *u64, total: ?*u64, all_free: ?*u64) callconv(.winapi) c_int;
+
+extern "kernel32" fn GetFileInformationByHandle(file: std.os.windows.HANDLE, about: *FileInformation) callconv(.winapi) c_int;
+
+/// The system's `BY_HANDLE_FILE_INFORMATION`.
+const FileInformation = extern struct {
+    attributes: u32,
+    created: [2]u32,
+    accessed: [2]u32,
+    written: [2]u32,
+    volume: u32,
+    size_high: u32,
+    size_low: u32,
+    links: u32,
+    index_high: u32,
+    index_low: u32,
+};
 
 extern "c" fn statvfs(path: [*:0]const u8, status: *Status) c_int;
 
@@ -107,6 +145,22 @@ test isMount {
     const mounted = try root.openDir(io, "proc", .{});
     defer mounted.close(io);
     try std.testing.expect(try isMount(root, mounted));
+}
+
+test identify {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "one", .default_dir);
+    try tmp.dir.createDir(io, "two", .default_dir);
+    const one = try tmp.dir.openDir(io, "one", .{});
+    defer one.close(io);
+    const again = try tmp.dir.openDir(io, "two/../one", .{});
+    defer again.close(io);
+    const two = try tmp.dir.openDir(io, "two", .{});
+    defer two.close(io);
+    try std.testing.expectEqual(try identify(one), try identify(again));
+    try std.testing.expect(!std.meta.eql(try identify(one), try identify(two)));
 }
 
 test free {

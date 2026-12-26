@@ -159,8 +159,8 @@ checks is that it is whole and that its program answers as the engine.
 way. It unpacks the archive in a temporary folder, checks that it holds the engine for this system in
 a version the launcher drives, asks the program for its version, and only then moves the folder to
 `engines/<engine>/<version>`. An archive that is refused leaves the store as it was. A version that
-is there already is replaced. The folder keeps all that the archive holds, such as the engine's tools
-beside its program.
+is there already is replaced, unless its folder holds something else. The folder keeps all that the
+archive holds, such as the engine's tools beside its program.
 
 Several jobs can use the store at once: each works in a folder of its own in `downloads/`, and only
 moving an engine to its place waits for the others. A launcher that is stopped meanwhile leaves its
@@ -271,7 +271,7 @@ line that fits:
 | State | When | What it offers |
 |---|---|---|
 | Not found | The folder is gone, or the game isn't directly in it any more | Find it, remove from the list, and open the folder where there is one |
-| Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
+| Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Resume the install, delete the files where the launcher made the folder, open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
 | Ready | | Play, change the settings, open the folder |
@@ -349,8 +349,8 @@ that was cut short is recognised, since the tool reads only the disc's folders.
 `Launcher.install` installs the game shown from what `Discs.request` gives, in `Launcher.destination`:
 
 1. `src/core/destination.zig` looks at the folder again, and makes it if it isn't there. It refuses a
-   folder that holds the game, that can't be written to, or whose disk lacks the room that the game's
-   description asks for (`Game.room`) and a margin of 200 MB.
+   folder that holds the game, that is in the launcher's own data, that can't be written to, or whose disk
+   lacks the room that the game's description asks for (`Game.room`) and a margin of 200 MB.
 2. The installation goes on the list with its mark `Incomplete`, and the list is saved. If it can't be
    saved, nothing is installed. `Made` is `yes` only when step 1 made the folder: an empty folder that
    was there isn't the launcher's.
@@ -361,10 +361,27 @@ that was cut short is recognised, since the tool reads only the disc's folders.
 The launcher proposes `games/<the game's folder>` in its data folder, with a number after it where that
 one is taken. A folder that holds other files gives a warning. The folder of an installation with the
 mark is installed over, and the installation keeps its entry, so installing there again is how an install
-is taken up.
+is resumed.
 
 While it runs, the installation stays selected, and nothing else may use its folder or the engine
 (`Launcher.canPick`). The player can go to the other screens.
+
+### Stopping and resuming
+
+`Launcher.cancelInstall` stops the installer. The installing screen and the home screen have its button.
+What was written stays, and so does the installation, with its mark.
+
+`Launcher.resumeInstall` takes an install up again, also after the launcher was closed. The settings keep
+the path of each disc that the install was given, from before it starts until it has succeeded. The
+launcher looks at these discs and at the folder again, on the screen that installs. The install then starts
+by itself, over what is there. When a disc is gone or isn't the same any more, its field says so, and the
+player gives another one and starts the install. The same goes for an engine that is missing. An install
+isn't started by itself once the player has changed a disc or the folder, or left the screen. After an
+install that failed, "Try again" shows the same screen and waits for the player, since what the install was
+given may be what was wrong.
+
+An install that is resumed keeps what is known of who made the folder: `Made` stays `no` for a folder that
+was there before. The files of an incomplete installation are only offered for deletion where it is `yes`.
 
 ### What a game tells
 
@@ -415,6 +432,22 @@ disk, the Russian release and real discs weren't tried.
 When the window is asked to close during an install, a copy, a deletion, a download, or while an archive
 of the engine is added, the launcher asks first (`src/screens/confirm.zig`). `Launcher.unfinished` says what would stop halfway. The question goes away
 when that is over. The game isn't in it, since it goes on without the launcher.
+
+## Where a game can't go
+
+The launcher replaces and deletes what is in its data folder, such as `engines/<engine>/<version>` when
+that version is added again. `DataFolder.reserves` (`src/core/data_folder.zig`) is the one place that tells
+whether a folder is in there. An install, a copy and a duplicate all ask it before they write anything, and
+refuse such a folder. `games/` is the exception.
+
+The folder is compared with the links followed, for the part of its path that is there. Each folder on its
+way up is compared by its path and by the number that the system gives it on its disk, so that a link, a
+junction, another case, a short name or a share of the same computer all lead to the same answer. The
+folders in the data folder may be links themselves. When this can't be told, the folder is refused.
+
+The store has a check of its own (`src/core/store.zig`): it replaces the folder of a version only when all
+that the folder holds is in the archive too. Otherwise nothing is moved, and the launcher names the file
+that isn't the engine's.
 
 ## Copying a game
 
@@ -533,7 +566,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 

@@ -120,6 +120,7 @@ pub const Problem = union(enum) {
                 }),
                 .too_old => |version| tooOld(arena, texts.engine_too_old, engine, version),
                 .unstartable => |err| strings.fill(arena, texts.engine_unstartable, .{ .file = engine.name, .reason = strings.reason(err) }),
+                .holds => |path| strings.fill(arena, texts.archive_holds, .{ .engine = engine.name, .path = path }),
             },
         };
     }

@@ -98,6 +98,13 @@ pub const App = struct {
             if (screen == .install) try app.launcher.refreshDestination();
             app.screen = screen;
         }
+        if (view.resume_install) |what| if (app.launcher.canResume(what.id)) {
+            try app.launcher.resumeInstall(what.id, what.starts);
+            // It shows what the install needs, and gives way to the install once that starts.
+            app.screen = .install;
+        };
+        // The player went elsewhere.
+        if (app.screen != .install) app.launcher.resuming = null;
         if (view.set) |change| try app.launcher.setGame(change.setting.*, change.value);
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
@@ -111,6 +118,7 @@ pub const App = struct {
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
         if (view.install) try app.launcher.install();
         if (view.add_from_destination) try app.launcher.addFromDestination();
+        if (view.cancel_install) app.launcher.cancelInstall();
         if (view.cancel_copy) app.launcher.cancelCopy();
         if (view.cancel_delete) app.launcher.cancelDelete();
         // An open dialog may be for the installation shown, so that one stays.

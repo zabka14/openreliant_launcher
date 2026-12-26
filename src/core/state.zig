@@ -46,8 +46,7 @@ pub const State = union(enum) {
     pub fn actions(state: State) []const Action {
         return switch (state) {
             .ready => &.{ .play, .change_settings, .open_folder },
-            // Installing again and deleting come with issue #7.
-            .incomplete => &.{ .open_folder, .remove },
+            .incomplete => &.{ .resume_install, .delete, .open_folder, .remove },
             .not_found => |found| switch (found) {
                 .no_folder, .nothing => &.{ .locate, .remove },
                 .installed, .missing, .unreadable, .medium => &.{ .locate, .remove, .open_folder },
@@ -74,7 +73,7 @@ pub const State = union(enum) {
         const game = installation.game;
         return switch (state) {
             .ready => texts.ready,
-            .incomplete => strings.fill(arena, texts.incomplete, .{ .game = game.name }),
+            .incomplete => strings.fill(arena, if (installation.made) texts.incomplete else texts.incomplete_there, .{ .game = game.name }),
             .not_found => |found| switch (found) {
                 .medium => strings.fill(arena, texts.disc_files, .{ .game = game.name }),
                 // A file is there in place of the folder.
@@ -103,6 +102,10 @@ pub const Action = enum {
     play,
     /// Change the game's own settings.
     change_settings,
+    /// Install again over what is there.
+    resume_install,
+    /// Delete the files. Only for a folder the launcher made (`Installation.isDeletable`).
+    delete,
     /// Say which folder the game is in now.
     locate,
     /// Copy the game into a folder that can be written to.
@@ -159,7 +162,7 @@ test "the state follows from the folder, the mark and the engine" {
 test "each state offers what fits it" {
     for ([_]struct { State, []const Action }{
         .{ .ready, &.{ .play, .change_settings, .open_folder } },
-        .{ .incomplete, &.{ .open_folder, .remove } },
+        .{ .incomplete, &.{ .resume_install, .delete, .open_folder, .remove } },
         .{ .{ .not_found = .no_folder }, &.{ .locate, .remove } },
         .{ .{ .not_writable = error.AccessDenied }, &.{ .copy, .play, .open_folder } },
         .{ .{ .no_engine = null }, &.{ .download_engine, .choose_engine, .open_folder } },

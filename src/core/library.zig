@@ -5,7 +5,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const Condition = @import("condition.zig").Condition;
-const Game = @import("game.zig").Game;
+const contract = @import("game.zig");
+const Game = contract.Game;
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
 const Settings = settings_file.Settings;
@@ -29,6 +30,9 @@ pub const Installation = struct {
     /// before the install starts until it has succeeded, so that a launcher that stops in between
     /// leaves it.
     incomplete: bool = false,
+    /// While it is incomplete, what that install was given: a path, or null, for each of the game's
+    /// media. Empty when none was kept.
+    discs: []const ?[]const u8 = &.{},
     /// What the folder was like when the launcher last looked, which the settings don't keep. Null
     /// until it has looked.
     condition: ?Condition = null,
@@ -66,6 +70,8 @@ pub const Library = struct {
         const made = "Made";
         const engine = "Engine";
         const incomplete = "Incomplete";
+        /// With the number of a medium after it, from 1.
+        const disc = "Disc";
     };
     /// In the launcher's own section: the installation shown, and the one played last.
     const selected_key = "Installation";
@@ -114,7 +120,20 @@ pub const Library = struct {
             .made = std.ascii.eqlIgnoreCase(file.get(section, key.made) orelse no, yes),
             .engine = if (file.get(section, key.engine)) |engine| try arena.dupe(u8, engine) else null,
             .incomplete = std.ascii.eqlIgnoreCase(file.get(section, key.incomplete) orelse no, yes),
+            .discs = discs: {
+                const discs = try arena.alloc(?[]const u8, game.media.len);
+                var kept = false;
+                for (discs, 0..) |*disc, medium| {
+                    disc.* = if (file.get(section, try discKey(arena, medium))) |path| try arena.dupe(u8, path) else null;
+                    if (disc.* != null) kept = true;
+                }
+                break :discs if (kept) discs else &.{};
+            },
         };
+    }
+
+    fn discKey(arena: Allocator, medium: usize) Allocator.Error![]const u8 {
+        return std.fmt.allocPrint(arena, "{s}{d}", .{ key.disc, medium + 1 });
     }
 
     fn indexOf(library: *const Library, id: []const u8) ?usize {
@@ -272,13 +291,36 @@ pub const Library = struct {
         installation.made = made;
     }
 
-    /// Marks the installation `id` as one whose install didn't end, or takes the mark off.
+    /// Keeps what the install of the installation `id` was given, to resume it. A path that the
+    /// settings can't hold is left out, and the player asked for it again.
+    pub fn setDiscs(library: *Library, id: []const u8, sources: []const contract.Request.Source) Allocator.Error!void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const file = &library.settings.file;
+        const section = try Settings.sectionOf(arena, section_kind, installation.id);
+        const discs = try arena.alloc(?[]const u8, installation.game.media.len);
+        @memset(discs, null);
+        for (sources) |source| discs[source.medium] = try arena.dupe(u8, source.path);
+        for (discs, 0..) |*disc, medium| {
+            const name = try discKey(arena, medium);
+            if (disc.*) |path| if (file.set(section, name, path)) |_| continue else |err| switch (err) {
+                error.OutOfMemory => |other| return other,
+                error.Unwritable => disc.* = null,
+            };
+            try file.remove(section, name);
+        }
+        installation.discs = if (sources.len > 0) discs else &.{};
+    }
+
+    /// Marks the installation `id` as one whose install didn't end, or takes the mark off, and with it
+    /// what that install was given.
     pub fn setIncomplete(library: *Library, id: []const u8, incomplete: bool) !void {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         const section = try Settings.sectionOf(library.memory.allocator(), section_kind, installation.id);
         const file = &library.settings.file;
         if (incomplete) try file.set(section, key.incomplete, yes) else try file.remove(section, key.incomplete);
         installation.incomplete = incomplete;
+        if (!incomplete) try library.setDiscs(id, &.{});
     }
 
     /// Notes what the folder of the installation `id` was found to be like.
@@ -536,4 +578,29 @@ test "a folder the settings can't hold is refused, and nothing is added" {
     try testing.expectError(error.Unwritable, library.add(newInstallation("/two\nlines")));
     try testing.expectEqual(null, library.current());
     try testing.expectEqualStrings("", settings.file.text());
+}
+
+test "the discs of an install are kept until it succeeds" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    {
+        var library: Library = try .load(testing.allocator, &settings, &test_games);
+        defer library.deinit();
+        for ([_][]const u8{ "/games/one", "/games/two" }) |folder| {
+            try library.add(newInstallation(folder));
+            const id = library.current().?.id;
+            try library.setIncomplete(id, true);
+            try library.setDiscs(id, &.{ .{ .medium = 0, .path = "/discs/old" }, .{ .medium = 1, .path = "/discs/two" } });
+        }
+        // The settings can't hold the first one.
+        try library.setDiscs("stand-in-1", &.{ .{ .medium = 0, .path = "/discs\n/one" }, .{ .medium = 1, .path = "/discs/three" } });
+        try library.setIncomplete("stand-in-2", false);
+    }
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    const discs = library.find("stand-in-1").?.discs;
+    try testing.expectEqual(null, discs[0]);
+    try testing.expectEqualStrings("/discs/three", discs[1].?);
+    try testing.expectEqual(0, library.find("stand-in-2").?.discs.len);
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Disc1"));
 }

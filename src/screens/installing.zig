@@ -60,16 +60,19 @@ pub const Installing = struct {
         {
             page.open(.buttons);
             defer page.close();
-            // Issue #7 adds the button that cancels the install.
             switch (flow.phase) {
                 .done => if (widgets.button(strings.common.play, .{ .kind = .main, .enabled = launcher.canPlay() })) {
                     view.play = true;
                     view.go = .home;
                 },
-                .failed, .canceled => if (widgets.button(texts.again, .{ .kind = .main, .enabled = launcher.canPick() })) {
-                    view.go = .install;
+                // What it was given may be what is wrong, so the player sees it first.
+                .failed => if (widgets.button(texts.again, .{ .kind = .main, .enabled = launcher.canResume(installing.id) })) {
+                    view.resume_install = .{ .id = installing.id, .starts = false };
                 },
-                .running, .waiting => {},
+                .canceled => if (widgets.button(strings.actions.resume_install, .{ .kind = .main, .enabled = launcher.canResume(installing.id) })) {
+                    view.resume_install = .{ .id = installing.id, .starts = true };
+                },
+                .running, .waiting => drawCancel(view, installing),
             }
             if (widgets.button(strings.common.back, .{})) view.go = .home;
             if (widgets.button(if (screen.log) texts.show_steps else texts.show_log, .{})) screen.log = !screen.log;
@@ -105,6 +108,11 @@ pub const Installing = struct {
         }
     }
 };
+
+/// The button that stops the install. The home screen has it too.
+pub fn drawCancel(view: *View, installing: *const Launcher.Installing) void {
+    if (widgets.button(texts.cancel, .{ .enabled = !installing.job.isCanceled() })) view.cancel_install = true;
+}
 
 /// How far the step that runs is. The home screen shows it too.
 pub fn drawProgress(installing: *const Launcher.Installing) void {

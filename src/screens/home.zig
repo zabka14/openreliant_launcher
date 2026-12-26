@@ -13,6 +13,7 @@ const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const Add = @import("add.zig").Add;
+const confirm = @import("confirm.zig");
 const installing = @import("installing.zig");
 const view_file = @import("view.zig");
 const View = view_file.View;
@@ -24,7 +25,10 @@ const engine_filters: []const view_file.Pick.Filter = if (builtin.os.tag == .win
 } else &.{};
 
 pub const Home = struct {
-    pub fn draw(_: *Home, view: *View) void {
+    /// Whether the player is asked to confirm that the files of the installation shown are deleted.
+    confirming: bool = false,
+
+    pub fn draw(home: *Home, view: *View) void {
         const launcher = view.launcher;
         var slots: Slots = .initMany(&.{ .title, .text, .content, .buttons });
         if (launcher.copying != null or launcher.getting != null or launcher.installRuns()) slots.insert(.progress);
@@ -43,6 +47,7 @@ pub const Home = struct {
         {
             page.open(.content);
             defer page.close();
+            if (home.drawQuestion(view)) return;
             drawChoices(view);
             widgets.note(gui.fill(strings.launcher.about, .{ .version = view.version }));
         }
@@ -63,7 +68,7 @@ pub const Home = struct {
         {
             page.open(.buttons);
             defer page.close();
-            drawActions(view);
+            home.drawActions(view);
             if (launcher.notice) |notice| {
                 if (notice.kind == .install_failed and launcher.installing != null) {
                     if (widgets.button(strings.home.show_install, .{})) view.go = .installing;
@@ -105,21 +110,40 @@ pub const Home = struct {
         }));
     }
 
+    /// Asks whether the files are deleted, in place of the rest. Returns whether it does.
+    fn drawQuestion(home: *Home, view: *View) bool {
+        if (!home.confirming) return false;
+        home.confirming = false;
+        // What is asked about may have changed since.
+        const installation = view.launcher.installation() orelse return false;
+        if (!view.launcher.canPick() or !installation.isDeletable()) return false;
+        const answer = confirm.deletion(installation) orelse {
+            home.confirming = true;
+            return true;
+        };
+        if (answer == .confirm) view.delete = true;
+        return true;
+    }
+
     /// The buttons of what the installation's state offers.
-    fn drawActions(view: *View) void {
+    fn drawActions(home: *Home, view: *View) void {
         const launcher = view.launcher;
         if (drawCancel(view)) return;
         if (launcher.installRuns()) {
             if (widgets.button(strings.home.show_install, .{ .kind = .main })) view.go = .installing;
+            installing.drawCancel(view, &launcher.installing.?);
             return;
         }
         // Without an installation, or before the launcher has looked at it, Play waits.
         const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
         for (actions, 0..) |action, index| {
             if (action == .change_settings and launcher.game.settings == null) continue;
+            if (action == .delete and !launcher.installation().?.isDeletable()) continue;
             const words = switch (action) {
                 .play => strings.common.play,
                 .change_settings => strings.actions.change_settings,
+                .resume_install => strings.actions.resume_install,
+                .delete => strings.library.delete,
                 .locate => strings.actions.locate,
                 .copy => strings.actions.copy,
                 .download_engine => gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name }),
@@ -131,15 +155,15 @@ pub const Home = struct {
                 .play => launcher.canPlay(),
                 .download_engine => launcher.canDownload(),
                 .open_folder, .change_settings => true,
-                .locate, .copy, .choose_engine, .remove => launcher.canPick(),
+                .resume_install, .delete, .locate, .copy, .choose_engine, .remove => launcher.canPick(),
             };
-            // An incomplete installation has nothing better to offer yet than its folder.
-            const main = index == 0 and action != .open_folder;
-            if (!widgets.button(words, .{ .kind = if (main) .main else .other, .enabled = enabled })) continue;
+            if (!widgets.button(words, .{ .kind = if (index == 0) .main else .other, .enabled = enabled })) continue;
             const folder = if (launcher.installation()) |installed| installed.folder else null;
             switch (action) {
                 .play => view.play = true,
                 .change_settings => view.go = .settings,
+                .resume_install => view.resume_install = .{ .id = launcher.installation().?.id, .starts = true },
+                .delete => home.confirming = true,
                 .locate => view.pick = .{ .what = .moved_folder, .kind = .folder, .start = if (folder) |path| std.fs.path.dirname(path) else null },
                 .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
                 .download_engine => view.download = true,
