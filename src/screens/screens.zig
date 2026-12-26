@@ -10,6 +10,8 @@ pub const Screens = struct {
     install: @import("install.zig").Install = .{},
     settings: @import("settings.zig").Settings = .{},
     library: @import("library.zig").Library = .{},
+    options: @import("options.zig").Options = .{},
+    listing: @import("listing.zig").Listing = .{},
 
     pub fn draw(screens: *Screens, screen: Screen, view: *View) void {
         switch (screen) {

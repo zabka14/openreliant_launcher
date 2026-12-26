@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 const archives = @import("../core/archive.zig");
 const downloads = @import("../core/download.zig");
 const Launcher = @import("../core/launcher.zig").Launcher;
+const options = @import("../core/options.zig");
 const Action = @import("../core/state.zig").Action;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
@@ -43,6 +44,7 @@ pub const Home = struct {
             page.open(.content);
             defer page.close();
             drawChoices(view);
+            drawOptions(view);
             widgets.note(gui.fill(strings.launcher.about, .{ .version = view.version }));
         }
         // A copy is what the player asked for, so it comes before a download.
@@ -180,6 +182,21 @@ pub const Home = struct {
             .button = if (engine == null) strings.common.choose else strings.common.change,
             .enabled = launcher.canPick(),
         })) view.pick = enginePick(launcher);
+    }
+
+    /// The way to the launch options, and the ones Play starts with, so that none is on unnoticed.
+    fn drawOptions(view: *View) void {
+        const installation = view.launcher.installation() orelse return;
+        if (installation.game.options.len == 0) return;
+        if (widgets.link(strings.options.title)) view.go = .options;
+        for ([_]struct { options.Lasts, []const u8 }{
+            .{ .installation, strings.options.every_start_with },
+            .{ .start, strings.options.next_start_with },
+        }) |line| {
+            const lasts, const words = line;
+            const chosen = options.summary(gui.frameArena(), installation.options, lasts) catch @panic("out of memory");
+            if (chosen) |list| widgets.wrappedNote(gui.fill(words, .{ .options = list }));
+        }
     }
 
     /// Where the player is, when nothing went wrong.

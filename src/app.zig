@@ -78,6 +78,9 @@ pub const App = struct {
             app.screen = screen;
         }
         if (view.set) |change| try app.launcher.setGame(change.setting.*, change.value);
+        if (view.set_option) |change| try app.launcher.setOption(change.option, change.value);
+        if (view.close_listing) app.launcher.closeListing();
+        if (view.list) |what| try app.launcher.list(what);
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
         if (view.cancel_download) app.launcher.cancelDownload();

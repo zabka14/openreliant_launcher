@@ -38,6 +38,9 @@ test {
     _ = @import("core/settings.zig");
     _ = @import("core/library.zig");
     _ = @import("core/launch.zig");
+    _ = @import("core/listing.zig");
+    _ = @import("core/options.zig");
+    _ = @import("core/words.zig");
     _ = @import("core/problem.zig");
     _ = @import("core/launcher.zig");
     _ = @import("core/paths.zig");
@@ -60,6 +63,8 @@ test {
     _ = @import("screens/home.zig");
     _ = @import("screens/install.zig");
     _ = @import("screens/library.zig");
+    _ = @import("screens/listing.zig");
+    _ = @import("screens/options.zig");
     _ = @import("screens/screens.zig");
     _ = @import("screens/settings.zig");
     _ = @import("screens/view.zig");

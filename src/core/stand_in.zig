@@ -9,6 +9,7 @@ const testing = std.testing;
 const contract = @import("game.zig");
 const Game = contract.Game;
 const Engine = @import("engines.zig").Engine;
+const launch_options = @import("options.zig");
 const Setting = @import("game_settings.zig").Setting;
 
 /// Copies of the program in `stand_in_program.zig`, each in a temporary folder of its own with the
@@ -149,6 +150,8 @@ pub const game: Game = .{
     .images = "img",
     .inspect = inspect,
     .arguments = arguments,
+    .options = &.{ &quick, &more, &level },
+    .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = list }},
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music } },
 };
 
@@ -162,6 +165,25 @@ pub const music: Setting = .{
     .key = "Music",
     .field = .{ .id = "music", .group = "Sound", .label = "Music", .kind = .{ .range = .{ .min = 0, .max = 127, .default = 80 } } },
 };
+
+pub const quick: launch_options.Option = .{
+    .lasts = .installation,
+    .field = .{ .id = "quick", .group = launch_options.Lasts.installation.heading(), .label = "Quick start", .kind = .{ .toggle = false } },
+};
+pub const more: launch_options.Option = .{
+    .lasts = .installation,
+    .field = .{ .id = "more", .group = launch_options.Lasts.installation.heading(), .label = "More", .kind = .{ .text = "" } },
+};
+/// Takes no text but a number.
+pub const level: launch_options.Option = .{
+    .lasts = .start,
+    .field = .{ .id = "level", .group = launch_options.Lasts.start.heading(), .label = "Level", .kind = .{ .text = "" } },
+    .refuse = refuseLevel,
+};
+
+fn refuseLevel(text: []const u8) ?[]const u8 {
+    return if (std.fmt.parseInt(u16, text, 10)) |_| null else |_| "It takes a number.";
+}
 
 pub const releases = [_]contract.Release{ .{ .name = "First release" }, .{ .name = "Small release", .one_medium = true } };
 
@@ -202,8 +224,16 @@ fn inspect(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) con
     return .{ .installed = try arena.dupe(u8, path) };
 }
 
-fn arguments(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
-    return arena.dupe([]const u8, &.{ "--play", folder });
+/// Each option chosen is given by its id, then its value.
+fn arguments(arena: Allocator, folder: []const u8, chosen: []const launch_options.Chosen) Allocator.Error![]const []const u8 {
+    var given: std.ArrayList([]const u8) = .empty;
+    try given.appendSlice(arena, &.{ "--play", folder });
+    for (chosen) |one| try given.appendSlice(arena, &.{ one.option.field.id, try launch_options.Option.write(arena, one.value) });
+    return given.items;
+}
+
+fn list(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
+    return arena.dupe([]const u8, &.{ "list", folder });
 }
 
 test game {

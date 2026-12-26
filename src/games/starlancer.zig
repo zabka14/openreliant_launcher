@@ -9,7 +9,11 @@ const Game = contract.Game;
 const stand_in = @import("../core/stand_in.zig");
 const Disc = @import("disc.zig").Disc;
 const readImage = @import("disc.zig").readImage;
+const Field = @import("../core/field.zig").Field;
 const Setting = @import("../core/game_settings.zig").Setting;
+const launch_options = @import("../core/options.zig");
+const Option = launch_options.Option;
+const words = @import("../core/words.zig");
 const openreliant = @import("openreliant.zig");
 
 pub const game: Game = .{
@@ -20,6 +24,11 @@ pub const game: Game = .{
     .images = "bin;img;iso;nrg;cdi",
     .inspect = inspect,
     .arguments = arguments,
+    .options = &.{ &no_intro, &developer_mode, &others, &original, &no_mods, &mods, &mission },
+    .listings = &.{
+        .{ .label = "Controllers", .explanation = "The controllers the game sees, and the one it uses.", .arguments = listControllers },
+        .{ .label = "Missions", .explanation = "The missions of the game and of the mods, and whether each loads.", .arguments = listMissions },
+    },
     .settings = .{ .file = "starlancer.ini", .settings = &settings },
 };
 
@@ -161,8 +170,96 @@ fn isBefore(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.lessThan(u8, a, b);
 }
 
-fn arguments(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
-    return arena.dupe([]const u8, &.{folder});
+const no_intro: Option = kept("no-intro", "Skip the opening movies", "", .{ .toggle = false }, null);
+const developer_mode: Option = kept("developer-mode", "Developer mode", "Tools to write mods' scripts, such as a console on F11", .{ .toggle = false }, null);
+const others: Option = kept("arguments", "Other arguments", "For OpenReliant, as on its command line. Put double quotes around one that has spaces.", .{ .text = "" }, refuseArguments);
+
+const original: Option = once("original", "Original look and sound", "Without OpenReliant's improvements", .{ .toggle = false }, null);
+const no_mods: Option = once("no-mods", "Without mods", "To tell whether a mod is the problem. Wins over the mods named below.", .{ .toggle = false }, null);
+const mods: Option = names: {
+    var option = once("mods", "Only these mods", "Their names in the mods folder, with commas between, in the order to load them. An archive's ends with .hog.", .{ .text = "" }, refuseMods);
+    option.names_mods = true;
+    break :names option;
+};
+const mission: Option = once("mission", "Start a mission", "Its number. 0 is OpenReliant's sandbox.", .{ .text = "" }, refuseMission);
+
+fn kept(id: []const u8, label: []const u8, explanation: []const u8, kind: Field.Kind, refuse: ?*const fn ([]const u8) ?[]const u8) Option {
+    return .{ .lasts = .installation, .refuse = refuse, .field = .{
+        .id = id,
+        .group = launch_options.Lasts.installation.heading(),
+        .label = label,
+        .explanation = explanation,
+        .kind = kind,
+    } };
+}
+
+fn once(id: []const u8, label: []const u8, explanation: []const u8, kind: Field.Kind, refuse: ?*const fn ([]const u8) ?[]const u8) Option {
+    var option = kept(id, label, explanation, kind, refuse);
+    option.lasts = .start;
+    option.field.group = launch_options.Lasts.start.heading();
+    return option;
+}
+
+/// The most mods that OpenReliant takes on its command line.
+const max_mods = 64;
+
+fn refuseMods(text: []const u8) ?[]const u8 {
+    const count = words.names(text).count();
+    if (count == 0) return "give at least one name.";
+    return if (count > max_mods) std.fmt.comptimePrint("OpenReliant takes {d} mods at most.", .{max_mods}) else null;
+}
+
+fn refuseMission(text: []const u8) ?[]const u8 {
+    return if (missionNumber(text) == null) "it takes a number, such as 3." else null;
+}
+
+fn missionNumber(text: []const u8) ?u16 {
+    // The library's reader takes signs and underscores too.
+    for (text) |byte| if (!std.ascii.isDigit(byte)) return null;
+    return std.fmt.parseInt(u16, text, 10) catch null;
+}
+
+fn refuseArguments(text: []const u8) ?[]const u8 {
+    return if (words.hasOpenQuote(text)) "a double quote isn't closed." else null;
+}
+
+/// The folder comes first, since a first word such as `install` is a command of OpenReliant's. After
+/// it comes `--original`, which undoes the options before it.
+fn arguments(arena: Allocator, folder: []const u8, chosen: []const launch_options.Chosen) Allocator.Error![]const []const u8 {
+    var given: std.ArrayList([]const u8) = .empty;
+    try given.append(arena, folder);
+    if (launch_options.valueOf(chosen, &original).toggle) try given.append(arena, "--original");
+    if (launch_options.valueOf(chosen, &no_intro).toggle) try given.append(arena, "--no-intro");
+    if (launch_options.valueOf(chosen, &developer_mode).toggle) try given.append(arena, "--developer-mode");
+    const named = launch_options.valueOf(chosen, &mods).text;
+    if (launch_options.valueOf(chosen, &no_mods).toggle) {
+        try given.append(arena, "--no-mods");
+    } else if (named.len > 0) {
+        try given.appendSlice(arena, &.{ "--mods", named });
+    }
+    if (missionNumber(launch_options.valueOf(chosen, &mission).text)) |number| {
+        try given.appendSlice(arena, &.{ "--mission", try std.fmt.allocPrint(arena, "{d}", .{number}) });
+    }
+    const more = words.split(arena, launch_options.valueOf(chosen, &others).text) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // `refuseArguments` keeps it out.
+        error.OpenQuote => &.{},
+    };
+    if (more.len > 0) {
+        try given.appendSlice(arena, more);
+        // OpenReliant plays the last folder it is given, and takes any word for one: a stray word must
+        // not start another game than the one shown.
+        try given.append(arena, folder);
+    }
+    return given.items;
+}
+
+fn listControllers(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
+    return arena.dupe([]const u8, &.{ "joysticks", folder });
+}
+
+fn listMissions(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
+    return arena.dupe([]const u8, &.{ "missions", folder });
 }
 
 /// The words that are this game's alone: its name, and the names of its discs' and folder's files.
@@ -363,7 +460,56 @@ fn listing(arena: Allocator, folder: Io.Dir) ![]const u8 {
 test "the game is played from its folder" {
     var memory: std.heap.ArenaAllocator = .init(testing.allocator);
     defer memory.deinit();
-    const given = try game.arguments(memory.allocator(), "C:\\Games\\here");
+    const given = try game.arguments(memory.allocator(), "C:\\Games\\here", &.{});
     try testing.expectEqual(1, given.len);
     try testing.expectEqualStrings("C:\\Games\\here", given[0]);
+}
+
+test "the options chosen become OpenReliant's arguments" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    const Set = struct { *const Option, @import("../core/field.zig").Value };
+    const on: @import("../core/field.zig").Value = .{ .toggle = true };
+    for ([_]struct { []const Set, []const []const u8 }{
+        .{ &.{.{ &no_intro, on }}, &.{ "here", "--no-intro" } },
+        .{ &.{.{ &developer_mode, on }}, &.{ "here", "--developer-mode" } },
+        .{ &.{.{ &no_mods, on }}, &.{ "here", "--no-mods" } },
+        .{ &.{.{ &mods, .{ .text = "viper.hog, my mod" } }}, &.{ "here", "--mods", "viper.hog, my mod" } },
+        .{ &.{ .{ &mods, .{ .text = "viper.hog" } }, .{ &no_mods, on } }, &.{ "here", "--no-mods" } },
+        .{ &.{.{ &mission, .{ .text = "007" } }}, &.{ "here", "--mission", "7" } },
+        // Options before `--original` would be lost.
+        .{ &.{ .{ &no_intro, on }, .{ &original, on } }, &.{ "here", "--original", "--no-intro" } },
+        .{ &.{.{ &others, .{ .text = "--music \"C:\\My Songs\\a.ogg\" stray" } }}, &.{ "here", "--music", "C:\\My Songs\\a.ogg", "stray", "here" } },
+    }) |case| {
+        const set, const expected = case;
+        var chosen: []const launch_options.Chosen = &.{};
+        for (set) |one| {
+            try testing.expectEqual(null, one[0].refusal(one[1]));
+            chosen = try launch_options.with(arena, game.options, chosen, one[0], one[1]);
+        }
+        try testing.expectEqualDeep(expected, try game.arguments(arena, "here", chosen));
+    }
+}
+
+fn repeat(comptime part: []const u8, comptime count: usize) []const u8 {
+    return @ptrCast(&@as([count][part.len]u8, @splat(part[0..part.len].*)));
+}
+
+test "an option refuses what OpenReliant would" {
+    for ([_][]const u8{ "x", "-1", "+1", "1_0", "65536", "1.5", "1 2" }) |text| try testing.expect(mission.refusal(.{ .text = text }) != null);
+    for ([_][]const u8{ "0", "25", "65535" }) |text| try testing.expectEqual(null, mission.refusal(.{ .text = text }));
+    try testing.expect(mods.refusal(.{ .text = " , " }) != null);
+    try testing.expect(mods.refusal(.{ .text = repeat("a,", 65) }) != null);
+    try testing.expectEqual(null, mods.refusal(.{ .text = repeat("a,", 64) }));
+    try testing.expect(others.refusal(.{ .text = "--music \"a b" }) != null);
+    try testing.expectEqual(null, others.refusal(.{ .text = "--music \"a b\"" }));
+}
+
+test "OpenReliant lists the controllers and the missions of the folder" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    for (game.listings, [_][]const u8{ "joysticks", "missions" }) |asked, command| {
+        try testing.expectEqualDeep(@as([]const []const u8, &.{ command, "here" }), try asked.arguments(memory.allocator(), "here"));
+    }
 }

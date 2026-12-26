@@ -32,7 +32,7 @@ pub const Event = struct {
 };
 
 /// The longest text a field can change, in bytes. A longer one is shown and can't be changed.
-const max_text = 1023;
+pub const max_text = 1023;
 
 const control_width = 340;
 /// The room at the end of a slider for its number.

@@ -13,6 +13,8 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const Engine = @import("engines.zig").Engine;
+const Listing = @import("listing.zig").Description;
+const options = @import("options.zig");
 const SettingsFile = @import("game_settings.zig").Description;
 
 pub const Game = struct {
@@ -32,8 +34,13 @@ pub const Game = struct {
     /// engine's program, whose tools read disc images: without it, only folders are known. What it
     /// returns is in `arena`.
     inspect: *const fn (arena: Allocator, io: Io, path: []const u8, engine: ?[]const u8) InspectError!Inspection,
-    /// What the engine is given to play the game installed in `folder`.
-    arguments: *const fn (arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8,
+    /// What the engine is given to play the game installed in `folder` with `chosen`, which are
+    /// options of the game's own that its `refuse` took.
+    arguments: *const fn (arena: Allocator, folder: []const u8, chosen: []const options.Chosen) Allocator.Error![]const []const u8,
+    /// What the player can start the game with. Those that last as long come together.
+    options: []const *const options.Option = &.{},
+    /// What the engine can list for the player.
+    listings: []const Listing = &.{},
     /// The game's settings the player can change here, for a game that keeps them in a file the
     /// launcher can write.
     settings: ?SettingsFile = null,

@@ -26,6 +26,8 @@ const held = @import("held.zig");
 const launch = @import("launch.zig");
 const leftovers = @import("leftovers.zig");
 const library = @import("library.zig");
+const listings = @import("listing.zig");
+const launch_options = @import("options.zig");
 const Pace = @import("pace.zig").Pace;
 const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
@@ -103,6 +105,8 @@ pub const Launcher = struct {
     /// Whether to download pre-releases too.
     prereleases: bool = false,
     getting: ?Getting = null,
+    /// What the engine was asked to list, until `closeListing`.
+    listing: ?Listing = null,
     /// What the player gave to install the game from.
     discs: Discs,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
@@ -173,6 +177,19 @@ pub const Launcher = struct {
         progress: ?downloads.Progress = null,
     };
 
+    /// A question to the engine, then its answer.
+    pub const Listing = struct {
+        job: *listings.Listing,
+        what: *const listings.Description,
+        /// Both null until it is over.
+        answer: ?listings.Answer = null,
+        failed: ?anyerror = null,
+
+        fn runs(listing: Listing) bool {
+            return listing.answer == null and listing.failed == null;
+        }
+    };
+
     /// What the game just did, for the window to step aside and come back.
     pub const Turn = enum { started, ended };
 
@@ -217,6 +234,7 @@ pub const Launcher = struct {
         for (launcher.cleaning.items) |cleaning| cleaning.job.destroy();
         launcher.cleaning.deinit(launcher.gpa);
         if (launcher.playing) |playing| playing.destroy();
+        if (launcher.listing) |listing| listing.job.destroy();
         if (launcher.game_settings) |*file| file.deinit();
         if (launcher.getting) |getting| getting.job.destroy();
         launcher.discs.deinit();
@@ -280,7 +298,9 @@ pub const Launcher = struct {
 
     /// Whether the player can pick a folder or an engine, or change the list.
     pub fn canPick(launcher: *const Launcher) bool {
-        return launcher.checking == null and launcher.copying == null and launcher.deleting == null and !launcher.gameRuns();
+        // While the engine lists something, its program can't be replaced, nor the folder.
+        const lists = if (launcher.listing) |listing| listing.runs() else false;
+        return launcher.checking == null and launcher.copying == null and launcher.deleting == null and !lists and !launcher.gameRuns();
     }
 
     /// Whether a download may still change the engines. One that was cancelled before it had the
@@ -699,6 +719,42 @@ pub const Launcher = struct {
         return stores.add(job.arena(), job.io, store, engine_of_game, .host, file);
     }
 
+    /// Sets what the installation shown is started with. Does nothing when the option doesn't take it.
+    pub fn setOption(launcher: *Launcher, option: *const launch_options.Option, value: fields.Value) Allocator.Error!void {
+        const installed = launcher.installation() orelse return;
+        if (option.refusal(value) != null) return;
+        launcher.notice = null;
+        launcher.library.setOption(installed.id, option, value) catch |err| return launcher.report(.{ .not_kept = err });
+        if (option.lasts == .installation) try launcher.keep();
+    }
+
+    /// Asks the engine to list `what`, which is one of the game's `listings`. Does nothing when the
+    /// game can't be played.
+    pub fn list(launcher: *Launcher, what: *const listings.Description) Allocator.Error!void {
+        if (!launcher.canPlay()) return;
+        launcher.closeListing();
+        launcher.notice = null;
+        const job: *listings.Listing = try .create(launcher.gpa, launcher.io, launcher.wake);
+        errdefer job.destroy();
+        const arena = job.arena();
+        const program = try arena.dupe(u8, launcher.engine().?.program);
+        const folder = try arena.dupe(u8, launcher.installation().?.folder);
+        const argv = try std.mem.concat(arena, []const u8, &.{ &.{program}, try what.arguments(arena, folder) });
+        job.start(listings.run, .{argv}) catch |err| {
+            try launcher.report(.{ .no_thread = err });
+            return job.destroy();
+        };
+        launcher.listing = .{ .job = job, .what = what };
+    }
+
+    /// Stops showing what the engine lists. One that runs is stopped, and is over a moment later.
+    pub fn closeListing(launcher: *Launcher) void {
+        const listing = launcher.listing orelse return;
+        if (listing.runs()) return listing.job.cancel();
+        listing.job.destroy();
+        launcher.listing = null;
+    }
+
     /// Starts the game. Does nothing when it can't be played or runs already.
     pub fn play(launcher: *Launcher) Allocator.Error!void {
         if (!launcher.canPlay()) return;
@@ -711,7 +767,7 @@ pub const Launcher = struct {
         const program = try arena.dupe(u8, chosen.program);
         const folder = try arena.dupe(u8, installed.folder);
         var command: launch.Command = .{
-            .argv = try std.mem.concat(arena, []const u8, &.{ &.{program}, try installed.game.arguments(arena, folder) }),
+            .argv = try std.mem.concat(arena, []const u8, &.{ &.{program}, try installed.game.arguments(arena, folder, installed.options) }),
             .errors = null,
         };
         if (launcher.settings.folder) |data| {
@@ -830,11 +886,23 @@ pub const Launcher = struct {
                 _ = launcher.cleaning.swapRemove(index);
             } else index += 1;
         }
+        if (launcher.listing) |*listing| {
+            while (listing.job.next()) |event| switch (event) {
+                .answer => |answer| listing.answer = answer,
+                .failed => |err| listing.failed = err,
+            };
+            if (listing.job.isCanceled() and listing.job.isOver()) {
+                listing.job.destroy();
+                launcher.listing = null;
+            }
+        }
         try launcher.discs.update(launcher.usableProgram());
         if (launcher.playing) |playing| {
             while (playing.next()) |event| switch (event) {
                 .started => {
                     launcher.turn = .started;
+                    // The options for this start don't go on to the next.
+                    try launcher.library.forgetStart(launcher.installation().?.id);
                     try launcher.notePlayed();
                 },
                 .ended => |ended| {
@@ -915,6 +983,7 @@ pub const Launcher = struct {
                     .folder = folder,
                     .made = true,
                     .engine = original.engine,
+                    .options = original.options,
                 }) catch |err| return launcher.report(.{ .not_kept = err });
             },
         }
@@ -2199,4 +2268,83 @@ test "an installation that can't be deleted whole stays in the list, and can be 
     try testing.expectEqual(null, launcher.notice);
     try testing.expectEqual(null, launcher.installation());
     try testing.expectError(error.FileNotFound, dir.access(testing.io, "game", .{}));
+}
+
+test "the game is started with the options chosen, and those for one start are forgotten" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    const id = try fixture.program.arena().dupe(u8, launcher.installation().?.id);
+    try launcher.setOption(&stand_in.quick, .{ .toggle = true });
+    try launcher.setOption(&stand_in.more, .{ .text = "C:\\My \"Mods\"\\" });
+    try launcher.setOption(&stand_in.level, .{ .text = "3" });
+    // Refused, so the last one stays.
+    try launcher.setOption(&stand_in.level, .{ .text = "none" });
+    try testing.expectEqual(null, launcher.notice);
+    const folder = try fixture.path("game");
+    try launcher.play();
+    try testing.expectEqual(.started, try fixture.waitTurn());
+    const first = try std.fmt.allocPrint(fixture.program.arena(), "--play\n{s}\nquick\nyes\nmore\nC:\\My \"Mods\"\\\nlevel\n3\n", .{folder});
+    try testing.expectEqualStrings(first, try fixture.program.arguments());
+    try testing.expectEqual(2, launcher.installation().?.options.len);
+    try fixture.settle();
+
+    // Set again, and lost with the launcher, which keeps the others.
+    try launcher.setOption(&stand_in.level, .{ .text = "4" });
+    try fixture.restart();
+    try testing.expectEqual(2, launcher.installation().?.options.len);
+    // Another installation has its own.
+    try launcher.pickFolder(try fixture.makeGame("second"));
+    try fixture.settle();
+    try testing.expectEqual(0, launcher.installation().?.options.len);
+    try launcher.select(id);
+    try testing.expectEqual(2, launcher.installation().?.options.len);
+    // A copy starts as its original does.
+    try launcher.setOption(&stand_in.level, .{ .text = "5" });
+    try launcher.duplicate(fixture.program.folder);
+    try fixture.settle();
+    try testing.expectEqualStrings(try fixture.path("game 2"), launcher.installation().?.folder);
+    try testing.expectEqual(2, launcher.installation().?.options.len);
+}
+
+test "an option for one start stays when the game can't be started" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try launcher.setOption(&stand_in.level, .{ .text = "3" });
+    try fixture.program.tmp.dir.deleteFile(testing.io, std.fs.path.basename(fixture.program.path));
+    try launcher.play();
+    try fixture.settle();
+    try fixture.expectNotice(.game_unstartable);
+    try testing.expectEqual(1, launcher.installation().?.options.len);
+}
+
+test "the engine lists something for the game shown, and its program stays until it is done" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const what = &stand_in.game.listings[0];
+    try launcher.list(what);
+    try testing.expectEqual(null, launcher.listing);
+    try fixture.pickBoth("game");
+    try fixture.program.reply("play", .{ .stdout = "one\ntwo\n" });
+    try fixture.program.hold();
+    try launcher.list(what);
+    const given = try std.fmt.allocPrint(fixture.program.arena(), "list\n{s}\n", .{try fixture.path("game")});
+    try testing.expectEqualStrings(given, try fixture.program.arguments());
+    try testing.expect(!launcher.canPick() and !launcher.canPlay());
+    try fixture.program.release();
+    try fixture.settle();
+    try testing.expectEqualStrings("one\ntwo", launcher.listing.?.answer.?.text);
+    try testing.expect(launcher.canPlay());
+
+    // Closed while it runs, it stops.
+    try fixture.program.hold();
+    try launcher.list(what);
+    launcher.closeListing();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.listing);
+    try testing.expect(launcher.canPlay());
 }

@@ -42,6 +42,33 @@ pub fn note(words: []const u8) void {
     label(theme.text_off, words);
 }
 
+/// A discreet line that wraps at the slot's width.
+pub fn wrappedNote(words: []const u8) void {
+    c.ImGui_PushTextWrapPos(0);
+    defer c.ImGui_PopTextWrapPos();
+    note(words);
+}
+
+/// Words that lead to another screen, more discreet than a button. Returns whether the player pressed
+/// them.
+pub fn link(words: []const u8) bool {
+    fonts.push(.regular, fonts.size.small);
+    defer fonts.pop();
+    c.ImGui_PushStyleColor(c.ImGuiCol_TextLink, theme.accent);
+    defer c.ImGui_PopStyleColor();
+    return c.ImGui_TextLink(gui.z(words));
+}
+
+/// What a program wrote, over the rest of the slot: it scrolls, and the player can select in it and
+/// copy, but not change it.
+pub fn output(words: [:0]const u8) void {
+    fonts.push(.fixed, fonts.size.small);
+    defer fonts.pop();
+    const fill = -std.math.floatMin(f32);
+    // ImGui writes nothing in the text of a field that is read only.
+    _ = c.ImGui_InputTextMultilineEx("##output", @constCast(words.ptr), words.len + 1, .{ .x = fill, .y = fill }, c.ImGuiInputTextFlags_ReadOnly | c.ImGuiInputTextFlags_WordWrap, null, null);
+}
+
 /// Text in a colour of its own.
 pub fn label(color: theme.Color, words: []const u8) void {
     c.ImGui_PushStyleColor(c.ImGuiCol_Text, color);

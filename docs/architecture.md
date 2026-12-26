@@ -35,6 +35,10 @@ the network through the `std.Io` it is given.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
 - **A setting of a game** is a line in the list its description gives, with the section and the key the
   game's file has it under. The settings screen draws it as it is.
+- **A launch option of a game** is an `Option` in the list its description gives, and a line in the
+  game's `arguments`, which makes the engine's command line.
+- **Something the engine can list**, such as the controllers it sees, is a line in the description's
+  `listings`: its button is then on the launch options' screen.
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
@@ -50,8 +54,8 @@ game while it runs, and the last problem. The screens show it. `App.update` lets
 jobs sent at each frame, and while the window is minimised.
 
 `src/core/game.zig` says what the launcher asks of a game: its name, its engine, the media it is
-installed from, what a file or a folder is, what the engine is given to play it, and the settings the
-player can change. `src/games/` answers for each game.
+installed from, what a file or a folder is, what the engine is given to play it, the options the player
+can start it with, and the settings the player can change. `src/games/` answers for each game.
 
 | File | Holds |
 |---|---|
@@ -60,6 +64,9 @@ player can change. `src/games/` answers for each game.
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
 | `src/core/field.zig` | Something the player can set, as data |
+| `src/core/options.zig` | What an installation is started with: the options, which are chosen, and how long they last |
+| `src/core/words.zig` | Splitting what the player types into arguments, or into names |
+| `src/core/listing.zig` | Asking the engine to list something, and its answer as text |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
@@ -248,6 +255,53 @@ label, an explanation, and a kind: a switch, a choice, a range, a text or a path
 (`src/ui/form.zig`) draws any list of fields and tells what the player did. A slider or a text counts as
 one change, once the player lets go of it. The form knows nothing of a file or a game, so that other
 options can use it.
+
+## Launch options
+
+A game's description lists its options (`src/core/options.zig`). Each is a `Field`, which the same form
+draws as it draws a setting, and says how long it lasts:
+
+| Heading on screen | Lasts | Where it is |
+|---|---|---|
+| Every start | Until the player changes it | The installation's section of `launcher.ini`, as `Option <id>` |
+| Next start only | Until the game has started, or the launcher closes | In memory, with the installation |
+
+Only the options that differ from a plain start are kept. An option for the next start stays when the
+engine can't be started at all, so that the player can try again. A duplicate of an installation gets the
+options for every start. The home screen has the link to the options, and names there the ones Play starts
+with. A value that the option refuses isn't used: the screen says why, and shows it until the player
+corrects it or leaves.
+
+StarLancer's options are in `src/games/starlancer.zig`. What needs the player's attention is for one start:
+the original look, no mods, only some mods, and a mission. The installation's folder comes first on the
+command line, since OpenReliant takes some first words for a command, and `--original` follows it, since it
+undoes the options before it. After other arguments the folder is given again, because OpenReliant takes
+any word that isn't an option for a folder and plays the last one.
+
+The mods to start with are typed as text, with commas between their names: the name of a folder or of an
+archive in `mods`, with the archive's `.hog`. OpenReliant leaves out a name it doesn't find, and says so only
+in its log. The option has `names_mods`, for a list of the installed mods to fill it later.
+
+### Other arguments
+
+The text for other arguments never goes through a shell. `words.split` cuts it, with these rules:
+
+- spaces and tabs come between arguments;
+- what stands between double quotes keeps its spaces, also in the middle of an argument, and `""` alone is
+  an empty argument;
+- inside double quotes, two double quotes give one;
+- every other character is itself. So is a backslash: `"C:\My Mods\"` is the path `C:\My Mods\`.
+
+A double quote that isn't closed is refused.
+
+### What the engine lists
+
+The launch options' screen has a button for each of the game's `listings`: the controllers the game sees,
+and its missions with whether each loads. The launcher runs the engine in a job, and shows what it wrote as
+text that can be selected and copied. The engine is stopped after 60 seconds or 256 KiB, or when the player
+leaves the screen. Its program and the folder can't be changed meanwhile, and Play waits.
+
+**Unverified:** the lists of a real game and of a real controller. The checks used a made-up folder.
 
 ## One launcher at a time
 
@@ -439,7 +493,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Incomplete`: `yes` from before an install starts until it has succeeded, and `Option <id>` for each launch option that is kept |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 

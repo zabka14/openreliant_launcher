@@ -5,6 +5,8 @@
 const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
+const Listing = @import("../core/listing.zig").Description;
+const Option = @import("../core/options.zig").Option;
 const Screen = @import("screens.zig").Screen;
 
 pub const View = struct {
@@ -18,6 +20,11 @@ pub const View = struct {
     play: bool = false,
     /// Set to change one of the game's settings.
     set: ?struct { setting: *const Setting, value: Value } = null,
+    /// Set to change what the installation shown is started with, to a value the option takes.
+    set_option: ?struct { option: *const Option, value: Value } = null,
+    /// Set to have the engine list something, and to stop showing it.
+    list: ?*const Listing = null,
+    close_listing: bool = false,
     /// Set to download the engine.
     download: bool = false,
     /// Set to stop the download.

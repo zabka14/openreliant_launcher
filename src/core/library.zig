@@ -6,11 +6,13 @@ const Allocator = std.mem.Allocator;
 
 const Condition = @import("condition.zig").Condition;
 const Game = @import("game.zig").Game;
+const launch_options = @import("options.zig");
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
 const Settings = settings_file.Settings;
 const stand_in = @import("stand_in.zig");
 const testing = std.testing;
+const Value = @import("field.zig").Value;
 
 pub const Installation = struct {
     /// What the settings call it.
@@ -32,6 +34,9 @@ pub const Installation = struct {
     /// What the folder was like when the launcher last looked, which the settings don't keep. Null
     /// until it has looked.
     condition: ?Condition = null,
+    /// What it is started with, for the options that aren't at their default. The settings keep those
+    /// that last as long as the installation.
+    options: []const launch_options.Chosen = &.{},
 
     /// Whether there is a whole game in the folder to copy.
     pub fn isWhole(installation: Installation) bool {
@@ -66,6 +71,8 @@ pub const Library = struct {
         const made = "Made";
         const engine = "Engine";
         const incomplete = "Incomplete";
+        /// Before the id of a launch option.
+        const option = "Option ";
     };
     /// In the launcher's own section: the installation shown, and the one played last.
     const selected_key = "Installation";
@@ -114,7 +121,24 @@ pub const Library = struct {
             .made = std.ascii.eqlIgnoreCase(file.get(section, key.made) orelse no, yes),
             .engine = if (file.get(section, key.engine)) |engine| try arena.dupe(u8, engine) else null,
             .incomplete = std.ascii.eqlIgnoreCase(file.get(section, key.incomplete) orelse no, yes),
+            .options = try library.readOptions(section, game),
         };
+    }
+
+    /// The launch options that the settings keep in `section`. One that can't be used stays there.
+    fn readOptions(library: *Library, section: []const u8, game: *const Game) Allocator.Error![]const launch_options.Chosen {
+        const arena = library.memory.allocator();
+        var chosen: []const launch_options.Chosen = &.{};
+        for (game.options) |option| {
+            if (option.lasts != .installation) continue;
+            const text = library.settings.file.get(section, try optionKey(arena, option)) orelse continue;
+            chosen = try launch_options.with(arena, game.options, chosen, option, option.read(text) orelse continue);
+        }
+        return chosen;
+    }
+
+    fn optionKey(arena: Allocator, option: *const launch_options.Option) Allocator.Error![]const u8 {
+        return std.mem.concat(arena, u8, &.{ key.option, option.field.id });
     }
 
     fn indexOf(library: *const Library, id: []const u8) ?usize {
@@ -164,6 +188,8 @@ pub const Library = struct {
         made: bool,
         engine: ?[]const u8,
         incomplete: bool = false,
+        /// Another installation's launch options, of which it gets those that last.
+        options: []const launch_options.Chosen = &.{},
     };
 
     /// Adds an installation and selects it. When its folder is already in the list, the
@@ -191,6 +217,7 @@ pub const Library = struct {
             .engine = if (new.engine) |engine| try arena.dupe(u8, engine) else null,
             .incomplete = new.incomplete,
         });
+        for (try launch_options.only(arena, new.options, .installation)) |one| try library.setOption(id, one.option, one.value);
         try library.show(library.items.items.len - 1);
     }
 
@@ -279,6 +306,27 @@ pub const Library = struct {
         const file = &library.settings.file;
         if (incomplete) try file.set(section, key.incomplete, yes) else try file.remove(section, key.incomplete);
         installation.incomplete = incomplete;
+    }
+
+    /// Sets a launch option of the installation `id`, which must take the value.
+    pub fn setOption(library: *Library, id: []const u8, option: *const launch_options.Option, value: Value) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const file = &library.settings.file;
+        const changed = try launch_options.with(arena, installation.game.options, installation.options, option, value);
+        if (option.lasts == .installation) {
+            const section = try Settings.sectionOf(arena, section_kind, installation.id);
+            const name = try optionKey(arena, option);
+            const kept = launch_options.valueOf(changed, option);
+            if (kept.eql(option.field.default())) try file.remove(section, name) else try file.set(section, name, try launch_options.Option.write(arena, kept));
+        }
+        installation.options = changed;
+    }
+
+    /// Forgets the launch options that were for one start of the installation `id`.
+    pub fn forgetStart(library: *Library, id: []const u8) Allocator.Error!void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        installation.options = try launch_options.only(library.memory.allocator(), installation.options, .installation);
     }
 
     /// Notes what the folder of the installation `id` was found to be like.
@@ -454,6 +502,38 @@ test "the folders of the other installations are known, even of a game this vers
     for ([_][]const u8{ "/games/one", "/games/two" }) |folder| try library.add(newInstallation(folder));
     try testing.expectEqualDeep(@as([]const []const u8, &.{ "/other", "/games/two" }), try library.foldersBut(memory.allocator(), "stand-in-1"));
     try testing.expectEqual(3, (try library.foldersBut(memory.allocator(), null)).len);
+}
+
+test "the launch options that last are found again, each with its installation" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    {
+        var library: Library = try .load(testing.allocator, &settings, &test_games);
+        defer library.deinit();
+        try library.add(newInstallation("/games/one"));
+        try library.add(newInstallation("/games/two"));
+        try library.setOption("stand-in-1", &stand_in.quick, .{ .toggle = true });
+        try library.setOption("stand-in-1", &stand_in.level, .{ .text = "3" });
+        try library.setOption("stand-in-2", &stand_in.more, .{ .text = "\"C:\\My Mods\\\" ; # = [x]" });
+        try library.setOption("stand-in-2", &stand_in.quick, .{ .toggle = true });
+        try library.setOption("stand-in-2", &stand_in.quick, .{ .toggle = false });
+        try testing.expectEqual(2, library.find("stand-in-1").?.options.len);
+        try testing.expectError(error.Unwritable, library.setOption("stand-in-1", &stand_in.more, .{ .text = "a\nb" }));
+        try testing.expectEqual(2, library.find("stand-in-1").?.options.len);
+    }
+    // One written by a later version, and one for a single start, which the settings can't bring back.
+    try settings.file.set("Installation stand-in-1", "Option later", "yes");
+    try settings.file.set("Installation stand-in-1", "Option level", "4");
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    try testing.expectEqualDeep(@as([]const launch_options.Chosen, &.{
+        .{ .option = &stand_in.quick, .value = .{ .toggle = true } },
+    }), library.find("stand-in-1").?.options);
+    try testing.expectEqualDeep(@as([]const launch_options.Chosen, &.{
+        .{ .option = &stand_in.more, .value = .{ .text = "\"C:\\My Mods\\\" ; # = [x]" } },
+    }), library.find("stand-in-2").?.options);
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Option quick"));
+    try testing.expectEqualStrings("yes", settings.file.get("Installation stand-in-1", "Option later").?);
 }
 
 test "an installation that moved keeps all but its folder" {
