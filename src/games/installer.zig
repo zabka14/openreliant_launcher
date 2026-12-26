@@ -616,14 +616,13 @@ const Fixture = struct {
             try engine.tmp.dir.writeFile(testing.io, .{ .sub_path = try std.fs.path.join(arena, &disc), .data = "ten bytes!" });
         }
         try engine.tmp.dir.createDirPath(testing.io, "game");
-        return .{
-            .engine = engine,
-            .folder = try std.fs.path.join(arena, &.{ engine.folder, "game" }),
-            .sources = .{
-                .{ .medium = 0, .path = try std.fs.path.join(arena, &.{ engine.folder, "one" }) },
-                .{ .medium = 1, .path = try std.fs.path.join(arena, &.{ engine.folder, "two" }) },
-            },
+        const folder = try std.fs.path.join(arena, &.{ engine.folder, "game" });
+        const sources: [2]Request.Source = .{
+            .{ .medium = 0, .path = try std.fs.path.join(arena, &.{ engine.folder, "one" }) },
+            .{ .medium = 1, .path = try std.fs.path.join(arena, &.{ engine.folder, "two" }) },
         };
+        // The engine's memory is copied here: what is made in it after that would be lost.
+        return .{ .engine = engine, .folder = folder, .sources = sources };
     }
 
     fn deinit(fixture: *Fixture) void {

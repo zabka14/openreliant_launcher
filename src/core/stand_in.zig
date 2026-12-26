@@ -348,6 +348,8 @@ pub const Script = struct {
         warn: installs.Warning,
         /// Says what the install was asked for: its media, its release and its translation.
         tell_request,
+        /// Says which program is the engine.
+        tell_engine,
         /// Asks for a medium, and says what it got.
         ask: usize,
         /// Has the settings name a folder of this name in the game's, as one that is about to be made.
@@ -374,6 +376,7 @@ fn install(run: *installs.Run, order: contract.Order) contract.InspectError!inst
             };
         },
         .warn => |warning| try run.warn(warning),
+        .tell_engine => try run.line(order.engine),
         .tell_request => {
             var text: std.ArrayList(u8) = .empty;
             for (order.request.sources) |source| try text.print(run.job.arena(), "{d} ", .{source.medium});

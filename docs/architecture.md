@@ -755,6 +755,8 @@ and text" in the list of installations. A disc whose part is there can be given 
 A disc in a drive goes in its field by itself only when the installation lacks its part, or when the original
 text is asked for.
 
+It runs with the engine that plays the installation, which may not be the one a new install would use.
+
 It runs as an install does, with the same events, log and screen, but the installation stays one that can be
 played, so **it never gets the mark `Incomplete`**, and whatever stops it leaves the game as it was:
 

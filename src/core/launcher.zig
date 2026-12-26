@@ -1270,10 +1270,21 @@ pub const Launcher = struct {
     /// The engine's program, when it can be used. Not while an archive is added: its engine may take
     /// the place of this one, so a disc given meanwhile waits until that is over.
     fn usableProgram(launcher: *const Launcher) ?[]const u8 {
+        return launcher.usableOf(launcher.engine());
+    }
+
+    /// The engine that adds to the installation shown: the one that plays it, whatever version a new
+    /// install would use.
+    fn completingEngine(launcher: *const Launcher) ?engines.Installed {
+        return launcher.engineOf(launcher.installation() orelse return null);
+    }
+
+    /// The program of `chosen`, under the conditions of `usableProgram`.
+    fn usableOf(launcher: *const Launcher, chosen: ?engines.Installed) ?[]const u8 {
         // A disc given while a version is removed waits: it may be that one.
         if (launcher.removing != null) return null;
         if (launcher.checking) |checking| if (checking.unpacking) return null;
-        const installed = launcher.engine() orelse return null;
+        const installed = chosen orelse return null;
         return if (installed.isUsable()) installed.program else null;
     }
 
@@ -1302,12 +1313,12 @@ pub const Launcher = struct {
     /// Looks at the file or folder `path`, given for the medium `index` to add to the installation shown.
     pub fn pickAddedDisc(launcher: *Launcher, index: usize, path: []const u8) Allocator.Error!void {
         launcher.notice = null;
-        try launcher.completion.discs.pick(index, path, launcher.usableProgram());
+        try launcher.completion.discs.pick(index, path, launcher.usableOf(launcher.completingEngine()));
     }
 
     /// Whether everything that the player asked to add is there.
     pub fn canComplete(launcher: *const Launcher) Allocator.Error!bool {
-        if (!launcher.allowsCompletion() or !launcher.canPick() or launcher.mayGet() or launcher.usableProgram() == null) return false;
+        if (!launcher.allowsCompletion() or !launcher.canPick() or launcher.mayGet() or launcher.usableOf(launcher.completingEngine()) == null) return false;
         // What one that was stopped left may be in the folder.
         if (launcher.cleaning.items.len > 0) return false;
         var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
@@ -1846,7 +1857,7 @@ pub const Launcher = struct {
             } else index += 1;
         }
         try launcher.discs.update(launcher.usableProgram());
-        try launcher.completion.discs.update(launcher.usableProgram());
+        try launcher.completion.discs.update(launcher.usableOf(launcher.completingEngine()));
         if (launcher.playing) |playing| {
             while (playing.next()) |event| switch (event) {
                 .started => {
@@ -1962,7 +1973,7 @@ pub const Launcher = struct {
         const job: *installs.Install = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
         const arena = job.arena();
-        var command = try launcher.commandFor(arena, request, path, false);
+        var command = try launcher.commandFor(arena, used, request, path, false);
         const folder = command.order.folder;
 
         const shown = launcher.installation();
@@ -1994,9 +2005,10 @@ pub const Launcher = struct {
             .unwritable => |err| return launcher.report(.{ .no_folder_to_add = .{ .folder = path, .err = err } }),
             .absent => return launcher.report(.{ .no_folder_to_add = .{ .folder = path, .err = null } }),
         }
+        const used = launcher.engineOf(launcher.library.find(id)).?;
         const job: *installs.Install = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
-        try launcher.runInstall(job, try launcher.commandFor(job.arena(), request, path, true), id);
+        try launcher.runInstall(job, try launcher.commandFor(job.arena(), used, request, path, true), id);
     }
 
     /// Starts `job` in place of the last one.
@@ -2011,8 +2023,7 @@ pub const Launcher = struct {
     }
 
     /// What an install or a completion is given, with a copy of `request` in `arena`.
-    fn commandFor(launcher: *const Launcher, arena: Allocator, request: contract.Request, path: []const u8, completes: bool) Allocator.Error!installs.Command {
-        const used = launcher.engine().?;
+    fn commandFor(launcher: *const Launcher, arena: Allocator, used: engines.Installed, request: contract.Request, path: []const u8, completes: bool) Allocator.Error!installs.Command {
         const folder = try arena.dupe(u8, path);
         const sources = try arena.dupe(contract.Request.Source, request.sources);
         for (sources) |*source| source.path = try arena.dupe(u8, source.path);
@@ -5082,6 +5093,30 @@ test "a disc in a drive is added when the installation lacks it, or when its tex
     launcher.adding = false;
     try fixture.settle();
     try fixture.expectState(.ready);
+}
+
+test "an installation is completed with its own engine, not the one chosen last" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var other: stand_in.Program = try .create("engine");
+    defer other.destroy();
+    try other.reply("version", .{ .stdout = "engine 1.2.0\n" });
+    const launcher = &fixture.launcher;
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{.tell_engine} };
+    try pickPartial(fixture);
+    const first = try fixture.program.arena().dupe(u8, launcher.installation().?.id);
+    try launcher.pickFolder(try fixture.makeGame("other"));
+    try fixture.settle();
+    try launcher.pickEngine(other.path);
+    try fixture.settle();
+    try testing.expectEqualStrings(other.path, launcher.engine().?.program);
+    try launcher.select(first);
+    try fixture.settle();
+    try giveAdded(fixture, 1, "disc 2");
+    try launcher.complete();
+    try fixture.settle();
+    try testing.expectEqualStrings(fixture.program.path, launcher.installing.?.flow.lines.items[0]);
 }
 
 test "what was given to add is forgotten when another installation is shown" {
