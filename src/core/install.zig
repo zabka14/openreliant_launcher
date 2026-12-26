@@ -1,0 +1,236 @@
+//! An install, as a job. The game's description does the work and tells `Run` what it does: this file
+//! sends that to the interface, and keeps the install's log. `flow.zig` makes a course of the events.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const testing = std.testing;
+
+const contract = @import("game.zig");
+const Game = contract.Game;
+const Job = @import("job.zig").Job;
+const kept = @import("kept.zig");
+const stand_in = @import("stand_in.zig");
+const strings = @import("strings.zig");
+
+/// What an install tells. What it points at lives as long as the job.
+pub const Event = union(enum) {
+    /// What the install does, in order: before anything else.
+    steps: []const Step,
+    /// The step at this place in `steps` has started, and the ones before it are over.
+    step: usize,
+    /// How far the step that runs is.
+    progress: Progress,
+    /// A line of the installer's log.
+    line: []const u8,
+    /// The install needs the medium at this place in the game's `media`, and waits for an `Answer`.
+    medium: usize,
+    warning: Warning,
+    /// The file that keeps the log.
+    log: []const u8,
+    /// The last event, unless the install was cancelled.
+    ended: Outcome,
+};
+
+pub const Step = struct {
+    /// What it does, for the player, such as "Unpack the game".
+    label: []const u8,
+};
+
+/// In bytes.
+pub const Progress = struct { done: u64, total: u64 };
+
+pub const Answer = union(enum) {
+    /// The medium is at this path. It must live as long as the job.
+    path: []const u8,
+    /// Go on without it.
+    without,
+};
+
+/// Something the player should know, which doesn't stop the install.
+pub const Warning = union(enum) {
+    /// The installation lacks what the medium at this place in the game's `media` holds.
+    without_medium: usize,
+};
+
+pub const Outcome = union(enum) { done, failed: Failure };
+
+pub const Failure = struct {
+    why: Why,
+    /// What the installer said of it, in its own words.
+    said: ?[]const u8 = null,
+
+    pub const Why = union(enum) {
+        /// The file or folder given for a medium: isn't there any more, isn't a disc image, or is of
+        /// another disc.
+        gone: []const u8,
+        not_image: []const u8,
+        other_disc: []const u8,
+        /// Both files are the medium at this place in the game's `media`.
+        twice: usize,
+        /// The medium at this place is needed.
+        needs: usize,
+        unknown_release,
+        damaged: Damaged,
+        lacks: struct { medium: ?usize, file: []const u8 },
+        /// The game's folder can't be written.
+        unwritable: anyerror,
+        /// A file the install reads or writes is open in another program.
+        busy,
+        full,
+        /// The installer can't be started, or followed.
+        unstartable: anyerror,
+        /// Only what the installer said tells.
+        other,
+    };
+
+    pub const Damaged = struct {
+        /// Null when the installer doesn't tell which.
+        medium: ?usize,
+        /// The last file that was installed whole.
+        after: ?[]const u8,
+    };
+};
+
+pub const Install = Job(Event, Answer);
+
+/// What `run` is given. What it points at must live as long as the job.
+pub const Command = struct {
+    game: *const Game,
+    order: contract.Order,
+    /// The engine's name and version, for the log.
+    engine: []const u8,
+    /// The folder that keeps the logs. Null keeps none.
+    logs: ?[]const u8,
+};
+
+/// What a game's description tells of its install as it goes.
+pub const Run = struct {
+    job: *Install,
+    log: ?Io.File = null,
+
+    pub fn steps(run_: *Run, all: []const Step) Io.Cancelable!void {
+        try run_.job.send(.{ .steps = all });
+    }
+
+    pub fn step(run_: *Run, index: usize) Io.Cancelable!void {
+        try run_.job.send(.{ .step = index });
+    }
+
+    pub fn progress(run_: *Run, done: u64, total: u64) Io.Cancelable!void {
+        try run_.job.send(.{ .progress = .{ .done = done, .total = total } });
+    }
+
+    /// Adds `text` to the log, without its line's end.
+    pub fn line(run_: *Run, text: []const u8) contract.InspectError!void {
+        const own = try std.fmt.allocPrint(run_.job.arena(), "{s}\n", .{text});
+        try run_.write(own);
+        try run_.job.send(.{ .line = own[0..text.len] });
+    }
+
+    pub fn warn(run_: *Run, warning: Warning) Io.Cancelable!void {
+        try run_.job.send(.{ .warning = warning });
+    }
+
+    /// Asks for the medium at this place in the game's `media`, and waits.
+    pub fn medium(run_: *Run, index: usize) Io.Cancelable!Answer {
+        return run_.job.ask(.{ .medium = index });
+    }
+
+    /// The install matters more than its log: one that can't be written goes on without it.
+    fn write(run_: *Run, text: []const u8) Io.Cancelable!void {
+        const file = run_.log orelse return;
+        file.writeStreamingAll(run_.job.io, text) catch |err| {
+            if (err == error.Canceled) return error.Canceled;
+            file.close(run_.job.io);
+            run_.log = null;
+        };
+    }
+};
+
+/// The job's work.
+pub fn run(job: *Install, command: Command) Io.Cancelable!void {
+    var run_: Run = .{ .job = job };
+    defer if (run_.log) |file| file.close(job.io);
+    const outcome = install(&run_, command) catch |err| switch (err) {
+        error.Canceled => |canceled| {
+            run_.write(strings.install_log.canceled) catch {};
+            return canceled;
+        },
+        error.OutOfMemory => Outcome{ .failed = .{ .why = .{ .unstartable = err } } },
+    };
+    try run_.write(switch (outcome) {
+        .done => strings.install_log.done,
+        .failed => strings.install_log.failed,
+    });
+    try job.send(.{ .ended = outcome });
+}
+
+fn install(run_: *Run, command: Command) contract.InspectError!Outcome {
+    const job = run_.job;
+    if (command.logs) |folder| {
+        const started: Io.Timestamp = .now(job.io, .real);
+        if (kept.create(job.arena(), job.io, folder, "install", started)) |made| {
+            run_.log = made.file;
+            try job.send(.{ .log = made.path });
+            try run_.write(try heading(job.arena(), command, started));
+        } else |err| switch (err) {
+            error.Canceled, error.OutOfMemory => |other| return other,
+            else => {},
+        }
+    }
+    return command.game.install(run_, command.order);
+}
+
+fn heading(arena: Allocator, command: Command, started: Io.Timestamp) Allocator.Error![]const u8 {
+    const texts = strings.install_log;
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(arena, try strings.fill(arena, texts.heading, .{
+        .game = command.game.name,
+        .engine = command.engine,
+        .started = try kept.Moment.of(started).words(arena),
+        .folder = command.order.folder,
+    }));
+    for (command.order.request.sources) |source| try text.appendSlice(arena, try strings.fill(arena, texts.source, .{
+        .medium = command.game.media[source.medium].name,
+        .path = source.path,
+    }));
+    try text.append(arena, '\n');
+    return text.items;
+}
+
+fn waitOver(job: *Install) !Outcome {
+    for (0..2000) |_| {
+        while (job.next()) |event| if (event == .ended) return event.ended;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    return error.TestTimedOut;
+}
+
+test "the log is kept in a file, with what was installed and how it ended" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", arena);
+    const job: *Install = try .create(testing.allocator, testing.io, null);
+    defer job.destroy();
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .{ .say = "  one" }, .{ .say = "  two" } } };
+    try job.start(run, .{Command{
+        .game = &stand_in.game,
+        .order = .{ .request = .{ .sources = &.{.{ .medium = 0, .path = "/discs/one" }}, .release = &stand_in.releases[1] }, .engine = "engine", .folder = folder },
+        .engine = "Stand-in Engine 1.1.0",
+        .logs = folder,
+    }});
+    try testing.expect(try waitOver(job) == .done);
+    var entries = tmp.dir.iterate();
+    const text = while (try entries.next(testing.io)) |entry| {
+        if (std.mem.startsWith(u8, entry.name, "install-")) break try tmp.dir.readFileAlloc(testing.io, entry.name, arena, .unlimited);
+    } else return error.TestExpectedLog;
+    try testing.expect(std.mem.find(u8, text, "Stand-in Engine 1.1.0\n") != null);
+    try testing.expect(std.mem.find(u8, text, "Disc 1:  /discs/one\n") != null);
+    try testing.expect(std.mem.find(u8, text, "\n  one\n  two\n") != null);
+    try testing.expect(std.mem.endsWith(u8, text, strings.install_log.done));
+}

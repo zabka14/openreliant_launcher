@@ -3,7 +3,6 @@
 //! is the one place that reads it and writes it, so a key that is changed there holds at once.
 
 const std = @import("std");
-const Allocator = std.mem.Allocator;
 
 const fields = @import("field.zig");
 const Field = fields.Field;

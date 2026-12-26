@@ -52,6 +52,20 @@ pub fn noteBeforeLinks(words: []const u8) void {
     note(words);
 }
 
+/// A small line that tells the player something about a control, `wrong` or not.
+pub fn remark(words: []const u8, wrong: bool) void {
+    fonts.push(.regular, fonts.size.small);
+    defer fonts.pop();
+    label(if (wrong) theme.problem else theme.text_muted, words);
+}
+
+/// Marks what starts at `start`, `height` tall, as different from what it would be by itself.
+pub fn mark(start: c.ImVec2, height: f32) void {
+    const window = c.ImGui_GetWindowPos();
+    const from: c.ImVec2 = .{ .x = window.x + start.x - c.ImGui_GetScrollX(), .y = window.y + start.y - c.ImGui_GetScrollY() };
+    c.ImDrawList_AddRectFilled(c.ImGui_GetWindowDrawList(), from, .{ .x = from.x + gui.px(3), .y = from.y + height }, theme.accent);
+}
+
 /// Text in a colour of its own.
 pub fn label(color: theme.Color, words: []const u8) void {
     c.ImGui_PushStyleColor(c.ImGuiCol_Text, color);
@@ -64,6 +78,26 @@ pub fn label(color: theme.Color, words: []const u8) void {
 pub fn progress(fraction: f32, words: []const u8) void {
     c.ImGui_ProgressBar(fraction, .{ .x = -std.math.floatMin(f32), .y = gui.px(8) }, "");
     note(words);
+}
+
+/// A step of a long operation: what it does, and a word on where it is, in `color`.
+pub fn step(words: []const u8, state: []const u8, color: theme.Color) void {
+    label(color, words);
+    c.ImGui_SameLineEx(gui.px(320), 0);
+    label(color, state);
+}
+
+/// Lines of a log, which stays at its end for as long as the player doesn't scroll back.
+pub fn lines(all: []const []const u8) void {
+    const at_end = c.ImGui_GetScrollY() >= c.ImGui_GetScrollMaxY();
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_ItemSpacing, .{ .x = 0, .y = gui.px(2) });
+    defer c.ImGui_PopStyleVar();
+    c.ImGui_PushTextWrapPos(0);
+    defer c.ImGui_PopTextWrapPos();
+    fonts.push(.regular, fonts.size.small);
+    defer fonts.pop();
+    for (all) |line| label(theme.text_muted, line);
+    if (at_end) c.ImGui_SetScrollHereY(1);
 }
 
 pub const Choice = struct {
@@ -138,9 +172,9 @@ pub fn row(options: Row) ?usize {
     c.ImGui_BeginGroup();
     c.ImGui_PushTextWrapPos(buttons_x - gui.px(24));
     label(theme.text, options.label);
-    if (options.mark) |mark| {
+    if (options.mark) |words| {
         c.ImGui_SameLine();
-        label(theme.accent, mark);
+        label(theme.accent, words);
     }
     if (options.detail) |detail| note(detail);
     c.ImGui_PopTextWrapPos();
@@ -211,6 +245,31 @@ pub fn link(words: []const u8, options: LinkOptions) bool {
     const shown = gui.z(words);
     const width = c.ImGui_CalcTextSize(shown).x + 2 * gui.px(4);
     return c.ImGui_ButtonEx(shown, .{ .x = @min(width, options.width), .y = 0 });
+}
+
+const tab_height = 36;
+
+/// The names of the parts of a screen, side by side, with `current` marked. The one the player
+/// pressed, or null.
+pub fn tabs(names: []const []const u8, current: usize) ?usize {
+    var pressed: ?usize = null;
+    c.ImGui_PushStyleVar(c.ImGuiStyleVar_FrameBorderSize, 0);
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_ItemSpacing, .{ .x = 0, .y = 0 });
+    c.ImGui_PushStyleColor(c.ImGuiCol_Button, theme.fade(theme.ground, 0));
+    for (names, 0..) |name, index| {
+        if (index > 0) c.ImGui_SameLine();
+        c.ImGui_PushIDInt(@intCast(index));
+        defer c.ImGui_PopID();
+        c.ImGui_PushStyleColor(c.ImGuiCol_Text, if (index == current) theme.text_strong else theme.text_muted);
+        if (c.ImGui_ButtonEx(gui.z(name), .{ .x = 0, .y = gui.px(tab_height) })) pressed = index;
+        c.ImGui_PopStyleColor();
+        const from = c.ImGui_GetItemRectMin();
+        const to = c.ImGui_GetItemRectMax();
+        if (index == current) c.ImDrawList_AddRectFilled(c.ImGui_GetWindowDrawList(), .{ .x = from.x, .y = to.y - gui.px(2) }, to, theme.accent);
+    }
+    c.ImGui_PopStyleColor();
+    c.ImGui_PopStyleVarEx(2);
+    return pressed;
 }
 
 pub const button_height = 44;

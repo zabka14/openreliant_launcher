@@ -17,13 +17,16 @@ pub fn build(b: *std.Build) void {
         std.mem.trimEnd(u8, b.run(&.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" }), "\n")
     else
         null;
+    // SDL's own code isn't checked for undefined behaviour, and neither is Dear ImGui's. The check
+    // would stop the launcher on a display without fullscreen sizes, where SDL copies 0 bytes from null.
     const sdl_dependency = if (macos_sdk) |sdk| b.dependency("sdl", .{
         .target = target,
         .optimize = optimize,
+        .sanitize_c = .off,
         .system_include_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/include" })),
         .system_framework_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "System/Library/Frameworks" })),
         .library_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/lib" })),
-    }) else b.dependency("sdl", .{ .target = target, .optimize = optimize });
+    }) else b.dependency("sdl", .{ .target = target, .optimize = optimize, .sanitize_c = .off });
     const sdl_library = sdl_dependency.artifact("SDL3");
 
     // Dear ImGui draws the whole interface.

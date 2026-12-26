@@ -14,6 +14,7 @@ const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const progress = @import("progress.zig");
 const Add = @import("add.zig").Add;
+const installing = @import("installing.zig");
 const view_file = @import("view.zig");
 const View = view_file.View;
 
@@ -27,7 +28,7 @@ pub const Home = struct {
     pub fn draw(_: *Home, view: *View) void {
         const launcher = view.launcher;
         var slots: Slots = .initMany(&.{ .title, .text, .content, .buttons });
-        if (launcher.copying != null or launcher.getting != null) slots.insert(.progress);
+        if (launcher.copying != null or launcher.getting != null or launcher.installRuns()) slots.insert(.progress);
         const page: Page = .begin(slots);
         defer page.end();
         {
@@ -47,8 +48,12 @@ pub const Home = struct {
             drawOffer(launcher);
             drawLauncher(view);
         }
-        // A copy is what the player asked for, so it comes before a download.
-        if (launcher.copying) |copying| {
+        // An install or a copy is what the player asked for, so it comes before a download.
+        if (launcher.installRuns()) {
+            page.open(.progress);
+            defer page.close();
+            installing.drawProgress(&launcher.installing.?);
+        } else if (launcher.copying) |copying| {
             page.open(.progress);
             defer page.close();
             drawProgress(copying);
@@ -62,6 +67,9 @@ pub const Home = struct {
             defer page.close();
             drawActions(view);
             if (launcher.notice) |notice| {
+                if (notice.kind == .install_failed and launcher.installing != null) {
+                    if (widgets.button(strings.home.show_install, .{})) view.go = .installing;
+                }
                 if (notice.log) |path| if (widgets.button(strings.home.open_log, .{})) {
                     view.open = .{ .file = path };
                 };
@@ -103,6 +111,10 @@ pub const Home = struct {
     fn drawActions(view: *View) void {
         const launcher = view.launcher;
         if (drawCancel(view)) return;
+        if (launcher.installRuns()) {
+            if (widgets.button(strings.home.show_install, .{ .kind = .main })) view.go = .installing;
+            return;
+        }
         // Without an installation, or before the launcher has looked at it, Play waits.
         const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
         for (actions, 0..) |action, index| {
@@ -143,7 +155,7 @@ pub const Home = struct {
             }
         }
         if (launcher.installation() == null) {
-            if (widgets.button(strings.install.from_discs, .{})) view.go = .install;
+            if (widgets.button(strings.install.from_discs, .{ .enabled = launcher.canPick() })) Add.discs.ask(view);
         }
         if (widgets.button(strings.versions.open, .{})) view.go = .versions;
         if (launcher.getting) |getting| {
@@ -252,6 +264,11 @@ pub fn drawCancel(view: *View) bool {
 pub fn busy(launcher: *const Launcher) ?[]const u8 {
     const game = launcher.game.name;
     if (launcher.gameRuns()) return gui.fill(strings.home.playing, .{ .game = game });
+    if (launcher.installRuns()) {
+        const running = &launcher.installing.?;
+        if (running.job.isCanceled()) return strings.home.canceling;
+        return gui.fill(strings.installing.running, .{ .game = game, .folder = running.folder });
+    }
     if (launcher.copying) |copying| {
         if (copying.job.isCanceled()) return strings.home.stopping;
         return gui.fill(strings.home.copying, .{ .game = game, .folder = copying.parent });
