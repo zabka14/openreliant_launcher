@@ -6,6 +6,8 @@ const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Preferences = @import("../core/preferences.zig").Preferences;
+const Listing = @import("../core/listing.zig").Description;
+const LaunchOption = @import("../core/launch_options.zig").Option;
 const sheets = @import("../core/sheet.zig");
 const Screen = @import("screens.zig").Screen;
 
@@ -30,6 +32,11 @@ pub const View = struct {
     cancel_start: bool = false,
     /// Set to have GitHub asked for a newer launcher.
     look_for_launcher: bool = false,
+    /// Set to change what the installation shown is started with, to a value the option takes.
+    set_launch_option: ?struct { option: *const LaunchOption, value: Value } = null,
+    /// Set to have the engine list something, and to stop showing it.
+    list: ?*const Listing = null,
+    close_listing: bool = false,
     /// Set to download the engine.
     download: bool = false,
     /// Set to install the newer engine that `Launcher.offer` gives, when `Launcher.canUpdate`.

@@ -12,6 +12,7 @@ const gui = @import("../ui/gui.zig");
 const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const chosen_options = @import("chosen_options.zig");
 const progress = @import("progress.zig");
 const Add = @import("add.zig").Add;
 const installing = @import("installing.zig");
@@ -39,13 +40,18 @@ pub const Home = struct {
         {
             page.open(.text);
             defer page.close();
-            if (launcher.notice) |notice| widgets.problem(notice.text) else widgets.text(situation(launcher));
+            if (launcher.notice) |notice| {
+                widgets.problem(notice.text);
+            } else if (skipped(launcher)) |words| {
+                widgets.problem(words);
+            } else widgets.text(situation(launcher));
         }
         {
             page.open(.content);
             defer page.close();
             drawChoices(view);
             drawOffer(launcher);
+            drawOptions(view);
             drawLauncher(view);
         }
         // An install or a copy is what the player asked for, so it comes before a download.
@@ -264,6 +270,19 @@ pub const Home = struct {
             if (widgets.link(words, .{ .enabled = launcher.canChangeEngines(), .width = width })) view.manage_engine = true;
         }
         if (any) widgets.gap();
+    }
+
+    /// The way to the launch options, and the ones Play starts with, so that none is on unnoticed.
+    fn drawOptions(view: *View) void {
+        const installation = view.launcher.installation() orelse return;
+        if (installation.game.launch_options.len == 0) return;
+        if (widgets.link(strings.launch_options.title, .{ .width = c.ImGui_GetContentRegionAvail().x })) view.go = .launch_options;
+        chosen_options.draw(view.launcher);
+    }
+
+    /// The mods that the next start would go without, said before the player presses Play.
+    fn skipped(launcher: *const Launcher) ?[]const u8 {
+        return if (launcher.canPlay()) chosen_options.missingMods(launcher) else null;
     }
 
     /// Where the player is, when nothing went wrong.
