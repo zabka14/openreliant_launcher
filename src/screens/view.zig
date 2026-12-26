@@ -6,7 +6,7 @@ const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Listing = @import("../core/listing.zig").Description;
-const Option = @import("../core/options.zig").Option;
+const LaunchOption = @import("../core/launch_options.zig").Option;
 const sheets = @import("../core/sheet.zig");
 const Screen = @import("screens.zig").Screen;
 
@@ -24,7 +24,7 @@ pub const View = struct {
     /// Set to change the game's settings.
     set: ?sheets.Sheet.Wish = null,
     /// Set to change what the installation shown is started with, to a value the option takes.
-    set_option: ?struct { option: *const Option, value: Value } = null,
+    set_launch_option: ?struct { option: *const LaunchOption, value: Value } = null,
     /// Set to have the engine list something, and to stop showing it.
     list: ?*const Listing = null,
     close_listing: bool = false,

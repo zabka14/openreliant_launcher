@@ -67,7 +67,7 @@ for each game.
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
 | `src/core/sheet.zig` | What the settings are, from that file and the game's description, and what each choice of the player changes in it |
 | `src/core/field.zig` | Something the player can set, as data |
-| `src/core/options.zig` | What an installation is started with: the options, which are chosen, and how long they last |
+| `src/core/launch_options.zig` | What an installation is started with: the options, which are chosen, and how long they last |
 | `src/core/words.zig` | Splitting what the player types into arguments, or into names |
 | `src/core/listing.zig` | Asking the engine to list something, and its answer as text |
 | `src/core/mods.zig` | The mods in a game's folder: finding them, reading them, comparing an archive with its checksum file; the job that does it, and the one that reads a picture |
@@ -386,7 +386,7 @@ options can use it.
 
 ## Launch options
 
-A game's description lists its options (`src/core/options.zig`). Each is a `Field`, which the same form
+A game's description lists its options (`src/core/launch_options.zig`). Each is a `Field`, which the same form
 draws as it draws a setting, and says how long it lasts:
 
 | Heading on screen | Lasts | Where it is |

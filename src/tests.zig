@@ -55,7 +55,7 @@ test {
     _ = @import("core/library.zig");
     _ = @import("core/launch.zig");
     _ = @import("core/listing.zig");
-    _ = @import("core/options.zig");
+    _ = @import("core/launch_options.zig");
     _ = @import("core/words.zig");
     _ = @import("core/problem.zig");
     _ = @import("core/launcher.zig");
@@ -82,7 +82,7 @@ test {
     _ = @import("screens/install.zig");
     _ = @import("screens/library.zig");
     _ = @import("screens/listing.zig");
-    _ = @import("screens/options.zig");
+    _ = @import("screens/launch_options.zig");
     _ = @import("screens/mods.zig");
     _ = @import("screens/unapplied.zig");
     _ = @import("screens/screens.zig");

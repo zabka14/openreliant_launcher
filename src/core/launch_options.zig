@@ -21,8 +21,8 @@ pub const Lasts = enum {
     /// The heading of such options, which is their field's group.
     pub fn heading(lasts: Lasts) []const u8 {
         return switch (lasts) {
-            .installation => strings.options.every_start,
-            .start => strings.options.next_start,
+            .installation => strings.launch_options.every_start,
+            .start => strings.launch_options.next_start,
         };
     }
 };
@@ -129,18 +129,18 @@ const max_summary = 48;
 pub fn summary(arena: Allocator, chosen: []const Chosen, lasts: Lasts) Allocator.Error!?[]const u8 {
     var text: std.ArrayList(u8) = .empty;
     for (try only(arena, chosen, lasts)) |one| {
-        if (text.items.len > 0) try text.appendSlice(arena, strings.options.between);
+        if (text.items.len > 0) try text.appendSlice(arena, strings.launch_options.between);
         const label = one.option.field.label;
         const value = switch (one.value) {
             .toggle => |on| {
-                try text.appendSlice(arena, if (on) label else try strings.fill(arena, strings.options.off, .{ .option = label }));
+                try text.appendSlice(arena, if (on) label else try strings.fill(arena, strings.launch_options.off, .{ .option = label }));
                 continue;
             },
             .choice => |value| one.option.field.kind.choice.labelOf(value) orelse value,
             else => try Option.write(arena, one.value),
         };
-        const shown = if (value.len <= max_summary) value else try std.mem.concat(arena, u8, &.{ cut(value), strings.options.more });
-        try text.appendSlice(arena, try strings.fill(arena, strings.options.set, .{ .option = label, .value = shown }));
+        const shown = if (value.len <= max_summary) value else try std.mem.concat(arena, u8, &.{ cut(value), strings.launch_options.more });
+        try text.appendSlice(arena, try strings.fill(arena, strings.launch_options.set, .{ .option = label, .value = shown }));
     }
     return if (text.items.len > 0) text.items else null;
 }

@@ -31,7 +31,7 @@ const leftovers = @import("leftovers.zig");
 const ModList = @import("mod_list.zig").ModList;
 const library = @import("library.zig");
 const listings = @import("listing.zig");
-const launch_options = @import("options.zig");
+const launch_options = @import("launch_options.zig");
 const Pace = @import("pace.zig").Pace;
 const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
@@ -1284,7 +1284,7 @@ pub const Launcher = struct {
     }
 
     /// Sets what the installation shown is started with. Does nothing when the option doesn't take it.
-    pub fn setOption(launcher: *Launcher, option: *const launch_options.Option, value: fields.Value) Allocator.Error!void {
+    pub fn setLaunchOption(launcher: *Launcher, option: *const launch_options.Option, value: fields.Value) Allocator.Error!void {
         const installed = launcher.installation() orelse return;
         if (option.refusal(value) != null) return;
         launcher.notice = null;
@@ -3932,11 +3932,11 @@ test "the game is started with the options chosen, and those for one start are f
     const launcher = &fixture.launcher;
     try fixture.pickBoth("game");
     const id = try fixture.program.arena().dupe(u8, launcher.installation().?.id);
-    try launcher.setOption(&stand_in.quick, .{ .toggle = true });
-    try launcher.setOption(&stand_in.more, .{ .text = "C:\\My \"Mods\"\\" });
-    try launcher.setOption(&stand_in.level, .{ .text = "3" });
+    try launcher.setLaunchOption(&stand_in.quick, .{ .toggle = true });
+    try launcher.setLaunchOption(&stand_in.more, .{ .text = "C:\\My \"Mods\"\\" });
+    try launcher.setLaunchOption(&stand_in.level, .{ .text = "3" });
     // Refused, so the last one stays.
-    try launcher.setOption(&stand_in.level, .{ .text = "none" });
+    try launcher.setLaunchOption(&stand_in.level, .{ .text = "none" });
     try testing.expectEqual(null, launcher.notice);
     const folder = try fixture.path("game");
     try fixture.program.hold();
@@ -3949,7 +3949,7 @@ test "the game is started with the options chosen, and those for one start are f
     try fixture.settle();
 
     // Set again, and lost with the launcher, which keeps the others.
-    try launcher.setOption(&stand_in.level, .{ .text = "4" });
+    try launcher.setLaunchOption(&stand_in.level, .{ .text = "4" });
     try fixture.restart();
     try testing.expectEqual(2, launcher.installation().?.options.len);
     // Another installation has its own.
@@ -3959,7 +3959,7 @@ test "the game is started with the options chosen, and those for one start are f
     try launcher.select(id);
     try testing.expectEqual(2, launcher.installation().?.options.len);
     // A copy starts as its original does.
-    try launcher.setOption(&stand_in.level, .{ .text = "5" });
+    try launcher.setLaunchOption(&stand_in.level, .{ .text = "5" });
     try launcher.duplicate(fixture.program.folder);
     try fixture.settle();
     try testing.expectEqualStrings(try fixture.path("game 2"), launcher.installation().?.folder);
@@ -3971,7 +3971,7 @@ test "an option for one start stays when the game can't be started" {
     defer fixture.destroy();
     const launcher = &fixture.launcher;
     try fixture.pickBoth("game");
-    try launcher.setOption(&stand_in.level, .{ .text = "3" });
+    try launcher.setLaunchOption(&stand_in.level, .{ .text = "3" });
     try fixture.program.tmp.dir.deleteFile(testing.io, std.fs.path.basename(fixture.program.path));
     try launcher.play();
     try fixture.settle();

@@ -120,7 +120,7 @@ pub const App = struct {
             if (app.launcher.close_agreed) app.window.close_asked = true;
         }
         if (view.set) |wish| try app.launcher.setGame(wish);
-        if (view.set_option) |change| try app.launcher.setOption(change.option, change.value);
+        if (view.set_launch_option) |change| try app.launcher.setLaunchOption(change.option, change.value);
         if (view.close_listing) app.launcher.closeListing();
         if (view.list) |what| try app.launcher.startListing(what);
         if (view.play) try app.launcher.play();

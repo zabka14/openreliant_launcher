@@ -14,7 +14,7 @@ pub const Screens = struct {
     settings: @import("settings.zig").Settings = .{},
     library: @import("library.zig").Library = .{},
     mods: @import("mods.zig").Mods = .{},
-    options: @import("options.zig").Options = .{},
+    launch_options: @import("launch_options.zig").LaunchOptions = .{},
     listing: @import("listing.zig").Listing = .{},
 
     pub fn draw(screens: *Screens, screen: Screen, view: *View) void {

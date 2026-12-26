@@ -16,7 +16,7 @@ const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
 const Listing = @import("listing.zig").Description;
 const Mods = @import("mods.zig").Description;
-const options = @import("options.zig");
+const launch_options = @import("launch_options.zig");
 const SettingsFile = @import("game_settings.zig").Description;
 
 pub const Game = struct {
@@ -46,9 +46,9 @@ pub const Game = struct {
     install: *const fn (run: *installs.Run, order: Order) InspectError!installs.Outcome,
     /// What the engine is given to play the game installed in `folder` with `chosen`, which are
     /// options of the game's own that its `refuse` took.
-    arguments: *const fn (arena: Allocator, folder: []const u8, chosen: []const options.Chosen) Allocator.Error![]const []const u8,
+    arguments: *const fn (arena: Allocator, folder: []const u8, chosen: []const launch_options.Chosen) Allocator.Error![]const []const u8,
     /// What the player can start the game with. Those that last as long come together.
-    options: []const *const options.Option = &.{},
+    launch_options: []const *const launch_options.Option = &.{},
     /// What the engine can list for the player.
     listings: []const Listing = &.{},
     /// The game's settings the player can change here, for a game that keeps them in a file the

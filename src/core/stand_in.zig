@@ -10,7 +10,7 @@ const contract = @import("game.zig");
 const Game = contract.Game;
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
-const launch_options = @import("options.zig");
+const launch_options = @import("launch_options.zig");
 const Setting = @import("game_settings.zig").Setting;
 const Mods = @import("mods.zig").Description;
 
@@ -166,7 +166,7 @@ pub const game: Game = .{
     .room = room,
     .install = install,
     .arguments = arguments,
-    .options = &.{ &quick, &more, &level },
+    .launch_options = &.{ &quick, &more, &level },
     .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = list }},
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
     .mods = &mods,

@@ -3,8 +3,8 @@
 
 const std = @import("std");
 
-const Option = @import("../core/options.zig").Option;
-const valueOf = @import("../core/options.zig").valueOf;
+const Option = @import("../core/launch_options.zig").Option;
+const valueOf = @import("../core/launch_options.zig").valueOf;
 const strings = @import("../core/strings.zig");
 const form = @import("../ui/form.zig");
 const gui = @import("../ui/gui.zig");
@@ -12,7 +12,7 @@ const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const View = @import("view.zig").View;
 
-pub const Options = struct {
+pub const LaunchOptions = struct {
     form: form.Form = .{},
     /// What the player typed last and the game refuses, until they change it or leave.
     refused: ?Refused = null,
@@ -27,14 +27,14 @@ pub const Options = struct {
         }
     };
 
-    pub fn draw(screen: *Options, view: *View) void {
+    pub fn draw(screen: *LaunchOptions, view: *View) void {
         const launcher = view.launcher;
         const page: Page = .begin(.initMany(&.{ .title, .text, .content, .buttons }));
         defer page.end();
         {
             page.open(.title);
             defer page.close();
-            widgets.title(strings.options.title);
+            widgets.title(strings.launch_options.title);
         }
         {
             page.open(.text);
@@ -59,19 +59,19 @@ pub const Options = struct {
         if (view.go != null) screen.* = .{};
     }
 
-    fn drawState(screen: *const Options, view: *View) void {
+    fn drawState(screen: *const LaunchOptions, view: *View) void {
         const launcher = view.launcher;
-        const installation = launcher.installation() orelse return widgets.text(gui.fill(strings.options.no_game, .{ .game = launcher.game.name }));
+        const installation = launcher.installation() orelse return widgets.text(gui.fill(strings.launch_options.no_game, .{ .game = launcher.game.name }));
         if (screen.refused) |*refused| if (refused.option.refusal(.{ .text = refused.text() })) |reason| {
-            return widgets.problem(gui.fill(strings.options.refused, .{ .option = refused.option.field.label, .reason = reason }));
+            return widgets.problem(gui.fill(strings.launch_options.refused, .{ .option = refused.option.field.label, .reason = reason }));
         };
         if (launcher.notice) |notice| if (notice.kind == .not_kept) return widgets.problem(notice.text);
-        widgets.text(gui.fill(strings.options.about, .{ .name = installation.name }));
+        widgets.text(gui.fill(strings.launch_options.about, .{ .name = installation.name }));
     }
 
-    fn drawOptions(screen: *Options, view: *View) void {
+    fn drawOptions(screen: *LaunchOptions, view: *View) void {
         const installation = view.launcher.installation() orelse return;
-        const options = installation.game.options;
+        const options = installation.game.launch_options;
         const rows = gui.frameArena().alloc(form.Row, options.len) catch @panic("out of memory");
         for (rows, options) |*row, option| {
             row.* = .{ .field = &option.field, .value = valueOf(installation.options, option) };
@@ -96,6 +96,6 @@ pub const Options = struct {
         if (screen.refused) |refused| if (refused.option == option) {
             screen.refused = null;
         };
-        view.set_option = .{ .option = option, .value = value };
+        view.set_launch_option = .{ .option = option, .value = value };
     }
 };

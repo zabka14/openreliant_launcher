@@ -46,7 +46,7 @@ pub const Listing = struct {
             page.open(.buttons);
             defer page.close();
             if (widgets.button(strings.common.back, .{})) {
-                view.go = .options;
+                view.go = .launch_options;
                 view.close_listing = true;
             }
             if (widgets.button(strings.listing.copy, .{ .enabled = text.len > 0 })) gui.copy(text);

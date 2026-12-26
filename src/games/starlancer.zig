@@ -11,7 +11,7 @@ const Disc = @import("disc.zig").Disc;
 const readImage = @import("disc.zig").readImage;
 const Field = @import("../core/field.zig").Field;
 const installer = @import("installer.zig");
-const launch_options = @import("../core/options.zig");
+const launch_options = @import("../core/launch_options.zig");
 const Option = launch_options.Option;
 const words = @import("../core/words.zig");
 const openreliant = @import("openreliant.zig");
@@ -27,7 +27,7 @@ pub const game: Game = .{
     .room = installer.room,
     .install = installer.install,
     .arguments = arguments,
-    .options = &.{ &no_intro, &developer_mode, &others, &original, &no_mods, &mods, &mission },
+    .launch_options = &.{ &no_intro, &developer_mode, &others, &original, &no_mods, &mods, &mission },
     .listings = &.{
         .{ .label = "Controllers", .explanation = "The controllers the game sees, and the one it uses.", .arguments = listControllers },
         .{ .label = "Missions", .explanation = "The missions of the game and of the mods, and whether each loads.", .arguments = listMissions },
@@ -438,7 +438,7 @@ test "the options chosen become OpenReliant's arguments" {
         var chosen: []const launch_options.Chosen = &.{};
         for (set) |one| {
             try testing.expectEqual(null, one[0].refusal(one[1]));
-            chosen = try launch_options.with(arena, game.options, chosen, one[0], one[1]);
+            chosen = try launch_options.with(arena, game.launch_options, chosen, one[0], one[1]);
         }
         try testing.expectEqualDeep(expected, try game.arguments(arena, "here", chosen));
     }

@@ -5,7 +5,7 @@ const builtin = @import("builtin");
 
 const archives = @import("../core/archive.zig");
 const Launcher = @import("../core/launcher.zig").Launcher;
-const options = @import("../core/options.zig");
+const launch_options = @import("../core/launch_options.zig");
 const Action = @import("../core/state.zig").Action;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
@@ -220,14 +220,14 @@ pub const Home = struct {
     /// The way to the launch options, and the ones Play starts with, so that none is on unnoticed.
     fn drawOptions(view: *View) void {
         const installation = view.launcher.installation() orelse return;
-        if (installation.game.options.len == 0) return;
-        if (widgets.screenLink(strings.options.title)) view.go = .options;
-        for ([_]struct { options.Lasts, []const u8 }{
-            .{ .installation, strings.options.every_start_with },
-            .{ .start, strings.options.next_start_with },
+        if (installation.game.launch_options.len == 0) return;
+        if (widgets.screenLink(strings.launch_options.title)) view.go = .launch_options;
+        for ([_]struct { launch_options.Lasts, []const u8 }{
+            .{ .installation, strings.launch_options.every_start_with },
+            .{ .start, strings.launch_options.next_start_with },
         }) |line| {
             const lasts, const words = line;
-            const chosen = options.summary(gui.frameArena(), installation.options, lasts) catch @panic("out of memory");
+            const chosen = launch_options.summary(gui.frameArena(), installation.options, lasts) catch @panic("out of memory");
             if (chosen) |list| widgets.wrappedNote(gui.fill(words, .{ .options = list }));
         }
     }

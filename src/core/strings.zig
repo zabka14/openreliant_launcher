@@ -191,9 +191,9 @@ pub const settings = struct {
     pub const too_new = "Not in {engine} {version}: {settings}.";
 };
 
-/// The options an installation is started with: their screen, `src/screens/options.zig`, and how the
+/// The options an installation is started with: their screen, `src/screens/launch_options.zig`, and how the
 /// home screen recalls them.
-pub const options = struct {
+pub const launch_options = struct {
     pub const title = "Launch options";
     pub const about = "For {name}. The ones under \"" ++ every_start ++ "\" are saved. The others are forgotten once the game has started, or when the launcher closes.";
     pub const no_game = "Choose the folder {game} is installed in first.";

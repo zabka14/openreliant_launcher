@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const Condition = @import("condition.zig").Condition;
 const Game = @import("game.zig").Game;
-const launch_options = @import("options.zig");
+const launch_options = @import("launch_options.zig");
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
 const Settings = settings_file.Settings;
@@ -129,10 +129,10 @@ pub const Library = struct {
     fn readOptions(library: *Library, section: []const u8, game: *const Game) Allocator.Error![]const launch_options.Chosen {
         const arena = library.memory.allocator();
         var chosen: []const launch_options.Chosen = &.{};
-        for (game.options) |option| {
+        for (game.launch_options) |option| {
             if (option.lasts != .installation) continue;
             const text = library.settings.file.get(section, try optionKey(arena, option)) orelse continue;
-            chosen = try launch_options.with(arena, game.options, chosen, option, option.read(text) orelse continue);
+            chosen = try launch_options.with(arena, game.launch_options, chosen, option, option.read(text) orelse continue);
         }
         return chosen;
     }
@@ -313,7 +313,7 @@ pub const Library = struct {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         const arena = library.memory.allocator();
         const file = &library.settings.file;
-        const changed = try launch_options.with(arena, installation.game.options, installation.options, option, value);
+        const changed = try launch_options.with(arena, installation.game.launch_options, installation.options, option, value);
         if (option.lasts == .installation) {
             const section = try Settings.sectionOf(arena, section_kind, installation.id);
             const name = try optionKey(arena, option);
