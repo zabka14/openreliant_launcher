@@ -33,6 +33,8 @@ pub const Engine = struct {
     log: []const u8,
     /// The page where a player reports a problem with it.
     report: []const u8,
+    /// The page that lists the problems reported with it, where a release it doesn't know is reported.
+    issues: []const u8,
 
     pub fn supports(engine: *const Engine, version: Version) bool {
         return version.order(engine.minimum) != .lt;

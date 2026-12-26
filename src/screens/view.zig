@@ -2,6 +2,7 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const sheets = @import("../core/sheet.zig");
@@ -47,6 +48,8 @@ pub const View = struct {
     drop_disc: ?usize = null,
     /// Set to add the installed game that was given for this medium.
     add_from_disc: ?usize = null,
+    /// Set to change the option at this place in the game's install options.
+    set_option: ?struct { index: usize, value: Value } = null,
     /// Set to install the game from the discs given.
     install: bool = false,
     /// Set to add the game that the folder to install in holds already.
@@ -132,6 +135,8 @@ pub const Pick = struct {
         install_folder,
         /// The place of the medium that it is for, in the game's `media`.
         disc: usize,
+        /// The path of the option at this place in the game's install options.
+        install_option: usize,
         /// The path one of the game's settings holds.
         game_setting: *const Setting,
     };
