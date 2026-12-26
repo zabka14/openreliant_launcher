@@ -24,6 +24,9 @@ pub const Problem = union(enum) {
     game_failed: ?[]const u8,
     /// The settings can't be written.
     not_kept: anyerror,
+    /// The game's settings file, called `file`, can't be read or written.
+    game_settings_unread: struct { file: []const u8, err: anyerror },
+    game_settings_not_kept: struct { file: []const u8, err: anyerror },
     /// The folder is that of another installation.
     already_listed: []const u8,
     /// The disk that holds `folder` lacks room for a copy: both in bytes.
@@ -69,6 +72,8 @@ pub const Problem = union(enum) {
             else
                 strings.fill(arena, texts.game_failed, .{ .game = game.name }),
             .not_kept => |err| strings.fill(arena, texts.not_kept, .{ .reason = strings.reason(err) }),
+            .game_settings_unread => |what| strings.fill(arena, texts.game_settings_unread, .{ .file = what.file, .reason = strings.reason(what.err) }),
+            .game_settings_not_kept => |what| strings.fill(arena, texts.game_settings_not_kept, .{ .file = what.file, .reason = strings.reason(what.err) }),
             .already_listed => |folder| strings.fill(arena, texts.already_listed, .{ .folder = folder }),
             .no_room => |what| strings.fill(arena, texts.no_room, .{
                 .folder = what.folder,

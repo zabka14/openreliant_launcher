@@ -14,6 +14,13 @@ pub fn title(words: []const u8) void {
     label(theme.text_strong, words);
 }
 
+/// The name of a group of controls.
+pub fn heading(words: []const u8) void {
+    fonts.push(.semibold, fonts.size.body);
+    defer fonts.pop();
+    label(theme.text_strong, words);
+}
+
 /// Text that wraps at the slot's width.
 pub fn text(words: []const u8) void {
     c.ImGui_PushTextWrapPos(0);

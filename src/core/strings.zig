@@ -40,6 +40,7 @@ pub const common = struct {
     pub const save = "Save";
     pub const back = "Back";
     pub const version = "Version {version}";
+    pub const none = "None";
 };
 
 /// The home screen, `src/screens/home.zig`.
@@ -63,6 +64,14 @@ pub const home = struct {
     /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
+};
+
+/// The screen of the game's settings, `src/screens/settings.zig`.
+pub const settings = struct {
+    pub const title = "Settings";
+    pub const about = "Saved as you change them, for {game} in {folder}.";
+    pub const playing = "{game} is running, and saves its settings as it ends. Change them after that.";
+    pub const no_game = "Choose the folder {game} is installed in first.";
 };
 
 /// The screen of the installations, `src/screens/library.zig`.
@@ -97,6 +106,7 @@ pub const states = struct {
 
 /// What the player can do with an installation, on buttons.
 pub const actions = struct {
+    pub const change_settings = "Settings";
     pub const locate = "Find it";
     pub const copy = "Copy elsewhere";
     pub const download_engine = "Download {engine}";
@@ -124,6 +134,8 @@ pub const problems = struct {
     pub const game_failed_why = "{game} stopped with an error: {reason}";
     pub const not_opened = "{what} can't be opened: {reason}.";
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
+    pub const game_settings_unread = "{file} can't be read: {reason}. The settings can't be changed.";
+    pub const game_settings_not_kept = "The change wasn't saved, because {file} can't be written: {reason}.";
     pub const already_listed = "{folder} is another installation in the list. Choose the folder this one is in now, or remove it from the list.";
     pub const no_room = "The disk of {folder} doesn't have enough room: the copy needs {needed}, and {free} is free. Choose a folder on another disk.";
     pub const copy_failed = "{game} wasn't copied, because of {path}: {reason}.";

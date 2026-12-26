@@ -111,8 +111,10 @@ pub const Home = struct {
         // Without an installation, or before the launcher has looked at it, Play waits.
         const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
         for (actions, 0..) |action, index| {
+            if (action == .change_settings and launcher.game.settings == null) continue;
             const words = switch (action) {
                 .play => strings.common.play,
+                .change_settings => strings.actions.change_settings,
                 .locate => strings.actions.locate,
                 .copy => strings.actions.copy,
                 .download_engine => gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name }),
@@ -123,7 +125,7 @@ pub const Home = struct {
             const enabled = switch (action) {
                 .play => launcher.canPlay(),
                 .download_engine => launcher.canDownload(),
-                .open_folder => true,
+                .open_folder, .change_settings => true,
                 .locate, .copy, .choose_engine, .remove => launcher.canPick(),
             };
             // An incomplete installation has nothing better to offer yet than its folder.
@@ -132,6 +134,7 @@ pub const Home = struct {
             const folder = if (launcher.installation()) |installed| installed.folder else null;
             switch (action) {
                 .play => view.play = true,
+                .change_settings => view.go = .settings,
                 .locate => view.pick = .{ .what = .moved_folder, .kind = .folder, .start = if (folder) |path| std.fs.path.dirname(path) else null },
                 .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
                 .download_engine => view.download = true,

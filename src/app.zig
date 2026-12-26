@@ -55,6 +55,7 @@ pub const App = struct {
         switch (app.picking) {
             .game_folder => try app.launcher.pickFolder(path),
             .engine_file => try app.launcher.pickEngine(path),
+            .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
         }
@@ -64,7 +65,12 @@ pub const App = struct {
     pub fn frame(app: *App) Allocator.Error!void {
         var view: views.View = .{ .launcher = app.launcher, .version = app.version };
         app.screens.draw(app.screen, &view);
-        if (view.go) |screen| app.screen = screen;
+        if (view.go) |screen| {
+            // The file may have changed since the launcher read it.
+            if (screen == .settings) try app.launcher.readGameSettings();
+            app.screen = screen;
+        }
+        if (view.set) |change| try app.launcher.setGame(change.setting.*, change.value);
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
         if (view.cancel_download) app.launcher.cancelDownload();

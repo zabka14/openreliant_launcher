@@ -2,6 +2,8 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const Value = @import("../core/field.zig").Value;
+const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Screen = @import("screens.zig").Screen;
 
@@ -14,6 +16,8 @@ pub const View = struct {
     go: ?Screen = null,
     /// Set to start the game.
     play: bool = false,
+    /// Set to change one of the game's settings.
+    set: ?struct { setting: *const Setting, value: Value } = null,
     /// Set to download the engine.
     download: bool = false,
     /// Set to stop the download.
@@ -52,7 +56,7 @@ pub const Pick = struct {
     /// The folder the dialog opens on.
     start: ?[]const u8 = null,
 
-    pub const What = enum {
+    pub const What = union(enum) {
         game_folder,
         /// The engine's program, or an archive of the engine.
         engine_file,
@@ -60,6 +64,8 @@ pub const Pick = struct {
         moved_folder,
         /// The folder to copy the installation shown in.
         copy_folder,
+        /// The path one of the game's settings holds.
+        game_setting: *const Setting,
     };
 
     pub const Filter = struct {
