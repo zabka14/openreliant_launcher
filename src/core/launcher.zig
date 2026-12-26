@@ -2411,6 +2411,9 @@ pub const Launcher = struct {
         try launcher.completion.discs.update(launcher.usableOf(launcher.completingEngine()));
         try launcher.goOnResuming();
         if (launcher.playing) |playing| {
+            // Its last event says that the game doesn't run any more, so nothing may say that it does once
+            // the window is told. The job is over in a moment.
+            var ended_now = false;
             while (playing.next()) |event| switch (event) {
                 .started => {
                     launcher.turn = .started;
@@ -2421,12 +2424,16 @@ pub const Launcher = struct {
                     break;
                 },
                 .ended => |ended| {
+                    ended_now = true;
                     launcher.turn = .ended;
                     if (!ended.success()) try launcher.gameFailed(ended);
                 },
-                .unstartable => |err| try launcher.report(.{ .game_unstartable = .{ .program = launcher.engine().?.program, .err = err } }),
+                .unstartable => |err| {
+                    ended_now = true;
+                    try launcher.report(.{ .game_unstartable = .{ .program = launcher.engine().?.program, .err = err } });
+                },
             };
-            if (playing.isOver()) {
+            if (ended_now or playing.isOver()) {
                 playing.destroy();
                 launcher.playing = null;
                 try launcher.readGameSettings();
