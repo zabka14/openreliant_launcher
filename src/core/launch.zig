@@ -1,14 +1,17 @@
 //! Starting the game, and learning how it ended.
 
 const std = @import("std");
-const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const crash = @import("crash.zig");
+const held = @import("held.zig");
 const Job = @import("job.zig").Job;
 const process = @import("process.zig");
 const stand_in = @import("stand_in.zig");
 
 pub const Event = union(enum) {
+    /// The game's program runs.
+    started,
     ended: Ended,
     unstartable: anyerror,
 };
@@ -18,6 +21,8 @@ pub const Ended = struct {
     /// The end of what the engine wrote to its standard error, which says why it stopped. Its own
     /// log doesn't always.
     errors: []const u8,
+    /// The file to read about a bad end: the one set aside (`crash.keep`), or the engine's own log.
+    log: ?[]const u8 = null,
 
     pub fn success(ended: Ended) bool {
         return ended.term.success();
@@ -33,6 +38,10 @@ pub const Command = struct {
     /// The file that takes the engine's standard error, written afresh each time. Null keeps none.
     /// A file and not a pipe, so that the game can go on writing when the launcher closes.
     errors: ?[]const u8,
+    /// A file that the game holds while it runs (`held.zig`), so that a launcher opened later knows.
+    held: ?struct { folder: []const u8, name: []const u8 } = null,
+    /// What to keep when the game ends badly.
+    crash: ?crash.Source = null,
 };
 
 /// How much of the engine's standard error comes with `Ended`.
@@ -45,19 +54,45 @@ pub fn run(job: *Launch, command: Command) Io.Cancelable!void {
     // The game matters more than its messages: without the file it starts all the same.
     const file: ?Io.File = if (command.errors) |path| try openErrors(io, path) else null;
     defer if (file) |opened| opened.close(io);
-    var child = process.start(io, command.argv, .{
+    const mark: ?Io.File = if (command.held) |place| try hold(io, place.folder, place.name) else null;
+    const started: Io.Timestamp = .now(io, .real);
+    const spawned = process.start(io, command.argv, .{
         .stderr = if (file) |opened| .{ .file = opened } else .ignore,
-    }) catch |err| switch (err) {
+        .held = if (mark) |*opened| opened[0..1] else &.{},
+    });
+    // From here on only the game holds it.
+    if (mark) |opened| opened.close(io);
+    var child = spawned catch |err| switch (err) {
         error.Canceled => |canceled| return canceled,
         else => return job.send(.{ .unstartable = err }),
     };
+    try job.send(.started);
     // Cancelled as the launcher closes, it leaves the game to the player.
     const term: std.process.Child.Term = child.wait(io) catch |err| switch (err) {
         error.Canceled => |canceled| return canceled,
         else => .{ .unknown = 0 },
     };
-    const errors = if (file) |opened| readEnd(job.arena(), io, opened) catch "" else "";
-    try job.send(.{ .ended = .{ .term = term, .errors = errors } });
+    const errors = if (file) |opened| crash.readEnd(job.arena(), io, opened, errors_kept) catch "" else "";
+    var ended: Ended = .{ .term = term, .errors = errors };
+    if (!ended.success()) if (command.crash) |source| {
+        ended.log = crash.keep(job.arena(), io, source, .{
+            .started = started,
+            .ended = .now(io, .real),
+            .term = term,
+            .errors = errors,
+        }) catch |err| switch (err) {
+            error.Canceled => |canceled| return canceled,
+            error.OutOfMemory => null,
+        };
+    };
+    try job.send(.{ .ended = ended });
+}
+
+/// Without the file the game starts all the same, and a launcher opened later doesn't know it runs.
+fn hold(io: Io, path: []const u8, name: []const u8) Io.Cancelable!?Io.File {
+    const folder = Io.Dir.cwd().createDirPathOpen(io, path, .{}) catch |err| return if (err == error.Canceled) error.Canceled else null;
+    defer folder.close(io);
+    return held.take(io, folder, name) catch |err| if (err == error.Canceled) error.Canceled else null;
 }
 
 fn openErrors(io: Io, path: []const u8) Io.Cancelable!?Io.File {
@@ -69,18 +104,12 @@ fn openErrors(io: Io, path: []const u8) Io.Cancelable!?Io.File {
     };
 }
 
-fn readEnd(arena: Allocator, io: Io, file: Io.File) ![]const u8 {
-    const length = try file.length(io);
-    const buffer = try arena.alloc(u8, @intCast(@min(length, errors_kept)));
-    return buffer[0..try file.readPositionalAll(io, buffer, length - buffer.len)];
-}
-
 const testing = std.testing;
 
-/// Waits for the event a launch ends with.
+/// Waits for the event a launch ends with, past the one it starts with.
 fn waitEvent(job: *Launch) !Event {
     for (0..2000) |_| {
-        if (job.next()) |event| return event;
+        if (job.next()) |event| if (event != .started) return event;
         try testing.io.sleep(.fromMilliseconds(5), .awake);
     }
     return error.TestTimedOut;
@@ -97,6 +126,7 @@ test "the game runs until it ends, and says how it ended" {
     defer job.destroy();
     try job.start(run, .{Command{ .argv = &.{ engine.path, "--play", "the folder" }, .errors = errors }});
     try testing.expectEqualStrings("--play\nthe folder\n", try engine.arguments());
+    try testing.expectEqual(Event.started, job.next().?);
     try testing.expectEqual(null, job.next());
     try testing.expect(!job.isOver());
 

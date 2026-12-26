@@ -42,6 +42,14 @@ pub const Home = struct {
             page.open(.buttons);
             defer page.close();
             if (widgets.button(strings.common.play, .{ .kind = .main, .enabled = launcher.canPlay() })) view.play = true;
+            if (launcher.notice) |notice| {
+                if (notice.log) |path| if (widgets.button(strings.home.open_log, .{})) {
+                    view.open = .{ .file = path };
+                };
+                if (notice.report) |address| if (widgets.button(strings.home.report, .{})) {
+                    view.open = .{ .page = address };
+                };
+            }
         }
     }
 
@@ -79,7 +87,7 @@ pub const Home = struct {
     fn state(launcher: *const Launcher) []const u8 {
         const game = launcher.game.name;
         const engine = launcher.game.engine.name;
-        if (launcher.playing != null) return gui.fill(strings.home.playing, .{ .game = game });
+        if (launcher.gameRuns()) return gui.fill(strings.home.playing, .{ .game = game });
         if (launcher.checking != null) return strings.home.checking;
         if (launcher.installation() == null) return gui.fill(strings.home.no_game, .{ .game = game });
         if (launcher.engine() == null) return gui.fill(strings.home.no_engine, .{ .engine = engine, .game = game });

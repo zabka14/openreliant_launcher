@@ -87,6 +87,8 @@ pub const engine: Engine = .{
     .name = "Stand-in Engine",
     .program = "engine",
     .minimum = std.SemanticVersion.parse("1.1.0-rc.3") catch unreachable,
+    .log = "engine.log",
+    .report = "https://example.com/report",
 };
 
 /// A game made of one file, `game.dat`.

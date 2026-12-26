@@ -6,6 +6,7 @@ const std = @import("std");
 const App = @import("app.zig").App;
 const cli = @import("cli.zig");
 const DataFolder = @import("core/data_folder.zig").DataFolder;
+const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
 const Settings = @import("core/settings.zig").Settings;
 const strings = @import("core/strings.zig");
@@ -23,6 +24,9 @@ const version: []const u8 = @import("build_options").version;
 /// The frames drawn before a picture is taken, which ImGui needs to settle its layout.
 const frames_before_picture = 3;
 
+/// How long a launcher waits for the one that already runs to show its window.
+const patience: std.Io.Duration = .fromSeconds(5);
+
 pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const arena = init.arena.allocator();
@@ -38,14 +42,33 @@ pub fn main(init: std.process.Init) !u8 {
         .help => return print(io, usage),
     };
 
+    // A full path, since other programs are given files of the folder.
     const folder: ?DataFolder = if (options.data_dir) |path|
-        .{ .path = path }
+        .{ .path = try std.fs.path.resolve(arena, &.{ try std.process.currentPathAlloc(io, arena), path }) }
     else if (options.screenshot != null)
         null
     else if (try user_folder.find(arena)) |path|
         .{ .path = path }
     else
         null;
+    // A picture is taken beside a launcher that runs.
+    var instance: ?Instance = if (options.screenshot != null) null else if (folder) |place| enter: {
+        window_file.letOthersInFront();
+        const entered = Instance.enter(io, place.path, patience) catch |err| {
+            // Better two launchers than none.
+            std.log.warn("can't tell whether another launcher runs: {t}", .{err});
+            break :enter null;
+        };
+        switch (entered) {
+            .alone => |alone| break :enter alone,
+            .called => return 0,
+            .silent => {
+                std.log.err("another launcher runs, and doesn't answer", .{});
+                return 1;
+            },
+        }
+    } else null;
+    defer if (instance) |*own| own.leave();
     var settings: Settings = try .load(init.gpa, io, folder);
     defer settings.deinit();
     if (settings.unread) |err| std.log.warn("can't read the settings: {t}", .{err});
@@ -65,6 +88,7 @@ pub fn main(init: std.process.Init) !u8 {
     var app: App = .{
         .launcher = &launcher,
         .window = &window,
+        .instance = if (instance) |*own| own else null,
         .version = version,
         .dialog = .init(init.gpa),
         .screen = options.screen,

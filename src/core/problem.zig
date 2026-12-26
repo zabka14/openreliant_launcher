@@ -18,10 +18,12 @@ pub const Problem = union(enum) {
     engine_too_old: engines.Version,
     engine_unstartable: struct { program: []const u8, err: anyerror },
     game_unstartable: struct { program: []const u8, err: anyerror },
-    /// The game ended with an error.
-    game_failed,
+    /// The game ended with an error, for this reason in the engine's words when it gave one.
+    game_failed: ?[]const u8,
     /// The settings can't be written.
     not_kept: anyerror,
+    /// The system opened no program for this file or page, for this reason of its own.
+    not_opened: struct { what: []const u8, why: []const u8 },
     /// The system's dialog didn't open, for this reason of its own.
     no_dialog: []const u8,
     no_thread: anyerror,
@@ -42,8 +44,12 @@ pub const Problem = union(enum) {
             }),
             .engine_unstartable => |what| strings.fill(arena, texts.engine_unstartable, .{ .file = std.fs.path.basename(what.program), .reason = strings.reason(what.err) }),
             .game_unstartable => |what| strings.fill(arena, texts.game_unstartable, .{ .game = game.name, .file = what.program, .engine = engine.name, .reason = strings.reason(what.err) }),
-            .game_failed => strings.fill(arena, texts.game_failed, .{ .game = game.name }),
+            .game_failed => |why| if (why) |given|
+                strings.fill(arena, texts.game_failed_why, .{ .game = game.name, .reason = given })
+            else
+                strings.fill(arena, texts.game_failed, .{ .game = game.name }),
             .not_kept => |err| strings.fill(arena, texts.not_kept, .{ .reason = strings.reason(err) }),
+            .not_opened => |what| strings.fill(arena, texts.not_opened, .{ .what = what.what, .reason = what.why }),
             .no_dialog => |why| strings.fill(arena, texts.no_dialog, .{ .reason = why }),
             .no_thread => |err| strings.fill(arena, texts.no_thread, .{ .reason = strings.reason(err) }),
         };

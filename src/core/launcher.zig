@@ -10,8 +10,12 @@ const engines = @import("engines.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
 const jobs = @import("job.zig");
+const crash = @import("crash.zig");
+const Entry = @import("data_folder.zig").Entry;
+const held = @import("held.zig");
 const launch = @import("launch.zig");
 const library = @import("library.zig");
+const Pace = @import("pace.zig").Pace;
 const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
 const stand_in = @import("stand_in.zig");
@@ -37,7 +41,11 @@ pub const Launcher = struct {
     engines: engines.Engines,
     library: library.Library,
     checking: ?struct { job: *Check, path: []const u8 } = null,
+    /// The game that Play started. `gameRuns` says whether one runs.
     playing: ?*launch.Launch = null,
+    /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
+    left_running: ?Pace = null,
+    turn: ?Turn = null,
     notice: ?Notice = null,
     notice_memory: std.heap.ArenaAllocator,
 
@@ -45,7 +53,13 @@ pub const Launcher = struct {
     pub const Notice = struct {
         kind: std.meta.Tag(Problem),
         text: []const u8,
+        /// When the game stopped with an error: the file to read about it, and the page to report it.
+        log: ?[]const u8 = null,
+        report: ?[]const u8 = null,
     };
+
+    /// What the game just did, for the window to step aside and come back.
+    pub const Turn = enum { started, ended };
 
     /// `settings` and `games` must outlive the launcher. `wake` is called from other threads when
     /// there is something for `update`.
@@ -53,6 +67,7 @@ pub const Launcher = struct {
         var known: engines.Engines = try .load(gpa, settings, games);
         errdefer known.deinit();
         const installations: library.Library = try .load(gpa, settings, games);
+        const left_running = if (settings.folder) |data| isGameHeld(io, data.path) else false;
         return .{
             .gpa = gpa,
             .io = io,
@@ -61,6 +76,7 @@ pub const Launcher = struct {
             .game = if (installations.current()) |shown| shown.game else games[0],
             .engines = known,
             .library = installations,
+            .left_running = if (left_running) .{} else null,
             .notice_memory = .init(gpa),
         };
     }
@@ -87,9 +103,28 @@ pub const Launcher = struct {
         return launcher.engines.find(own orelse launcher.engines.chosen orelse return null);
     }
 
+    /// Whether the game runs, or is being started: the one place that knows. While it does, nothing
+    /// may change its engine or write its files, since it writes some of them itself as it ends.
+    pub fn gameRuns(launcher: *const Launcher) bool {
+        return launcher.playing != null or launcher.left_running != null;
+    }
+
+    /// What the game did since the last call.
+    pub fn takeTurn(launcher: *Launcher) ?Turn {
+        defer launcher.turn = null;
+        return launcher.turn;
+    }
+
+    /// Whether the game holds its file in the data folder `path`.
+    fn isGameHeld(io: Io, path: []const u8) bool {
+        const folder = Io.Dir.cwd().openDir(io, path, .{}) catch return false;
+        defer folder.close(io);
+        return held.isHeld(io, folder, Entry.running.name());
+    }
+
     /// Whether the player can pick a folder or an engine.
     pub fn canPick(launcher: *const Launcher) bool {
-        return launcher.checking == null and launcher.playing == null;
+        return launcher.checking == null and !launcher.gameRuns();
     }
 
     pub fn canPlay(launcher: *const Launcher) bool {
@@ -143,15 +178,24 @@ pub const Launcher = struct {
         const job: *launch.Launch = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
         const arena = job.arena();
-        const program = try arena.dupe(u8, launcher.engine().?.program);
+        const chosen = launcher.engine().?;
+        const program = try arena.dupe(u8, chosen.program);
         const folder = try arena.dupe(u8, installed.folder);
-        const command: launch.Command = .{
+        var command: launch.Command = .{
             .argv = try std.mem.concat(arena, []const u8, &.{ &.{program}, try installed.game.arguments(arena, folder) }),
-            .errors = if (launcher.settings.folder) |data|
-                try std.fs.path.join(arena, &.{ try data.join(arena, .logs), errors_name })
-            else
-                null,
+            .errors = null,
         };
+        if (launcher.settings.folder) |data| {
+            const logs = try data.join(arena, .logs);
+            command.errors = try std.fs.path.join(arena, &.{ logs, errors_name });
+            command.held = .{ .folder = data.path, .name = Entry.running.name() };
+            command.crash = .{
+                .folder = logs,
+                .log = try std.fs.path.join(arena, &.{ folder, chosen.engine.log }),
+                .game = installed.game.name,
+                .engine = try std.fmt.allocPrint(arena, "{s} {f}", .{ chosen.engine.name, chosen.version }),
+            };
+        }
         job.start(launch.run, .{command}) catch |err| {
             try launcher.report(.{ .no_thread = err });
             return job.destroy();
@@ -175,8 +219,12 @@ pub const Launcher = struct {
             }
         }
         if (launcher.playing) |playing| {
-            if (playing.next()) |event| switch (event) {
-                .ended => |ended| if (!ended.success()) try launcher.report(.game_failed),
+            while (playing.next()) |event| switch (event) {
+                .started => launcher.turn = .started,
+                .ended => |ended| {
+                    launcher.turn = .ended;
+                    if (!ended.success()) try launcher.gameFailed(ended);
+                },
                 .unstartable => |err| try launcher.report(.{ .game_unstartable = .{ .program = launcher.engine().?.program, .err = err } }),
             };
             if (playing.isOver()) {
@@ -184,6 +232,18 @@ pub const Launcher = struct {
                 launcher.playing = null;
             }
         }
+        if (launcher.left_running) |*pace| if (pace.due(launcher.io) and !isGameHeld(launcher.io, launcher.settings.folder.?.path)) {
+            launcher.left_running = null;
+            launcher.turn = .ended;
+        };
+    }
+
+    fn gameFailed(launcher: *Launcher, ended: launch.Ended) Allocator.Error!void {
+        const engine_of_game = launcher.game.engine;
+        try launcher.report(.{ .game_failed = crash.reason(ended.errors, engine_of_game.program) });
+        const notice = &launcher.notice.?;
+        notice.report = engine_of_game.report;
+        if (ended.log) |log| notice.log = try launcher.notice_memory.allocator().dupe(u8, log);
     }
 
     fn tookFolder(launcher: *Launcher, path: []const u8, inspection: contract.Inspection) Allocator.Error!void {
@@ -281,6 +341,26 @@ const Fixture = struct {
         const file = try std.fs.path.join(fixture.program.arena(), &.{ folder, "game.dat" });
         try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = file, .data = "" });
         return folder;
+    }
+
+    /// Picks a new folder that holds the game, and the stand-in.
+    fn pickBoth(fixture: *Fixture, name: []const u8) !void {
+        try fixture.launcher.pickFolder(try fixture.makeGame(name));
+        try fixture.settle();
+        try fixture.launcher.pickEngine(fixture.program.path);
+        try fixture.settle();
+        // Left by the question for its version.
+        try fixture.program.tmp.dir.deleteFile(testing.io, "arguments.txt");
+    }
+
+    /// Lets the frames pass until the game does something.
+    fn waitTurn(fixture: *Fixture) !Launcher.Turn {
+        for (0..2000) |_| {
+            try fixture.launcher.update();
+            if (fixture.launcher.takeTurn()) |turn| return turn;
+            try testing.io.sleep(.fromMilliseconds(5), .awake);
+        }
+        return error.TestTimedOut;
     }
 
     /// Lets the frames pass until nothing runs.
@@ -401,6 +481,71 @@ test "Play starts the engine with the game's folder, once at a time" {
     try fixture.expectNotice(.game_failed);
     const errors = try fixture.program.tmp.dir.readFileAlloc(testing.io, "data/logs/game-errors.txt", fixture.program.arena(), .unlimited);
     try testing.expectEqualStrings("error: Broken\n", errors);
+}
+
+test "a bad end is explained, with its log set aside and where to report it" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "game/engine.log", .data = "info: first run\n" });
+    try fixture.program.reply("play", .{ .stderr = "error: Broken\n", .exit = 1 });
+    try launcher.play();
+    try fixture.settle();
+    const notice = launcher.notice.?;
+    try testing.expectEqualStrings("Stand-in Game stopped with an error: Broken", notice.text);
+    try testing.expectEqualStrings(stand_in.engine.report, notice.report.?);
+    // The next run writes over the game's log, and not over the one set aside.
+    const log = try fixture.program.arena().dupe(u8, notice.log.?);
+    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "game/engine.log", .data = "info: second run\n" });
+    try fixture.program.reply("play", .{});
+    try launcher.play();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    const kept = try Io.Dir.cwd().readFileAlloc(testing.io, log, fixture.program.arena(), .unlimited);
+    try testing.expect(std.mem.find(u8, kept, "Stand-in Engine 1.1.0-rc.9\n") != null);
+    try testing.expect(std.mem.find(u8, kept, "error: Broken\n") != null);
+    try testing.expect(std.mem.find(u8, kept, "info: first run\n") != null);
+}
+
+test "the window is told when the game starts and when it ends" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try fixture.program.hold();
+    try launcher.play();
+    try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
+    try testing.expectEqual(null, launcher.takeTurn());
+    try fixture.program.release();
+    try testing.expectEqual(Launcher.Turn.ended, try fixture.waitTurn());
+}
+
+test "a launcher opened again knows that the game still runs, until it ends" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try fixture.program.hold();
+    try launcher.play();
+    try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
+    fixture.close();
+    try fixture.open();
+    try testing.expect(launcher.gameRuns());
+    try testing.expect(!launcher.canPlay());
+    try testing.expect(!launcher.canPick());
+    try launcher.update();
+    try testing.expect(launcher.gameRuns());
+    // The window that was just opened stays.
+    try testing.expectEqual(null, launcher.takeTurn());
+
+    try fixture.program.release();
+    try testing.expectEqual(Launcher.Turn.ended, try fixture.waitTurn());
+    try testing.expect(launcher.canPlay());
+    try testing.expectEqual(null, launcher.notice);
+    fixture.close();
+    try fixture.open();
+    try testing.expect(!launcher.gameRuns());
 }
 
 test "choices that can't be saved hold until the launcher closes, and the player is told" {

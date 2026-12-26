@@ -16,6 +16,15 @@ pub const View = struct {
     play: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
+    /// Set, when the player clicked for it alone, to open something outside the launcher.
+    open: ?Open = null,
+};
+
+pub const Open = union(enum) {
+    /// A text file, by its path.
+    file: []const u8,
+    /// A web page, in the browser.
+    page: []const u8,
 };
 
 /// A folder or a file to ask the player for, with the system's dialog.
