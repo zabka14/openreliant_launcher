@@ -8,10 +8,9 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Term = std.process.Child.Term;
 
+const kept = @import("kept.zig");
+const Moment = kept.Moment;
 const strings = @import("strings.zig");
-
-/// How many files are kept. The oldest goes when there is one more.
-pub const most_kept = 10;
 
 /// How much of the engine's log is kept: its end, when it is longer.
 const longest_log = 8 * 1024 * 1024;
@@ -70,14 +69,7 @@ pub fn readEnd(arena: Allocator, io: Io, file: Io.File, longest: usize) ![]const
     return buffer[0..try file.readPositionalAll(io, buffer, length - buffer.len)];
 }
 
-const prefix = "crash-";
-const extension = ".txt";
-
 fn write(arena: Allocator, io: Io, source: Source, end: End, log: ?[]const u8) ![]const u8 {
-    var folder = try Io.Dir.cwd().createDirPathOpen(io, source.folder, .{ .open_options = .{ .iterate = true } });
-    defer folder.close(io);
-    try removeOldest(arena, io, folder);
-
     var text: std.ArrayList(u8) = .empty;
     try text.appendSlice(arena, try strings.fill(arena, strings.crash.heading, .{
         .game = source.game,
@@ -90,19 +82,11 @@ fn write(arena: Allocator, io: Io, source: Source, end: End, log: ?[]const u8) !
     if (end.errors.len > 0) try text.appendSlice(arena, try part(arena, strings.crash.errors, end.errors));
     if (log) |lines| try text.appendSlice(arena, try part(arena, std.fs.path.basename(source.log), lines));
 
-    // Two in the same second get different names, a second apart.
-    var moment = end.ended;
-    const name, const file = while (true) : (moment = moment.addDuration(.fromSeconds(1))) {
-        const name = try Moment.of(moment).fileName(arena);
-        break .{ name, folder.createFile(io, name, .{ .exclusive = true }) catch |err| switch (err) {
-            error.PathAlreadyExists => continue,
-            else => |other| return other,
-        } };
-    };
-    errdefer folder.deleteFile(io, name) catch {};
-    defer file.close(io);
-    try file.writeStreamingAll(io, text.items);
-    return std.fs.path.join(arena, &.{ source.folder, name });
+    const made = try kept.create(arena, io, source.folder, "crash", end.ended);
+    errdefer made.discard(io);
+    try made.file.writeStreamingAll(io, text.items);
+    made.file.close(io);
+    return made.path;
 }
 
 fn part(arena: Allocator, name: []const u8, lines: []const u8) Allocator.Error![]const u8 {
@@ -119,69 +103,6 @@ fn how(arena: Allocator, term: Term) Allocator.Error![]const u8 {
         .unknown => strings.crash.unknown,
     };
 }
-
-/// Makes room for one more file. Their names are in the order of their times.
-fn removeOldest(arena: Allocator, io: Io, folder: Io.Dir) !void {
-    var names: std.ArrayList([]const u8) = .empty;
-    var entries = folder.iterate();
-    while (try entries.next(io)) |entry| {
-        if (entry.kind == .file and isKept(entry.name)) try names.append(arena, try arena.dupe(u8, entry.name));
-    }
-    if (names.items.len < most_kept) return;
-    std.mem.sort([]const u8, names.items, {}, isBefore);
-    for (names.items[0 .. names.items.len - most_kept + 1]) |name| folder.deleteFile(io, name) catch |err| switch (err) {
-        error.Canceled => |canceled| return canceled,
-        // It may be open in another program, and goes the next time.
-        else => {},
-    };
-}
-
-fn isBefore(_: void, a: []const u8, b: []const u8) bool {
-    return std.mem.lessThan(u8, a, b);
-}
-
-/// Whether `name` is one that `Moment.fileName` makes. Other files of the folder are left alone.
-fn isKept(name: []const u8) bool {
-    const shape = prefix ++ "0000-00-00-000000" ++ extension;
-    if (name.len != shape.len) return false;
-    for (name, shape) |character, expected| {
-        if (if (expected == '0') !std.ascii.isDigit(character) else character != expected) return false;
-    }
-    return true;
-}
-
-/// A time of the system's clock, in UTC.
-const Moment = struct {
-    year: u16,
-    month: u8,
-    day: u8,
-    hour: u8,
-    minute: u8,
-    second: u8,
-
-    fn of(timestamp: Io.Timestamp) Moment {
-        const seconds: std.time.epoch.EpochSeconds = .{ .secs = @intCast(@max(0, timestamp.toSeconds())) };
-        const day = seconds.getEpochDay().calculateYearDay();
-        const month = day.calculateMonthDay();
-        const time = seconds.getDaySeconds();
-        return .{
-            .year = day.year,
-            .month = month.month.numeric(),
-            .day = month.day_index + 1,
-            .hour = time.getHoursIntoDay(),
-            .minute = time.getMinutesIntoHour(),
-            .second = time.getSecondsIntoMinute(),
-        };
-    }
-
-    fn words(moment: Moment, arena: Allocator) Allocator.Error![]const u8 {
-        return std.fmt.allocPrint(arena, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2} UTC", .{ moment.year, moment.month, moment.day, moment.hour, moment.minute, moment.second });
-    }
-
-    fn fileName(moment: Moment, arena: Allocator) Allocator.Error![]const u8 {
-        return std.fmt.allocPrint(arena, prefix ++ "{d:0>4}-{d:0>2}-{d:0>2}-{d:0>2}{d:0>2}{d:0>2}" ++ extension, .{ moment.year, moment.month, moment.day, moment.hour, moment.minute, moment.second });
-    }
-};
 
 /// The line of `errors` that says why the engine `program` stopped, without its beginning, or null
 /// when no line does. The last such line is the one: what comes after it, such as a trace, doesn't
@@ -262,7 +183,7 @@ test "the oldest go once there are too many, and other files stay" {
     // The first two in the same second.
     const first = (try fixture.keepOne(test_end)).?;
     const second = (try fixture.keepOne(test_end)).?;
-    for (0..most_kept) |index| {
+    for (0..kept.most) |index| {
         var end = test_end;
         end.ended = test_time.addDuration(.fromSeconds(@intCast(60 + index)));
         _ = try fixture.keepOne(end);
@@ -275,7 +196,7 @@ test "the oldest go once there are too many, and other files stay" {
     var count: usize = 0;
     var entries = logs.iterate();
     while (try entries.next(testing.io)) |_| count += 1;
-    try testing.expectEqual(most_kept + 2, count);
+    try testing.expectEqual(kept.most + 2, count);
     try logs.access(testing.io, "crash-mine.txt", .{});
 }
 

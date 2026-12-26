@@ -117,8 +117,8 @@ pub const Library = struct {
         }
         if (screen.confirming) {
             // What is asked about may have changed since.
-            const answer = if (launcher.canPick() and installation.isDeletable()) confirm.draw(installation) orelse return else .cancel;
-            if (answer == .delete) view.delete = true;
+            const answer = if (launcher.canPick() and installation.isDeletable()) confirm.deletion(installation) orelse return else .cancel;
+            if (answer == .confirm) view.delete = true;
             screen.confirming = false;
             return;
         }

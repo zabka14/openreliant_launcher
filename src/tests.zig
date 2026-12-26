@@ -35,6 +35,12 @@ test {
     _ = @import("core/instance.zig");
     _ = @import("core/pace.zig");
     _ = @import("core/job.zig");
+    _ = @import("core/kept.zig");
+    _ = @import("core/flow.zig");
+    _ = @import("core/install.zig");
+    _ = @import("core/destination.zig");
+    _ = @import("games/installer.zig");
+    _ = @import("screens/installing.zig");
     _ = @import("core/settings.zig");
     _ = @import("core/library.zig");
     _ = @import("core/launch.zig");

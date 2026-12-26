@@ -45,7 +45,7 @@ pub const common = struct {
 
 /// The home screen, `src/screens/home.zig`.
 pub const home = struct {
-    pub const no_game = "Choose the folder {game} is installed in.";
+    pub const no_game = "Install {game} from its discs, or choose the folder it is installed in.";
     pub const checking = "Checking...";
     pub const importing = "Checking and unpacking {file}...";
     pub const playing = "{game} is running.";
@@ -62,6 +62,7 @@ pub const home = struct {
     pub const stopping = "Stopping the copy...";
     pub const deleting = "Deleting {folder}.";
     pub const progress = "{done} of {total}";
+    pub const show_install = "Show install";
     /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
@@ -75,6 +76,15 @@ pub const install = struct {
     pub const from_discs = "Install from discs";
     pub const images = "Disc images";
     pub const none = "None yet";
+    pub const start = "Install";
+    pub const getting = "You can install as soon as the download is over.";
+
+    pub const destination = "Install in";
+    pub const unfinished = "An install of {game} here didn't finish. It starts again, over what is there.";
+    pub const filled = "This folder holds other files, and {game} would go among them. An empty folder is better.";
+    pub const holds_game = "This folder holds {game} already. Add it as an installed game, or choose another folder.";
+    pub const unwritable = "This folder can't be written to: {reason}. Choose another one.";
+    pub const no_room = "The disk doesn't have enough room: {game} needs {needed}, and {free} is free. Choose a folder on another disk.";
 
     pub const looking = "Reading the disc...";
     pub const known = "{medium}, {release}";
@@ -91,6 +101,36 @@ pub const install = struct {
     pub const no_data = "This file only describes the disc, and the data file it needs isn't beside it: {file}. Put it there, or choose the disc image itself.";
     pub const other_disc = "This isn't a {game} disc. Choose another image.";
     pub const damaged = "This disc image is damaged or incomplete: {reason}. Copy it or make it again.";
+};
+
+/// The screen of the install that runs, `src/screens/installing.zig`.
+pub const installing = struct {
+    pub const running = "Installing {game} in {folder}. You can use the launcher meanwhile.";
+    pub const waiting = "The install needs {medium} to go on.";
+    pub const done = "{game} is installed in {folder}.";
+    pub const without = "{medium} isn't installed. The game works without it, but lacks what is on it.";
+    pub const said = "{engine} said: {text}";
+    pub const canceled = "The install was stopped, so {game} can't be played yet.";
+    pub const runs = "In progress";
+    pub const over = "Done";
+    pub const stopped = "Stopped here";
+    pub const file = "{step}: {file}";
+    pub const progress = "{step}: {done} of {total}";
+    pub const again = "Try again";
+    pub const show_log = "Show log";
+    pub const show_steps = "Show steps";
+};
+
+/// The question before the launcher closes, in `src/screens/confirm.zig`.
+pub const closing = struct {
+    pub const title = "Close the launcher?";
+    pub const install = "{game} is being installed. Closing stops the install, and the game can't be played until it is installed again.";
+    pub const copy = "{game} is being copied. Closing stops the copy, and removes what was copied.";
+    pub const delete = "The files of {game} are being deleted. Closing stops that halfway: the files already deleted are gone, and the game can't be played.";
+    pub const archive = "{engine} is being added. Closing stops that, and the archive has to be chosen again.";
+    pub const download = "{engine} is being downloaded. Closing stops the download, which starts again from the beginning the next time.";
+    pub const stay = "Keep it open";
+    pub const close = "Close";
 };
 
 /// The screen of the game's settings, `src/screens/settings.zig`.
@@ -166,6 +206,7 @@ pub const problems = struct {
     pub const game_unstartable = "{game} didn't start, because {file} can't be run: {reason}. Choose {engine} again.";
     pub const game_failed = "{game} stopped with an error.";
     pub const game_failed_why = "{game} stopped with an error: {reason}";
+    pub const install_unkept = "Nothing was installed, because the launcher can't save its list of installations: {reason}.";
     pub const not_opened = "{what} can't be opened: {reason}.";
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
     pub const game_settings_unread = "{file} can't be read: {reason}. The settings can't be changed.";
@@ -221,12 +262,49 @@ pub const crash = struct {
     pub const unknown = "in a way the system didn't tell";
 };
 
+/// Why an install stopped, and what the player can do (`src/core/install.zig`). What the installer said
+/// of it stands beside these.
+pub const install_problems = struct {
+    pub const gone = "{path} isn't there any more. Choose the disc again.";
+    pub const not_image = "{path} isn't a disc image. Choose the disc again.";
+    pub const other_disc = "{path} isn't a {game} disc. Choose the disc again.";
+    pub const twice = "{medium} was given twice. Choose an image of each disc.";
+    pub const needs = "{game} isn't in this folder yet, so {medium} is needed to install it.";
+    pub const unknown_release = "{engine} doesn't know this release, so it can't be installed.";
+    pub const a_disc = "A disc";
+    pub const damaged = "{medium} can't be read. Its image is damaged or incomplete. Copy it or make it again.";
+    pub const damaged_after = "{medium} can't be read to its end: the install stopped after {file}. Its image is damaged or incomplete. Copy it or make it again.";
+    pub const lacks = "{medium} doesn't have {file}, which the game needs. Choose another image of it.";
+    pub const unwritable = "The folder can't be written, so {game} isn't installed: {reason}. Choose another folder.";
+    pub const busy = "Another program uses a disc image or the game's folder. Close it and try again.";
+    pub const full = "The disk is full. Make room on it, or choose a folder on another disk.";
+    pub const unstartable = "{engine}'s installer can't be run: {reason}.";
+    pub const other = "{engine}'s installer stopped. The log may say why.";
+};
+
+/// The file that keeps the log of an install (`src/core/install.zig`).
+pub const install_log = struct {
+    pub const heading =
+        \\Install of {game}
+        \\
+        \\Engine:  {engine}
+        \\Started: {started}
+        \\Folder:  {folder}
+        \\
+    ;
+    pub const source = "{medium}:  {path}\n";
+    pub const done = "\nThe install succeeded.\n";
+    pub const failed = "\nThe install failed.\n";
+    pub const canceled = "\nThe install was stopped.\n";
+};
+
 /// Why something failed, to follow a colon.
 pub fn reason(err: anyerror) []const u8 {
     return switch (err) {
         error.FileNotFound => "it isn't there",
         error.AccessDenied, error.PermissionDenied => "access is denied",
         error.FileBusy => "another program is using it",
+        error.NotDir => "it isn't a folder",
         error.InvalidExe => "it isn't a program for this system",
         error.NoSpaceLeft => "the disk is full",
         error.ReadOnlyFileSystem => "the disk is read-only",
@@ -235,7 +313,6 @@ pub fn reason(err: anyerror) []const u8 {
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
         error.OtherDisk => "it is on another disk",
-        error.NotDir => "it isn't a folder",
         error.DirNotEmpty => "something was added to it",
         error.NotKept => "the launcher's settings file can't be read",
         error.Unwritable => "the path has characters the settings file can't hold",
