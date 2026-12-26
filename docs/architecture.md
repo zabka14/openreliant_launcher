@@ -59,6 +59,7 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | File | Holds |
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
+| `src/core/beside.zig` | The engine that comes with an installed game: finding its program |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
@@ -224,6 +225,42 @@ have chosen an external engine for it, whose id is then in its entry. Otherwise 
 and the installation follows the version in use: one managed version for each engine, which
 `Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
 installation that follows. A version that is only added to the list doesn't become the one in use.
+
+The home screen shows the engine of the installation, and under it a link to each engine that it can
+be switched to at once, from `Launcher.otherEngines`: the version in use, for an installation with an
+external engine, and the external engines that can be used. When the launcher keeps no version, the
+link of the first is `Launcher.manageEngine`, which downloads the latest.
+
+### An engine that comes with a game
+
+OpenReliant's installation guide has the player unpack the archive, and install the game in a folder
+inside it. When the player adds an installed game, `beside.find` looks for a file with the engine's
+exact name in the game's folder, and in the one above. The first that can be used counts, or else the
+first there is.
+
+A program that is found is run to ask for its version, on the same terms as one picked by hand. It is
+left alone, and nothing is said of it, when:
+
+- it is on a CD or a DVD, or on an image of one that the system shows as a disk;
+- the game's folder is itself inside the folder of an installed game, since what is there came with a
+  mod.
+
+The installation is added first, as any other. `Launcher.beside` then holds what was found, and the
+program shows a question (`src/screens/beside.zig`) in place of the current screen:
+
+| The player's choice | What it does |
+|---|---|
+| The launcher does it, which is recommended | `Launcher.manageEngine`: the installation follows the version in use, and the launcher downloads the latest when it has none. The program that is there isn't touched, and isn't on the list |
+| The one that is there | `Launcher.useBeside`: it becomes the installation's external engine, where it is |
+
+A program that is too old, isn't the engine or can't be started leaves the first choice alone, with
+the reason. A player who closes the launcher without an answer has an installation without a choice,
+and isn't asked again.
+
+Nothing is asked when the installation is played with that program already, when the launcher keeps
+that program itself, or when the program is of no use and an external engine plays the installation.
+A game that is on the list already, or is found again in another folder, is asked about only when its
+engine can't be used.
 
 ### Looking for a newer version
 

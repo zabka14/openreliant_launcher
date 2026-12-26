@@ -13,6 +13,7 @@ const dialogs = @import("platform/dialog.zig");
 const open = @import("platform/open.zig");
 const sound = @import("platform/sound.zig");
 const Window = @import("platform/window.zig").Window;
+const beside = @import("screens/beside.zig");
 const confirm = @import("screens/confirm.zig");
 const screens = @import("screens/screens.zig");
 const Screen = screens.Screen;
@@ -123,6 +124,13 @@ pub const App = struct {
             if (answer == .confirm) app.window.close_asked = app.launcher.askClose();
             return;
         };
+        if (app.launcher.beside != null) {
+            switch (beside.draw(app.launcher) orelse return) {
+                .manage => try app.launcher.manageEngine(),
+                .use => try app.launcher.useBeside(),
+            }
+            return;
+        }
         if (app.screen == .install) try app.launcher.proposeDestination();
         const dropped = app.window.takeDrop();
         var view: views.View = .{
@@ -152,6 +160,7 @@ pub const App = struct {
         if (view.update_engine) try app.launcher.updateEngine();
         if (view.look_for_updates) try app.launcher.lookForUpdates();
         if (view.use_engine) |id| try app.launcher.useVersion(id);
+        if (view.manage_engine) try app.launcher.manageEngine();
         if (view.go_back) try app.launcher.goBack();
         if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();

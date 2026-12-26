@@ -31,6 +31,8 @@ pub const View = struct {
     look_for_updates: bool = false,
     /// Set to play with the engine that has this id.
     use_engine: ?[]const u8 = null,
+    /// Set to have the launcher look after the engine of the installation shown.
+    manage_engine: bool = false,
     /// Set to play with the version before the one in use.
     go_back: bool = false,
     /// Set to remove an engine.
