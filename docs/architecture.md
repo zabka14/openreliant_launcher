@@ -280,7 +280,22 @@ file counts. Without an engine an image can't be read. It waits, and is read onc
 A folder that holds a disc's files is recognised as well, by the launcher itself.
 
 The extension counts for one thing: when the tool finds no image in a `.cue`, a `.ccd`, a `.sub` or a
-`.mds`, the launcher asks for the data file beside it. This is in `readImage` alone.
+`.mds`, the file only describes a disc, and `src/games/description.zig` looks for the image:
+
+| File | Its image |
+|---|---|
+| `.cue` | The first data file that it names. Files of sound, and those whose tracks are all music, are skipped |
+| `.ccd`, `.sub` | The `.img` of the same name, or else the `.bin`, then the `.iso` |
+| `.mds` | The `.mdf` of the same name, when the tool can read it. Otherwise the launcher asks for another file |
+
+The image is only looked for in the description's own folder. Where a `.cue` gives a folder, be it on
+another machine or beside its own, only the file's name counts, so a `.cue` never leads elsewhere. A name
+matches in any case on every system. A `.cue` in an old encoding, which it doesn't name, matches a file
+with some letter outside ASCII at each place where it has one, unless two files do.
+Encodings where a letter takes several bytes, such as Shift JIS, aren't matched.
+
+`Nothing.description` holds the answer, and `Discs` goes to the image from there, once. The field then
+holds the image, and shows its path. When the image isn't there, the field says which file it needs.
 
 `Discs` (`src/core/discs.zig`) holds the fields:
 

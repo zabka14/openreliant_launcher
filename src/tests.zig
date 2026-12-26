@@ -44,6 +44,7 @@ test {
     _ = @import("core/state.zig");
     _ = @import("core/stand_in_program.zig");
     _ = @import("core/strings.zig");
+    _ = @import("games/description.zig");
     _ = @import("games/disc.zig");
     _ = @import("games/openreliant.zig");
     _ = @import("games/registry.zig");

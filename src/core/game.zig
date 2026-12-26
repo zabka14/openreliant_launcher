@@ -25,8 +25,8 @@ pub const Game = struct {
     engine: *const Engine,
     /// What the game is installed from, in the order the player is asked for it.
     media: []const Medium,
-    /// The usual extensions of an image of a medium, as `Pick.Filter` takes them: a help to find the
-    /// file, since `inspect` goes by what the file holds.
+    /// The usual extensions of an image of a medium, and of a file that describes one, as
+    /// `Pick.Filter` takes them: a help to find the file, since `inspect` goes by what the file holds.
     images: []const u8,
     /// Says what the file or the folder `path` is, without changing anything in it. `engine` is the
     /// engine's program, whose tools read disc images: without it, only folders are known. What it
@@ -110,11 +110,21 @@ pub const Nothing = union(enum) {
     /// It isn't a disc image.
     not_image,
     /// It only describes a disc, whose data is in another file.
-    description,
+    description: Description,
     /// It is an image of a disc of something else.
     other_disc,
     /// It is a disc image that can't be read, for this reason in the tool's words.
     damaged: []const u8,
+};
+
+/// Where the data is that a file describes. `inspect` looks no further than the names of the files.
+pub const Description = union(enum) {
+    /// In this file, which is there.
+    image: []const u8,
+    /// In the file of this name, as the player reads it, which isn't beside the description.
+    missing: []const u8,
+    /// The description doesn't lead to an image that can be read.
+    none,
 };
 
 /// Whether `id` can be a game's `id`.
