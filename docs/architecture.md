@@ -78,8 +78,10 @@ player can change. `src/games/` answers for each game.
 | `src/core/disk.zig` | The room left on a disk, where another disk starts, and moving a folder that another program looks at |
 | `src/core/launch.zig` | Starting the game, and how it ended |
 | `src/core/download.zig` | Getting an engine: the job that looks for the latest release, fetches it, checks it and gives it to the store |
-| `src/core/releases.zig` | What GitHub says of an engine's releases, and the names of its archives |
-| `src/core/store.zig` | The engines the launcher keeps: adding one from its archive, wherever the archive comes from |
+| `src/core/releases.zig` | What GitHub says of an engine's releases, the names of its archives, and a release's notes as plain text |
+| `src/core/updates.zig` | Looking for a newer release, GitHub's last answer, and what a release is to the player |
+| `src/core/preferences.zig` | What the player chose for the launcher itself |
+| `src/core/store.zig` | The engines the launcher keeps: adding one from its archive, wherever the archive comes from, and removing one |
 | `src/core/archive.zig` | Unpacking a `.zip` or a `.tar.gz` |
 | `src/core/tar.zig` | Reading the entries of a tar |
 | `src/core/fetch.zig` | Fetching a file over HTTPS |
@@ -121,9 +123,10 @@ two installations the same name: the folder tells them apart.
 
 ## Downloading the engine
 
-When it opens without an engine, the launcher downloads the latest release for its system and
-architecture. The player can go on meanwhile, cancel it, or pick an engine that is already on the
-machine, which stops the download. Without a network the launcher says so, and that choice stays.
+When it opens without an engine, and the player lets it go on the network, the launcher downloads the
+latest release for its system and architecture. The player can go on meanwhile, cancel it, or pick an
+engine that is already on the machine, which stops the download. Without a network the launcher says
+so, and that choice stays.
 
 An engine's description names its repository on GitHub, and the launcher takes no file from
 elsewhere. A release of an engine has one archive for each target, and one file with their SHA-256
@@ -135,7 +138,7 @@ digests:
 | Checksums | `<program>-v<version>-sha256sums.txt` |
 
 The archive holds one folder of the same name. The launcher asks GitHub for the latest release, which
-is never a pre-release. With `Launcher.prereleases` it asks for the last 20 of any kind, and takes the
+is never a pre-release. With the preference `Prereleases` it asks for the last 20 of any kind, and takes the
 highest version. The latest release can be older than the oldest version the launcher drives, or be
 out before its files are: the launcher then says so, and fetches nothing. Nothing is installed
 unchecked.
@@ -198,7 +201,66 @@ machine.
 
 Two limits come from Zig's standard library. On Windows a search for a server's address can't be
 stopped, so a cancelled download ends once the system has given up on it, and so does the launcher if
-it is closed meanwhile. The player can pick an engine and play before that. The proxy that a system sets up isn't used.
+it is closed meanwhile. The player can pick an engine and play before that. The proxy that a system
+sets up isn't used.
+
+## Updating the engine
+
+### Which engine plays
+
+`Launcher.engineOf` is the one place that says which engine plays an installation. The player may
+have chosen an external engine for it, whose id is then in its entry. Otherwise the entry names none,
+and the installation follows the version in use: one managed version for each engine, which
+`Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
+installation that follows. A version that is only added to the list doesn't become the one in use.
+
+### Looking for a newer version
+
+`Launcher.begin` starts a `Look` when the launcher opens with an engine, unless the player turned
+`CheckUpdates` off. It holds nothing back: the window is there and the game can be played meanwhile,
+and a look that fails shows nothing on the home screen. GitHub's answer is kept in `cache/`, and
+stands in when GitHub can't be reached. Once it has answered it isn't asked again until the next
+start: a download uses the answer that is there. GitHub is asked again only when the player asks for
+it, and only when it didn't answer, or when they have no engine and the answer gave none to install.
+
+`Launcher.offer` gives the newer release there is, and what it is to the player:
+
+| Kind | When | The home screen |
+|---|---|---|
+| `update` | The launcher can install it | Says so with what it changes, and a button next to Play installs it |
+| `left` | The player went back from this version or a later one | Says that they went back, and a button uses the version again |
+| `external` | The game is played with an external engine | Says that it exists. The launcher doesn't update that engine |
+
+A release that has no files for this computer yet isn't offered for a managed engine.
+
+The notes come from the network. `releases.readable` makes plain text of them, of 4000 bytes at most,
+without links. The versions screen has a button to the release's page, which opens it only in the
+repository declared for the engine.
+
+### Installing it
+
+`Launcher.updateEngine` does it from any screen that sets `View.update_engine`, when
+`Launcher.canUpdate`. It isn't possible while the game runs, while the engine reads a disc or
+installs the game (`Launcher.canChangeEngines`), and the game can't be started or installed until it is
+over. Going back and removing a version wait for the same. A version that is in the store already is used at once,
+without a download.
+
+The launcher never updates without being asked, unless `AutomaticUpdates` is on. Even then it doesn't
+for a player who went back, whatever comes out, and it tries once a start.
+
+### Going back and removing
+
+After an update the launcher keeps the version in use and `OlderVersions` older ones, first of all the
+one that was in use before. It removes the others, except one that plays an installation.
+
+The versions screen lists the engines on this computer. A button goes back to the version before.
+`Engines.use` then notes the version that was left, until the player has one as recent again.
+
+Any version can be removed. For one that plays an installation, the player first confirms, and is told
+which version plays next: the latest older one, or else the latest there is. `store.remove` deletes
+only the folder that `store.add` makes for the version, once links are followed. When the program is
+anywhere else, the version is taken off the list and its files are left alone. An external engine is
+only ever taken off the list.
 
 ## While the game runs
 
@@ -602,8 +664,8 @@ the user (`src/platform/user_folder.zig`).
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
 | `engines/` | The engines the launcher downloaded, as `<engine>/<version>/` |
 | `downloads/` | What isn't finished yet. Deleted when it is empty |
+| `cache/<engine>-releases.json` | GitHub's last answer about the engine's latest release. With pre-releases, `cache/<engine>-prereleases.json` |
 | `games/` | The games installed where the launcher proposes |
-| `cache/` | Named for later, and not made yet |
 
 The launcher also writes the game's settings file, in the game's folder.
 
@@ -616,10 +678,21 @@ The settings have these sections:
 
 | Section | Keys |
 |---|---|
-| `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
+| `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
+| `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |
+
+The preferences are in `[Launcher]`, and `Preferences.of` is the one place that reads them. A screen to
+change them comes with issue #16.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `CheckUpdates` | `yes` | The launcher may go on the network by itself. With `no` it connects only when the player asks |
+| `AutomaticUpdates` | `no` | An update of the engine is installed without a click |
+| `Prereleases` | `no` | Pre-releases are offered too |
+| `OlderVersions` | `1` | How many versions older than the one in use are kept, up to 255 |
 
 An entry that this version doesn't understand stays in the file, and its id isn't given again.
 

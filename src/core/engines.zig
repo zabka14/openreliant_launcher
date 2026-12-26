@@ -125,15 +125,21 @@ pub const Installed = struct {
     pub fn isUsable(installed: Installed) bool {
         return if (installed.answer) |answer| answer == .version else false;
     }
+
+    /// Whether it is a version of `engine` that the launcher looks after.
+    fn isManaged(installed: Installed, engine: *const Engine) bool {
+        return installed.kind == .managed and installed.engine == engine;
+    }
 };
 
-/// The engines on this machine. Each is a section of the settings, `[Engine <id>]`. The changes made
-/// here are kept once the settings are saved.
+/// The engines on this machine. Each is a section of the settings, `[Engine <id>]`, and each engine
+/// of a game has one for the version in use, `[Versions <engine>]`. The changes made here are kept
+/// once the settings are saved.
 pub const Engines = struct {
     memory: std.heap.ArenaAllocator,
     settings: *Settings,
     items: std.ArrayList(Installed) = .empty,
-    /// The id of the engine the player chose last, which a new installation gets.
+    /// The id of the engine the player chose last. When it is external, a new installation gets it.
     chosen: ?[]const u8 = null,
 
     /// In the launcher's own section.
@@ -144,6 +150,12 @@ pub const Engines = struct {
         const kind = "Kind";
         const program = "Program";
         const version = "Version";
+    };
+    const versions_kind = "Versions";
+    const versions_key = struct {
+        const current = "Current";
+        const previous = "Previous";
+        const left = "Left";
     };
 
     /// Reads the list from `settings`, which must outlive it. An entry this version doesn't
@@ -198,8 +210,143 @@ pub const Engines = struct {
         engines.chosen = try engines.memory.allocator().dupe(u8, id);
     }
 
+    /// The managed version of `engine` in use, which every installation without an engine of its own
+    /// is played by: the one `use` was last told, or the latest one. Null when there is none.
+    pub fn inUse(engines: *const Engines, engine: *const Engine) ?Installed {
+        return engines.noted(engine, versions_key.current) orelse {
+            var latest: ?Installed = null;
+            for (engines.items.items) |installed| {
+                if (!installed.isManaged(engine) or !engine.supports(installed.version)) continue;
+                if (latest) |best| if (installed.version.order(best.version) != .gt) continue;
+                latest = installed;
+            }
+            return latest;
+        };
+    }
+
+    /// The version to go back to from the one in use: the one that was before it, or else the latest
+    /// older one. Null when no older one can be used.
+    pub fn before(engines: *const Engines, engine: *const Engine) ?Installed {
+        const current = engines.inUse(engine) orelse return null;
+        if (engines.noted(engine, versions_key.previous)) |previous| {
+            if (previous.isUsable() and previous.version.order(current.version) == .lt) return previous;
+        }
+        return engines.latestOlder(current, true);
+    }
+
+    /// The latest version that the player went back from. Null once they have one as recent again.
+    /// Until the next change.
+    pub fn left(engines: *const Engines, engine: *const Engine) ?Version {
+        return Version.parse(engines.note(engine, versions_key.left) orelse return null) catch null;
+    }
+
+    /// Makes the managed version `id` the one in use. When it is older than the one before it, the
+    /// player goes back, which `left` tells from then on.
+    pub fn use(engines: *Engines, id: []const u8) !void {
+        const installed = engines.find(id).?;
+        std.debug.assert(installed.kind == .managed);
+        const engine = installed.engine;
+        const file = &engines.settings.file;
+        const section = try Settings.sectionOf(engines.memory.allocator(), versions_kind, engine.id);
+        if (engines.inUse(engine)) |current| switch (installed.version.order(current.version)) {
+            .eq => {},
+            .gt => {
+                try file.set(section, versions_key.previous, current.id);
+                if (engines.left(engine)) |version| if (installed.version.order(version) != .lt) try file.remove(section, versions_key.left);
+            },
+            .lt => {
+                try file.remove(section, versions_key.previous);
+                const farther = if (engines.left(engine)) |version| version.order(current.version) == .gt else false;
+                if (!farther) try file.set(section, versions_key.left, try std.fmt.allocPrint(engines.memory.allocator(), "{f}", .{current.version}));
+            },
+        };
+        try file.set(section, versions_key.current, installed.id);
+    }
+
+    /// Takes the engine `id` off the list, and leaves its files alone. When it was the version in
+    /// use, `heir` is from then on.
+    pub fn remove(engines: *Engines, id: []const u8) !void {
+        const index = for (engines.items.items, 0..) |installed, index| {
+            if (std.ascii.eqlIgnoreCase(installed.id, id)) break index;
+        } else return;
+        const installed = engines.items.items[index];
+        const file = &engines.settings.file;
+        const arena = engines.memory.allocator();
+        const own = settings_file.own_section;
+        const versions = try Settings.sectionOf(arena, versions_kind, installed.engine.id);
+        const current = engines.inUse(installed.engine);
+        if (installed.kind == .managed and current != null and std.mem.eql(u8, current.?.id, installed.id)) {
+            if (engines.heir(installed)) |next| try engines.use(next.id) else try file.remove(versions, versions_key.current);
+        }
+        if (engines.note(installed.engine, versions_key.previous)) |previous| {
+            if (std.ascii.eqlIgnoreCase(previous, installed.id)) try file.remove(versions, versions_key.previous);
+        }
+        if (engines.chosen) |chosen| if (std.ascii.eqlIgnoreCase(chosen, installed.id)) {
+            try file.remove(own, chosen_key);
+            engines.chosen = null;
+        };
+        try file.removeSection(try Settings.sectionOf(arena, section_kind, installed.id));
+        _ = engines.items.orderedRemove(index);
+    }
+
+    /// The managed version that takes the place of `installed` once it is removed: the latest older
+    /// one, or else the latest of the others.
+    pub fn heir(engines: *const Engines, installed: Installed) ?Installed {
+        if (engines.latestOlder(installed, true)) |older| return older;
+        var latest: ?Installed = null;
+        for (engines.items.items) |other| {
+            if (!other.isManaged(installed.engine) or !other.isUsable() or std.mem.eql(u8, other.id, installed.id)) continue;
+            if (latest) |best| if (other.version.order(best.version) != .gt) continue;
+            latest = other;
+        }
+        return latest;
+    }
+
+    /// The managed versions of `engine` that aren't kept when `count` older than the one in use are:
+    /// first the one to go back to, then the latest ones. In `arena`.
+    pub fn outdated(engines: *const Engines, arena: Allocator, engine: *const Engine, count: usize) Allocator.Error![]const Installed {
+        const current = engines.inUse(engine) orelse return &.{};
+        var older: std.ArrayList(Installed) = .empty;
+        for (engines.items.items) |installed| {
+            if (installed.isManaged(engine) and installed.version.order(current.version) == .lt) try older.append(arena, installed);
+        }
+        const first = if (engines.before(engine)) |previous| previous.id else "";
+        std.mem.sort(Installed, older.items, first, struct {
+            fn comesFirst(kept: []const u8, a: Installed, b: Installed) bool {
+                if (std.mem.eql(u8, a.id, kept)) return !std.mem.eql(u8, b.id, kept);
+                if (std.mem.eql(u8, b.id, kept)) return false;
+                return a.version.order(b.version) == .gt;
+            }
+        }.comesFirst);
+        return older.items[@min(count, older.items.len)..];
+    }
+
+    fn latestOlder(engines: *const Engines, than: Installed, usable: bool) ?Installed {
+        var latest: ?Installed = null;
+        for (engines.items.items) |installed| {
+            if (!installed.isManaged(than.engine) or (usable and !installed.isUsable())) continue;
+            if (installed.version.order(than.version) != .lt) continue;
+            if (latest) |best| if (installed.version.order(best.version) != .gt) continue;
+            latest = installed;
+        }
+        return latest;
+    }
+
+    /// What the settings hold of the versions of `engine`, until the next change.
+    fn note(engines: *const Engines, engine: *const Engine, name: []const u8) ?[]const u8 {
+        var buffer: [128]u8 = undefined;
+        const section = std.fmt.bufPrint(&buffer, "{s} {s}", .{ versions_kind, engine.id }) catch return null;
+        return engines.settings.file.get(section, name);
+    }
+
+    /// The managed version whose id the settings hold as `name`.
+    fn noted(engines: *const Engines, engine: *const Engine, name: []const u8) ?Installed {
+        const installed = engines.find(engines.note(engine, name) orelse return null) orelse return null;
+        return if (installed.isManaged(engine)) installed else null;
+    }
+
     /// Adds the program at `path`, which answered `version`, and returns it. One that is already in
-    /// the list keeps its id, and takes the version.
+    /// the list keeps its id, and takes the version. A managed one stays managed.
     pub fn add(engines: *Engines, engine: *const Engine, kind: Kind, path: []const u8, version: Version) !Installed {
         const arena = engines.memory.allocator();
         const text = try std.fmt.allocPrint(arena, "{f}", .{version});
@@ -209,12 +356,18 @@ pub const Engines = struct {
             if (installed.engine != engine or !try paths.same(engines.memory.child_allocator, installed.program, path)) continue;
             const section = try Settings.sectionOf(arena, section_kind, installed.id);
             try file.set(section, key.version, text);
-            try file.set(section, key.kind, @tagName(kind));
+            if (kind == .managed) {
+                try file.set(section, key.kind, @tagName(kind));
+                installed.kind = kind;
+            }
             installed.version = kept;
-            installed.kind = kind;
             installed.answer = .{ .version = kept };
             return installed.*;
         }
+        // One that is only added doesn't take the place of the version in use.
+        if (kind == .managed and engines.noted(engine, versions_key.current) == null) if (engines.inUse(engine)) |current| {
+            try file.set(try Settings.sectionOf(arena, versions_kind, engine.id), versions_key.current, current.id);
+        };
         const id = try engines.settings.newId(arena, section_kind, engine.id);
         const section = try Settings.sectionOf(arena, section_kind, id);
         // The path first: a path the file can't hold then leaves nothing behind.
@@ -241,10 +394,10 @@ pub const Engines = struct {
         };
         if (answer != .version) return false;
         const version = installed.answer.?.version;
-        const before = try std.fmt.allocPrint(arena, "{f}", .{installed.version});
+        const was = try std.fmt.allocPrint(arena, "{f}", .{installed.version});
         const now = try std.fmt.allocPrint(arena, "{f}", .{version});
         installed.version = version;
-        if (std.mem.eql(u8, before, now)) return false;
+        if (std.mem.eql(u8, was, now)) return false;
         try engines.settings.file.set(try Settings.sectionOf(arena, section_kind, installed.id), key.version, now);
         return true;
     }
@@ -337,6 +490,112 @@ test "a program that is already in the list takes its new version" {
     try testing.expectEqual(1, engines.items.items.len);
     try testing.expectFmt("1.1.0", "{f}", .{engines.find(again.id).?.version});
     try testing.expectEqualStrings("1.1.0", settings.file.get("Engine stand-in-engine-1", "Version").?);
+}
+
+/// Adds managed versions of the stand-in engine, whose ids follow their order.
+fn addVersions(engines: *Engines, versions: []const []const u8) !void {
+    for (versions) |version| {
+        const path = try std.fmt.allocPrint(engines.memory.allocator(), "/store/{s}/engine", .{version});
+        _ = try engines.add(&stand_in.engine, .managed, path, try .parse(version));
+    }
+}
+
+test "the version in use stays until another is put in use, and going back is kept in mind" {
+    const engine = &stand_in.engine;
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    {
+        var engines: Engines = try .load(testing.allocator, &settings, &test_games);
+        defer engines.deinit();
+        try testing.expectEqual(null, engines.inUse(engine));
+        _ = try engines.add(engine, .external, "/mine/engine", try .parse("9.0.0"));
+        try testing.expectEqual(null, engines.inUse(engine));
+        try addVersions(&engines, &.{ "1.1.0", "1.2.0", "1.1.5" });
+        try testing.expectFmt("1.1.0", "{f}", .{engines.inUse(engine).?.version});
+        // Settings that don't say take the latest.
+        try settings.file.removeSection("Versions stand-in-engine");
+        try testing.expectFmt("1.2.0", "{f}", .{engines.inUse(engine).?.version});
+        try engines.use("stand-in-engine-2");
+        try testing.expectFmt("1.2.0", "{f}", .{engines.left(engine).?});
+        try testing.expectEqual(null, engines.before(engine));
+        // An update keeps in mind which version was before it, whatever others there are.
+        try addVersions(&engines, &.{"1.3.0"});
+        try testing.expectFmt("1.1.0", "{f}", .{engines.inUse(engine).?.version});
+        try engines.use("stand-in-engine-5");
+        try testing.expectEqual(null, engines.left(engine));
+        try testing.expectFmt("1.1.0", "{f}", .{engines.before(engine).?.version});
+        try engines.use("stand-in-engine-3");
+        try engines.use("stand-in-engine-4");
+        // The latest version left is the one that counts, and an update short of it doesn't end it.
+        try testing.expectFmt("1.3.0", "{f}", .{engines.left(engine).?});
+        try testing.expectFmt("1.1.0", "{f}", .{engines.before(engine).?.version});
+        try engines.use("stand-in-engine-3");
+        try testing.expectFmt("1.3.0", "{f}", .{engines.left(engine).?});
+    }
+    var engines: Engines = try .load(testing.allocator, &settings, &test_games);
+    defer engines.deinit();
+    try testing.expectFmt("1.2.0", "{f}", .{engines.inUse(engine).?.version});
+    try testing.expectFmt("1.3.0", "{f}", .{engines.left(engine).?});
+    // Not before it was found to be there.
+    try testing.expectEqual(null, engines.before(engine));
+}
+
+test "the versions that aren't kept are the oldest, but never the one before" {
+    const engine = &stand_in.engine;
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var engines: Engines = try .load(testing.allocator, &settings, &test_games);
+    defer engines.deinit();
+    try addVersions(&engines, &.{ "1.1.0", "1.1.5", "1.2.0", "1.3.0", "1.4.0" });
+    _ = try engines.add(engine, .external, "/mine/engine", try .parse("1.1.0-rc.9"));
+    try engines.use("stand-in-engine-2");
+    try engines.use("stand-in-engine-4");
+    for ([_]struct { usize, []const []const u8 }{
+        .{ 0, &.{ "1.1.5", "1.2.0", "1.1.0" } },
+        .{ 1, &.{ "1.2.0", "1.1.0" } },
+        .{ 2, &.{"1.1.0"} },
+        .{ 9, &.{} },
+    }) |case| {
+        const outdated = try engines.outdated(memory.allocator(), engine, case[0]);
+        try testing.expectEqual(case[1].len, outdated.len);
+        for (case[1], outdated) |expected, installed| try testing.expectFmt(expected, "{f}", .{installed.version});
+    }
+}
+
+test "a version that is removed leaves its place to an older one, or else to the latest" {
+    const engine = &stand_in.engine;
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var engines: Engines = try .load(testing.allocator, &settings, &test_games);
+    defer engines.deinit();
+    try addVersions(&engines, &.{ "1.1.0", "1.2.0", "1.3.0" });
+    try engines.choose("stand-in-engine-2");
+    try engines.use("stand-in-engine-2");
+    try engines.remove("stand-in-engine-2");
+    try testing.expectEqual(null, engines.chosen);
+    try testing.expectEqual(null, settings.file.get("Engine stand-in-engine-2", "Program"));
+    try testing.expectFmt("1.1.0", "{f}", .{engines.inUse(engine).?.version});
+    try engines.remove("stand-in-engine-1");
+    try testing.expectFmt("1.3.0", "{f}", .{engines.inUse(engine).?.version});
+    try testing.expectEqual(null, engines.before(engine));
+    try engines.remove("stand-in-engine-3");
+    try testing.expectEqual(null, engines.inUse(engine));
+    try engines.remove("stand-in-engine-9");
+    var again: Engines = try .load(testing.allocator, &settings, &test_games);
+    defer again.deinit();
+    try testing.expectEqual(0, again.items.items.len);
+}
+
+test "a managed version picked by hand stays managed" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var engines: Engines = try .load(testing.allocator, &settings, &test_games);
+    defer engines.deinit();
+    try addVersions(&engines, &.{"1.1.0"});
+    try testing.expectEqual(Kind.managed, (try engines.add(&stand_in.engine, .external, "/store/1.1.0/engine", try .parse("1.1.0"))).kind);
+    try testing.expectEqualStrings("managed", settings.file.get("Engine stand-in-engine-1", "Kind").?);
 }
 
 test "an engine is asked again, and its new version is kept" {

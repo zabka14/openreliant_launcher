@@ -90,6 +90,29 @@ pub const Release = struct {
         url: []const u8,
     };
 
+    /// A copy whose parts are all in `arena`.
+    pub fn dupe(release: Release, arena: Allocator) Allocator.Error!Release {
+        const files = try arena.alloc(File, release.files.len);
+        for (files, release.files) |*file, from| file.* = .{ .name = try arena.dupe(u8, from.name), .size = from.size, .url = try arena.dupe(u8, from.url) };
+        return .{
+            .version = Version.parse(try std.fmt.allocPrint(arena, "{f}", .{release.version})) catch unreachable,
+            .prerelease = release.prerelease,
+            .page = try arena.dupe(u8, release.page),
+            .notes = try arena.dupe(u8, release.notes),
+            .files = files,
+        };
+    }
+
+    /// Whether it has what an install on `target` needs.
+    pub fn isReady(release: *const Release, arena: Allocator, engine: *const Engine, target: Target) Allocator.Error!bool {
+        return try release.archive(arena, engine, target) != null and try release.checksums(arena, engine) != null;
+    }
+
+    /// Its page, when it is in the repository declared for the engine.
+    pub fn pageOf(release: *const Release, engine: *const Engine) ?[]const u8 {
+        return if (isIn(engine.repository, "/releases/", release.page)) release.page else null;
+    }
+
     /// The archive for `target`. A release can be out before its files are, and then has none yet.
     pub fn archive(release: *const Release, arena: Allocator, engine: *const Engine, target: Target) Allocator.Error!?File {
         const name: Name = .{ .version = release.version, .target = target };
@@ -112,9 +135,91 @@ pub const Release = struct {
 
 /// Whether `url` is a file of a release of `repository`.
 fn isFrom(repository: []const u8, url: []const u8) bool {
+    return isIn(repository, "/releases/download/", url);
+}
+
+/// Whether `url` is on GitHub, in the part `part` of `repository`.
+fn isIn(repository: []const u8, part: []const u8, url: []const u8) bool {
     const path = std.mem.cutPrefix(u8, url, "https://github.com/") orelse return false;
     if (path.len < repository.len or !std.ascii.eqlIgnoreCase(path[0..repository.len], repository)) return false;
-    return std.mem.startsWith(u8, path[repository.len..], "/releases/download/") and std.mem.find(u8, path, "..") == null;
+    return std.mem.startsWith(u8, path[repository.len..], part) and std.mem.find(u8, path, "..") == null;
+}
+
+/// The longest text `readable` makes, in bytes.
+pub const longest_notes = 4000;
+
+/// A release's notes as plain text for the player, in `arena`: without what Markdown adds, nor the
+/// links to the changes at the end of each line of a list. What comes before the first heading is
+/// about downloading the release, and is left out. Text that is too long is cut.
+pub fn readable(arena: Allocator, notes: []const u8) Allocator.Error![]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, notes[headingIn(notes) orelse 0 ..], '\n');
+    var blank = false;
+    // A heading is followed by its text at once.
+    var after_heading = false;
+    while (lines.next()) |whole| {
+        const line = std.mem.trim(u8, whole, " \t\r");
+        if (line.len == 0) {
+            blank = text.items.len > 0 and !after_heading;
+            continue;
+        }
+        if (blank) try text.append(arena, '\n');
+        blank = false;
+        after_heading = line[0] == '#';
+        const listed = std.mem.startsWith(u8, line, "* ") or std.mem.startsWith(u8, line, "- ");
+        if (listed) {
+            try text.appendSlice(arena, "- ");
+            const item = line[2..];
+            try writePlain(arena, &text, item[0 .. std.mem.find(u8, item, " ([") orelse item.len]);
+        } else try writePlain(arena, &text, std.mem.trimStart(u8, line, "# "));
+        try text.append(arena, '\n');
+        if (text.items.len > longest_notes) {
+            const more = "...";
+            var end: usize = longest_notes - more.len;
+            // Not in the middle of a character.
+            while (end > 0 and text.items[end] & 0xc0 == 0x80) end -= 1;
+            text.shrinkRetainingCapacity(end);
+            try text.appendSlice(arena, more);
+            break;
+        }
+    }
+    return std.mem.trimEnd(u8, text.items, "\n");
+}
+
+/// Where the first line of `notes` that is a heading starts.
+fn headingIn(notes: []const u8) ?usize {
+    if (std.mem.startsWith(u8, notes, "#")) return 0;
+    return (std.mem.find(u8, notes, "\n#") orelse return null) + 1;
+}
+
+/// Adds `line` to `text` with the words of its links alone, and no mark of Markdown or character
+/// that isn't text.
+fn writePlain(arena: Allocator, text: *std.ArrayList(u8), line: []const u8) Allocator.Error!void {
+    var at: usize = 0;
+    // The end of the words of the link that `at` is in, and of the link.
+    var link: ?struct { words: usize, end: usize } = null;
+    while (at < line.len) {
+        if (link) |inside| if (at == inside.words) {
+            at = inside.end;
+            link = null;
+            continue;
+        };
+        if (line[at] == '[' and link == null) {
+            const words = std.mem.findPos(u8, line, at, "](");
+            const end = if (words) |found| std.mem.findScalarPos(u8, line, found, ')') else null;
+            if (end) |found| {
+                link = .{ .words = words.?, .end = found + 1 };
+                at += 1;
+                continue;
+            }
+        }
+        if (std.mem.startsWith(u8, line[at..], "**")) {
+            at += 2;
+            continue;
+        }
+        if (line[at] == '\t') try text.append(arena, ' ') else if (line[at] != '`' and !std.ascii.isControl(line[at])) try text.append(arena, line[at]);
+        at += 1;
+    }
 }
 
 /// The type GitHub answers with, to ask for.
@@ -276,6 +381,50 @@ test "a file from elsewhere, or not whole yet, isn't the release's" {
         });
         const release = (try newest(arena, answer, false)).?;
         try testing.expectEqual(null, try release.archive(arena, test_engine, .{ .os = .windows, .arch = .x86_64 }));
+    }
+}
+
+test "the notes of a release become plain text of a bounded length" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    try testing.expectEqualStrings(
+        \\1.1.0 (2026-12-06)
+        \\Features
+        \\- every menu on one toolkit, with pages
+        \\- see the guide [and more
+        \\
+        \\Plain words, with code.
+    , try readable(arena, "Run `xattr` once.\r\n\r\n## [1.1.0](https://example.test/a...b) (2026-12-06)\r\n\r\n\r\n### Features\r\n\r\n" ++
+        "* every menu on **one** toolkit, with pages ([#17](https://example.test/17)) ([c4b2](https://example.test/c)), closes [#2](https://example.test/2) @someone\n" ++
+        "- see [the guide](https://example.test/guide) [and more\n\nPlain \x1b\x07words, with `code`.\n\n"));
+    try testing.expectEqualStrings("Only this", try readable(arena, "Only this"));
+    try testing.expectEqualStrings("", try readable(arena, ""));
+    try testing.expectEqualStrings("", try readable(arena, "\r\n \n"));
+
+    // Cut between two characters.
+    for (0..3) |start| {
+        const signs: [2000][3]u8 = @splat("\u{20ac}".*);
+        const long = try std.mem.concat(arena, u8, &.{ "abc"[0..start], @ptrCast(&signs) });
+        const cut = try readable(arena, long);
+        try testing.expect(cut.len <= longest_notes and cut.len > longest_notes - 10);
+        try testing.expect(std.unicode.utf8ValidateSlice(cut));
+        try testing.expect(std.mem.endsWith(u8, cut, "..."));
+    }
+}
+
+test "the page of a release is opened only in its repository" {
+    var release: Release = .{ .version = .{ .major = 1, .minor = 1, .patch = 0 }, .prerelease = false, .page = "", .notes = "", .files = &.{} };
+    for ([_]struct { []const u8, bool }{
+        .{ "https://github.com/stand-in/engine/releases/tag/v1.1.0", true },
+        .{ "https://github.com/other/engine/releases/tag/v1.1.0", false },
+        .{ "http://github.com/stand-in/engine/releases/tag/v1.1.0", false },
+        .{ "https://github.com/stand-in/engine/releases/../../../other", false },
+        .{ "file:///stand-in/engine/releases/", false },
+        .{ "", false },
+    }) |case| {
+        release.page = case[0];
+        try testing.expectEqual(case[1], release.pageOf(test_engine) != null);
     }
 }
 
