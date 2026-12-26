@@ -9,6 +9,8 @@ const Io = std.Io;
 const DataFolder = @import("data_folder.zig").DataFolder;
 const disk = @import("disk.zig");
 const Job = @import("job.zig").Job;
+const corner_name = @import("mod_place.zig").corner_name;
+const Mods = @import("mods.zig").Description;
 const paths = @import("paths.zig");
 const stand_in = @import("stand_in.zig");
 
@@ -42,6 +44,9 @@ pub const Command = struct {
     parent: []const u8,
     /// The launcher's own folder, or null when it has none. No copy goes in what it reserves.
     data: ?DataFolder,
+    /// How the game has mods, or null when it has none. What the launcher left in their folder isn't
+    /// copied.
+    mods: ?*const Mods = null,
     /// The name of the copy's own folder. When it is taken, the copy gets a number after it.
     name: []const u8,
     /// The room to leave on the disk, in bytes: the disk may hold the files in larger pieces than
@@ -56,9 +61,10 @@ pub const unfinished = ".partial";
 pub const inside_first = "unfinished";
 const inside = inside_first ++ std.fs.path.sep_str ++ "copy";
 
-const buffer_size = 1024 * 1024;
+/// What `pour` needs of a buffer.
+pub const buffer_size = 1024 * 1024;
 /// How many bytes are copied between two events.
-const step = 8 * buffer_size;
+pub const step = 8 * buffer_size;
 
 /// Whether the folder `name` of `parent` holds what a copy that isn't whole does, and nothing else.
 pub fn isUnfinished(io: Io, parent: Io.Dir, name: []const u8) !bool {
@@ -79,6 +85,20 @@ pub fn run(job: *Copy, command: Command) Io.Cancelable!void {
         error.NoRoom => {},
         else => |other| try job.send(.{ .failed = .{ .path = work.at, .err = other } }),
     };
+}
+
+/// Copies what `from` holds into `to`. Before the first bytes and after each piece it calls
+/// `context.poured` with how many bytes were copied, which can stop it with an error.
+pub fn pour(io: Io, from: Io.File, to: Io.File, buffer: []u8, context: anytype) !void {
+    try context.poured(0);
+    while (true) {
+        const read = from.readStreaming(io, &.{buffer}) catch |err| switch (err) {
+            error.EndOfStream => return,
+            else => |other| return other,
+        };
+        try to.writeStreamingAll(io, buffer[0..read]);
+        try context.poured(read);
+    }
 }
 
 const Work = struct {
@@ -155,12 +175,16 @@ const Work = struct {
     fn list(work: *Work, from: Io.Dir, folders: *std.ArrayList([]const u8), files: *std.ArrayList(File)) !void {
         const arena = work.job.arena();
         const io = work.job.io;
-        var walker = try from.walk(work.job.gpa);
+        const corner = if (work.command.mods) |mods| try std.fs.path.join(arena, &.{ mods.folder, corner_name }) else null;
+        var walker = try from.walkSelectively(work.job.gpa);
         defer walker.deinit();
         while (try walker.next(io)) |entry| {
             try work.job.check();
             const path = try arena.dupe(u8, entry.path);
+            // The folder of the mods can be spelled in another case.
+            if (corner) |left_out| if (std.ascii.eqlIgnoreCase(path, left_out)) continue;
             if (entry.kind == .directory) {
+                try walker.enter(io, entry);
                 try folders.append(arena, path);
                 continue;
             }
@@ -205,20 +229,18 @@ const Work = struct {
         defer source.close(io);
         var target = try into.createFile(io, file.path, .{ .exclusive = true, .permissions = permissions(file.stat) });
         defer target.close(io);
-        while (true) {
-            try work.job.check();
-            const read = source.readStreaming(io, &.{buffer}) catch |err| switch (err) {
-                error.EndOfStream => break,
-                else => |other| return other,
-            };
-            try target.writeStreamingAll(io, buffer[0..read]);
-            work.progress.done += read;
-            if (work.progress.done - work.told < step) continue;
-            work.told = work.progress.done;
-            try work.job.send(.{ .progress = work.progress });
-        }
+        try pour(io, source, target, buffer, work);
         // The copy is as good without it.
         target.setTimestamps(io, .{ .modify_timestamp = .{ .new = file.stat.mtime } }) catch |err| if (err == error.Canceled) return error.Canceled;
+    }
+
+    /// Called by `pour`.
+    pub fn poured(work: *Work, count: usize) !void {
+        try work.job.check();
+        work.progress.done += count;
+        if (work.progress.done - work.told < step) return;
+        work.told = work.progress.done;
+        try work.job.send(.{ .progress = work.progress });
     }
 
     fn permissions(stat: Io.File.Stat) Io.File.Permissions {
@@ -346,6 +368,19 @@ test "a copy has every file and folder, and says how far it is in bytes" {
     try testing.expectEqual(old.nanoseconds, copied.mtime.nanoseconds);
     try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "other/place/game/game.dat", .data = "changed" });
     try fixture.expectFile("game/game.dat", "the game");
+}
+
+test "what a change of the mods left isn't copied" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    for ([_][]const u8{ "game/mods/.launcher/new/two", "game/other/.launcher" }) |name| try fixture.tmp.dir.createDirPath(testing.io, name);
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "game/mods/.launcher/new/two/a.shp", .data = "half a mod" });
+    var mods = stand_in.game.mods.?.*;
+    mods.folder = "MODS";
+    try fixture.job.start(run, .{Command{ .from = try fixture.path("game"), .parent = try fixture.path("copies"), .data = null, .mods = &mods, .name = "game", .margin = 0 }});
+    try testing.expect((try fixture.wait()).? == .done);
+    try fixture.expectEntries("copies/game/mods", &.{ "empty", "one.txt" });
+    try fixture.expectEntries("copies/game/other", &.{".launcher"});
 }
 
 test "a copy never goes over what is there" {

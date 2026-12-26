@@ -128,6 +128,31 @@ pub fn move(io: Io, from: []const u8, to: []const u8) Io.Dir.RenameError!void {
     }
 }
 
+/// Moves the file, the folder or the link `from` to `to` as `move` does, and never over something that
+/// is there.
+pub fn moveNew(io: Io, from: []const u8, to: []const u8) Io.Dir.RenamePreserveError!void {
+    const cwd = Io.Dir.cwd();
+    var tries: usize = 1;
+    while (true) : (tries += 1) {
+        return cwd.renamePreserve(from, cwd, to, io) catch |err| switch (err) {
+            error.AccessDenied, error.PermissionDenied, error.FileBusy, error.AntivirusInterference => {
+                // Windows says so of a folder that is there too.
+                if (isThere(io, to)) return error.PathAlreadyExists;
+                if (builtin.os.tag != .windows or tries == move_tries) return err;
+                try io.sleep(move_wait, .awake);
+                continue;
+            },
+            // Some disks can't look and move at once.
+            error.OperationUnsupported => return if (isThere(io, to)) error.PathAlreadyExists else cwd.rename(from, cwd, to, io),
+            else => return err,
+        };
+    }
+}
+
+fn isThere(io: Io, path: []const u8) bool {
+    return if (Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |_| true else |err| err != error.FileNotFound;
+}
+
 extern "kernel32" fn GetDiskFreeSpaceExW(folder: [*:0]const u16, available: *u64, total: ?*u64, all_free: ?*u64) callconv(.winapi) c_int;
 
 extern "kernel32" fn GetFileInformationByHandle(file: std.os.windows.HANDLE, about: *FileInformation) callconv(.winapi) c_int;
@@ -221,6 +246,25 @@ test free {
     const room = (try free(gpa, ".")).?;
     try std.testing.expect(room > 0 and room < 1 << 60);
     try std.testing.expectEqual(null, try free(gpa, "no-such-folder"));
+}
+
+test moveNew {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const root = try std.fs.path.join(memory.allocator(), &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    for ([_][]const u8{ "folder", "empty" }) |name| try tmp.dir.createDir(io, name, .default_dir);
+    for ([_][]const u8{ "file", "other" }) |name| try tmp.dir.writeFile(io, .{ .sub_path = name, .data = name });
+    for ([_][2][]const u8{ .{ "folder", "empty" }, .{ "file", "other" }, .{ "folder", "file" }, .{ "file", "folder" } }) |names| {
+        const from = try std.fs.path.join(memory.allocator(), &.{ root, names[0] });
+        const to = try std.fs.path.join(memory.allocator(), &.{ root, names[1] });
+        try std.testing.expectError(error.PathAlreadyExists, moveNew(io, from, to));
+        const free_name = try std.mem.concat(memory.allocator(), u8, &.{ to, " 2" });
+        try moveNew(io, from, free_name);
+        try moveNew(io, free_name, from);
+    }
 }
 
 test "a folder is moved once the program that has a file of it open lets go" {

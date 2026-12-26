@@ -288,6 +288,8 @@ pub const mods: Mods = .{
     .order_section = "Mods",
     .downloaded_section = "Downloaded",
     .most_listed = 4,
+    .saved_folder = "kept",
+    .saved_extension = ".dat",
 };
 
 /// The place of each in `options`.

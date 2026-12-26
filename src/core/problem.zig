@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 
 const Refusal = @import("delete.zig").Refusal;
 const engines = @import("engines.zig");
+const mod_change = @import("mod_change.zig");
 const Game = @import("game.zig").Game;
 const Failure = @import("install.zig").Failure;
 const releases = @import("releases.zig");
@@ -45,6 +46,18 @@ pub const Problem = union(enum) {
     delete_failed: struct { folder: []const u8, path: []const u8, err: anyerror, touched: bool },
     /// Nothing was deleted, since the settings can't tell that it started.
     delete_unkept: anyerror,
+    /// The player gave several files or folders as one mod.
+    one_mod_at_a_time,
+    /// What the player gave, called `file`, isn't added to the mods.
+    mod_refused: struct { file: []const u8, why: mod_change.Refusal },
+    /// `file` wasn't added, or the mod `name` removed, because of this error, for the first with this
+    /// file or folder.
+    mod_not_added: struct { file: []const u8, path: []const u8, err: anyerror },
+    mod_not_removed: struct { name: []const u8, err: anyerror },
+    /// The mod was added, and the game leaves out the folders in it.
+    mod_has_folders: []const u8,
+    /// What this is couldn't be deleted after a mod was added or removed.
+    mod_left: []const u8,
     install_failed: Failure,
     /// Nothing was added to an installed game.
     completion_failed: Failure,
@@ -115,6 +128,12 @@ pub const Problem = union(enum) {
             .delete_refused => |what| strings.fill(arena, texts.delete_refused, .{ .folder = what.folder, .reason = try refusal(arena, game, what.why) }),
             .delete_failed => |what| strings.fill(arena, if (what.touched) texts.delete_stopped else texts.delete_failed, .{ .folder = what.folder, .path = what.path, .reason = strings.reason(what.err) }),
             .delete_unkept => |err| strings.fill(arena, texts.delete_unkept, .{ .reason = strings.reason(err) }),
+            .one_mod_at_a_time => texts.one_mod_at_a_time,
+            .mod_refused => |what| modWords(arena, game, what.file, what.why),
+            .mod_not_added => |what| strings.fill(arena, texts.mod_not_added, .{ .file = what.file, .path = what.path, .reason = strings.modReason(what.err) }),
+            .mod_not_removed => |what| strings.fill(arena, texts.mod_not_removed, .{ .name = what.name, .reason = strings.modReason(what.err) }),
+            .mod_has_folders => |name| strings.fill(arena, texts.mod_has_folders, .{ .name = name, .game = game.name }),
+            .mod_left => |path| strings.fill(arena, texts.mod_left, .{ .path = path }),
             .install_failed => |failure| installWords(arena, game, failure.why),
             .completion_failed => |failure| switch (failure.why) {
                 .unwritable => |err| strings.fill(arena, strings.install_problems.unwritable_added, .{ .reason = strings.reason(err) }),
@@ -170,6 +189,23 @@ pub const Problem = union(enum) {
             .gone => texts.gone,
             .other => strings.fill(arena, texts.other, .{ .game = game.name }),
             .unreadable => |err| strings.fill(arena, texts.unreadable, .{ .reason = strings.reason(err) }),
+        };
+    }
+
+    fn modWords(arena: Allocator, game: *const Game, file: []const u8, why: mod_change.Refusal) Allocator.Error![]const u8 {
+        const texts = strings.mod_refusals;
+        return switch (why) {
+            .no_mod => strings.fill(arena, texts.no_mod, .{ .file = file, .extension = game.mods.?.archive_extension }),
+            .several => |names| strings.fill(arena, texts.several, .{ .file = file, .names = names }),
+            .holds_mods => strings.fill(arena, texts.holds_mods, .{ .file = file, .game = game.name }),
+            .unreadable => |err| strings.fill(arena, texts.unreadable, .{ .file = file, .game = game.name, .reason = strings.modReason(err) }),
+            .checksum_differs => strings.fill(arena, texts.checksum_differs, .{ .file = file }),
+            .zip_damaged => strings.fill(arena, texts.zip_damaged, .{ .file = file }),
+            .zip_unsafe => strings.fill(arena, texts.zip_unsafe, .{ .file = file }),
+            .zip_too_large => strings.fill(arena, texts.zip_too_large, .{ .file = file }),
+            .bad_name => |name| strings.fill(arena, texts.bad_name, .{ .name = name, .game = game.name }),
+            .twin => |name| strings.fill(arena, texts.twin, .{ .file = file, .name = name, .game = game.name }),
+            .no_room => |room| strings.fill(arena, texts.no_room, .{ .file = file, .needed = try strings.size(arena, room.needed), .free = try strings.size(arena, room.free) }),
         };
     }
 
@@ -252,6 +288,11 @@ test "a problem says what happened, why, and what to do" {
     try std.testing.expectEqualStrings(
         "The game's folder can't be written, so nothing was added: access is denied. Close the programs that use it, and try again.",
         try added.words(arena, &stand_in.game),
+    );
+    const twin: Problem = .{ .mod_refused = .{ .file = "viper.zip", .why = .{ .twin = "viper.pak" } } };
+    try std.testing.expectEqualStrings(
+        "viper.pak is already among the mods, and Stand-in Game would load both. Remove viper.pak, then add viper.zip again.",
+        try twin.words(arena, &stand_in.game),
     );
     const other: Problem = .{ .archive_refused = .{
         .file = "engine-v1.1.0-linux-aarch64.tar.gz",

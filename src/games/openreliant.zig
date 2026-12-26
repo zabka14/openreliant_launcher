@@ -43,6 +43,8 @@ pub const mods: Mods = .{
     .order_section = "OpenReliantMods",
     .downloaded_section = "OpenReliantInstalledMods",
     .most_listed = 255,
+    .saved_folder = "storage",
+    .saved_extension = ".data",
 };
 
 test engine {

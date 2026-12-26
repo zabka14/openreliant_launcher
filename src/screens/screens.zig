@@ -2,6 +2,7 @@
 
 const std = @import("std");
 
+const mod_questions = @import("mod_questions.zig");
 const unapplied = @import("unapplied.zig");
 const View = @import("view.zig").View;
 
@@ -27,6 +28,7 @@ pub const Screens = struct {
             inline else => |which| @field(screens, @tagName(which)).draw(view),
         }
         unapplied.draw(view);
+        mod_questions.drawReplace(view);
     }
 };
 

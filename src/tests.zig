@@ -44,6 +44,9 @@ test {
     _ = @import("core/mod_manifest.zig");
     _ = @import("core/mod_order.zig");
     _ = @import("core/mod_list.zig");
+    _ = @import("core/mod_source.zig");
+    _ = @import("core/mod_change.zig");
+    _ = @import("core/mod_place.zig");
     _ = @import("core/instance.zig");
     _ = @import("core/pace.zig");
     _ = @import("core/job.zig");
@@ -101,6 +104,7 @@ test {
     _ = @import("screens/listing.zig");
     _ = @import("screens/launch_options.zig");
     _ = @import("screens/mods.zig");
+    _ = @import("screens/mod_questions.zig");
     _ = @import("screens/unapplied.zig");
     _ = @import("screens/screens.zig");
     _ = @import("screens/settings.zig");
@@ -113,6 +117,7 @@ test {
     _ = @import("ui/layout.zig");
     _ = @import("ui/list.zig");
     _ = @import("ui/mod_row.zig");
+    _ = @import("ui/modal.zig");
     _ = @import("ui/page.zig");
     _ = @import("ui/theme.zig");
     _ = @import("ui/widgets.zig");
