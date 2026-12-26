@@ -38,9 +38,13 @@ pub fn main(init: std.process.Init) !u8 {
 
     var given: std.ArrayList(u8) = .empty;
     for (args[1..]) |arg| try given.print(arena, "{s}\n", .{arg});
-    // Written whole under another name first: a test waits for the file, then reads it.
-    try folder.writeFile(io, .{ .sub_path = "arguments.part", .data = given.items });
-    try folder.rename("arguments.part", folder, "arguments.txt", io);
+    // Written whole under another name first: a test waits for the file, then reads it. Each run has its
+    // own name, since the launcher may ask for the version while the game starts.
+    var number: u64 = undefined;
+    io.random(std.mem.asBytes(&number));
+    const part = try std.fmt.allocPrint(arena, "arguments-{x}.part", .{number});
+    try folder.writeFile(io, .{ .sub_path = part, .data = given.items });
+    try folder.rename(part, folder, "arguments.txt", io);
 
     if (std.mem.eql(u8, first, "install")) {
         const before = try read(io, arena, folder, "installs.txt") orelse "";

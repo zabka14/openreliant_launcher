@@ -10,7 +10,7 @@ current screen.
 |---|---|---|
 | `src/core/` | The core | the core |
 | `src/games/` | The games | the games, the core |
-| `src/ui/`, `src/screens/` | The interface | the interface, the core, Dear ImGui |
+| `src/ui/`, `src/screens/` | The interface | the interface, the core, Dear ImGui, the licences the build puts together |
 | `src/platform/` | The platform | the platform, SDL3 |
 | the files in `src/` | The program, which puts the parts together | everything |
 
@@ -31,7 +31,8 @@ the network through the `std.Io` it is given.
   a struct that keeps its state between frames, with a `draw` that takes a `View`: what the program
   gives a screen, and where a screen asks for what it can't do itself, such as opening another one.
 - **A way to add an installation** is a field of `Add` (`src/screens/add.zig`), with its words and what
-  it asks for. Every screen that offers the ways has its button then.
+  it asks for. Every screen that offers the ways has its button then. The first screen asks for them as
+  answers to its question, and doesn't compile until one of its answers leads there (`src/screens/first.zig`).
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
 - **A setting of a game** is a line in the list its description gives, with the section and the key the
   game's file has it under. The settings screen draws it as it is. For StarLancer the list is in
@@ -42,7 +43,7 @@ the network through the `std.Io` it is given.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
 - **Something that can go wrong** is a field in `Problem` (`src/core/problem.zig`), with its text in
-  `strings.problems`.
+  `strings.problems`. `Problem.title` says whether it stops the player ("What goes wrong").
 - **Words** go in the group of their screen in `src/core/strings.zig`. A value in a text has a named
   place, such as `{version}`, which `strings.fill` puts in.
 
@@ -59,6 +60,7 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | File | Holds |
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
+| `src/core/beside.zig` | The engine that comes with an installed game: finding its program |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
@@ -87,7 +89,8 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | `src/core/download.zig` | Getting an engine: the job that looks for the latest release, fetches it, checks it and gives it to the store |
 | `src/core/releases.zig` | What GitHub says of an engine's releases, the names of its archives, and a release's notes as plain text |
 | `src/core/updates.zig` | Looking for a newer release, GitHub's last answer, and what a release is to the player |
-| `src/core/preferences.zig` | What the player chose for the launcher itself |
+| `src/core/preferences.zig` | What the player chose for the launcher itself, and the fields its settings screen shows |
+| `src/core/own_update.zig` | The launcher's own repository, and looking for a newer version of the launcher |
 | `src/core/store.zig` | The engines the launcher keeps: adding one from its archive, wherever the archive comes from, and removing one |
 | `src/core/archive.zig` | Unpacking a `.zip` or a `.tar.gz` |
 | `src/core/tar.zig` | Reading the entries of a tar |
@@ -104,6 +107,54 @@ answers anything else, or a version older than the oldest the launcher drives.
 
 Nothing is changed in the folder the player picks. When it doesn't hold the game and a folder
 directly in it does, the launcher takes that one.
+
+## The first start
+
+Until there is an installation, the home screen asks one question, where the game is
+(`src/screens/first.zig`). The answers are disc images, discs in a drive, and a game that is already
+installed. The first two open the install screen, which then speaks of what the player has, and the third
+opens the system's dialog. Each leads to Play without coming back to the question.
+
+The engine is prepared meanwhile. `src/screens/engine_line.zig` tells it in one line, here, on the install
+screen and on the home screen: how far the download is, or that the engine is missing, with links to use a
+file the player has, to download it, and to cancel.
+
+The player doesn't have to wait for it. `Launcher.installStart` says whether an install can start `now`,
+`later`, once what is on its way is there, or `never`, when something is missing that only the player can
+give. `Launcher.install` then waits (`install_waits`), and `Launcher.update` starts it as soon as it can.
+It also waits for the discs to be read. It stops waiting when a disc turns out wrong, when the player
+cancels or leaves the screen, or when another installation is shown. A download that failed doesn't stop
+the wait: the player can still give the engine.
+
+At later starts the home screen shows the installation and Play. The versions, the folder, the launcher's
+settings and About are links in one line (`first.drawFooter`).
+
+## What goes wrong
+
+`Launcher.report` makes a `Notice` of a `Problem`. A problem that stops the player has a title
+(`Problem.title`), and `src/screens/problem.zig` then takes the place of the current screen. It says what
+happened and why, gives a button for each thing the player can do, and has the log and the page to report
+it where there is one. Escape, or its last button, goes back to the screen that was there.
+
+| Stops the player | What they can do |
+|---|---|
+| The engine can't be downloaded, and there is none to use | Try again, or choose a file. When no release is recent enough: choose a file, or see the releases |
+| The install failed | Try again |
+| The game ended with an error | Play again |
+| The game's program can't be started | Choose the engine, or download it |
+| A copy or a deletion failed | Go back |
+
+The others have no title, and the current screen shows their text: a folder that isn't the game's, for
+one, since the player is where another is picked.
+
+The engine's download has no log.
+
+## The keyboard
+
+Each page is an ImGui window of its own (`shown` in `src/ui/page.zig`), so that the keyboard starts at the
+top of a screen that was just opened, or on its main button. Before the player goes from control to
+control, Enter presses the button that has `ButtonOptions.enter`: Play, and the first button of a problem.
+A button that takes something away never has it.
 
 ## The installation shown
 
@@ -221,6 +272,42 @@ and the installation follows the version in use: one managed version for each en
 `Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
 installation that follows. A version that is only added to the list doesn't become the one in use.
 
+The home screen shows the engine of the installation, and under it a link to each engine that it can
+be switched to at once, from `Launcher.otherEngines`: the version in use, for an installation with an
+external engine, and the external engines that can be used. When the launcher keeps no version, the
+link of the first is `Launcher.manageEngine`, which downloads the latest.
+
+### An engine that comes with a game
+
+OpenReliant's installation guide has the player unpack the archive, and install the game in a folder
+inside it. When the player adds an installed game, `beside.find` looks for a file with the engine's
+exact name in the game's folder, and in the one above. The first that can be used counts, or else the
+first there is.
+
+A program that is found is run to ask for its version, on the same terms as one picked by hand. It is
+left alone, and nothing is said of it, when:
+
+- it is on a CD or a DVD, or on an image of one that the system shows as a disk;
+- the game's folder is itself inside the folder of an installed game, since what is there came with a
+  mod.
+
+The installation is added first, as any other. `Launcher.beside` then holds what was found, and the
+program shows a question (`src/screens/beside.zig`) in place of the current screen:
+
+| The player's choice | What it does |
+|---|---|
+| The launcher does it, which is recommended | `Launcher.manageEngine`: the installation follows the version in use, and the launcher downloads the latest when it has none. The program that is there isn't touched, and isn't on the list |
+| The one that is there | `Launcher.useBeside`: it becomes the installation's external engine, where it is |
+
+A program that is too old, isn't the engine or can't be started leaves the first choice alone, with
+the reason. A player who closes the launcher without an answer has an installation without a choice,
+and isn't asked again.
+
+Nothing is asked when the installation is played with that program already, when the launcher keeps
+that program itself, or when the program is of no use and an external engine plays the installation.
+A game that is on the list already, or is found again in another folder, is asked about only when its
+engine can't be used.
+
 ### Looking for a newer version
 
 `Launcher.begin` starts a `Look` when the launcher opens with an engine, unless the player turned
@@ -269,16 +356,60 @@ only the folder that `store.add` makes for the version, once links are followed.
 anywhere else, the version is taken off the list and its files are left alone. An external engine is
 only ever taken off the list.
 
+## The launcher's own version
+
+`src/core/own_update.zig` names the repository on GitHub that has the launcher, in one place. When the
+launcher opens and `CheckUpdates` is on, it asks GitHub for the latest release there, as it does for the
+engine, and keeps the answer in `cache/`. A newer version is said on the home screen and in About, with
+a button that opens its release page. The launcher neither downloads nor replaces itself. A repository
+without a release is nothing wrong: About then says that no newer launcher is out. A failure is only
+said in About. Pre-releases of the launcher aren't offered: `Prereleases` is about the engine.
+
+## What goes on the network by itself
+
+`CheckUpdates` is the one switch for all of it. Two places read it, `Launcher.begin` and the change of a
+preference in `Launcher.update`, and anything new that the launcher fetches without being asked goes
+there. Turned off, it stops what the launcher is looking for. A download that runs goes on until the player
+cancels it, and one that the player asked for and that waits its turn (`Launcher.managed_due`) still
+starts. Turned on, the launcher looks at once. Tests start the whole launcher with a stand-in network
+and count what it asks for.
+
+## About
+
+The About screen gives the versions, the project's pages and the licence of each library and font in the
+program. `addNotices` in `build.zig` lists these licences: it puts each beside the program, and all of
+them in the program, so that they can be read when the archive's files are gone.
+
+The launcher keeps no statistics and has no account. It never asks for administrator rights: on Windows
+its manifest says so.
+
+## Starting the game right away
+
+With `StartGame`, `Launcher.begin` starts the game by itself when all is in order: an installation is
+there and `ready`, and nothing went wrong, is on its way or waits for an answer: the question about an
+engine that comes with a game, or a disc that an install asks for. Otherwise the launcher opens as usual
+and says what is missing.
+
+The start waits 3 seconds. A screen of its own (`src/screens/starting.zig`) shows them, with a button to
+start at once and one to stay in the launcher. The player who wants to turn this off stays there and opens
+the settings. The launcher starts the game by itself once for each time it opens, so a game that crashes
+isn't started again. It never does so when a game runs already, even once that one has ended.
+
 ## While the game runs
 
 `Launcher.gameRuns` is the one place that says whether the game runs. While it does, the launcher
 starts no other game and changes neither the folder nor the engine. Whatever writes the game's files
 or changes an engine asks it first.
 
-The window minimizes once the game has started, and comes back when it ends. `App.while_playing` can
-also make it stay or close. The launcher learns of both moments from `Launcher.takeTurn`.
+The window minimizes once the game has started, and comes back when it ends. With the preference
+`WhilePlaying` it can also stay, or close. The launcher learns of both moments from `Launcher.takeTurn`.
 
-The game goes on when the launcher closes. The launcher gives it a file to hold, `game.running`, and
+"Close" takes the window away, and the launcher goes on without it until the game ends. When the game ends
+well, the launcher ends too. When it stops with an error, the window comes back with the reason. A second
+start of the launcher during the game brings the window back as well, and the launcher then stays after the
+game. **Unverified:** that macOS takes the launcher out of its Dock meanwhile.
+
+The game goes on when the player closes the launcher. The launcher gives it a file to hold, `game.running`, and
 one that is opened later finds the file held and waits for the game to end. The system lets go of
 the file when the game ends, however it ends, so there is no process id to mistake for another's. On
 Windows the file is open without letting others write to it, and elsewhere it has a lock that the
@@ -292,7 +423,7 @@ What the engine writes to its standard error goes to a file, since the reason a 
 always in the engine's log. When the game ends with anything but success, the launcher shows the
 engine's reason and sets one file aside in `logs/`: how the game ended, the last 64 KiB of its
 standard error, and its log, of which it takes the last 8 MiB. It keeps the last 10 of these files.
-A log older than the run is left out. The home screen then has a button that opens the file, and one
+A log older than the run is left out. The screen that says so has a button that opens the file, and one
 that opens the page to report a problem, both from the engine's description. Nothing outside the
 launcher opens without a click.
 
@@ -562,7 +693,8 @@ of the launcher until it does.
 
 ## Installing the game
 
-`Launcher.install` installs the game shown from what `Discs.request` gives, in `Launcher.destination`:
+`Launcher.install` installs the game shown from what `Discs.request` gives, in `Launcher.destination`.
+It may wait first ("The first start").
 
 1. `src/core/destination.zig` looks at the folder again, and makes it if it isn't there. It refuses a
    folder that holds the game, that can't be written to, or whose disk lacks the room that the game's
@@ -742,6 +874,10 @@ What takes time runs in a `Job` (`src/core/job.zig`), on a thread of its own:
 - work that needs an answer waits in `ask` until the interface calls `answer`;
 - `cancel` returns at once, and makes the call the work is waiting in return `error.Canceled`.
 
+A look at a folder or a file the player picked is short, and shows no way to stop it. One that takes more
+than a second (`Launcher.isCheckLong`), as on a disk that sleeps or a network that is gone, can be
+cancelled (`Launcher.cancelCheck`). A folder that was made for an install is then removed again.
+
 The window waits for the system's events when nothing happens. `window.wake`, given to a job, makes
 it draw a frame when the job has something to say.
 
@@ -762,6 +898,7 @@ the user (`src/platform/user_folder.zig`).
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
 | `engines/` | The engines the launcher downloaded, as `<engine>/<version>/` |
 | `downloads/` | What isn't finished yet. Deleted when it is empty |
+| `cache/openreliant-launcher-releases.json` | GitHub's last answer about the launcher's latest release |
 | `cache/<engine>-releases.json` | GitHub's last answer about the engine's latest release. With pre-releases, `cache/<engine>-prereleases.json` |
 | `games/` | The games installed where the launcher proposes |
 
@@ -782,15 +919,19 @@ The settings have these sections:
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |
 
-The preferences are in `[Launcher]`, and `Preferences.of` is the one place that reads them. A screen to
-change them comes with issue #16.
+The preferences are in `[Launcher]`. `Preferences.of` is the one place that reads them, and
+`Launcher.setPreference` the one that changes them. The launcher's settings screen
+(`src/screens/preferences.zig`) draws the list in `src/core/preferences.zig`. A new preference is a field
+of `Preferences`, its key, its words and a line of that list.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `CheckUpdates` | `yes` | The launcher may go on the network by itself. With `no` it connects only when the player asks |
 | `AutomaticUpdates` | `no` | An update of the engine is installed without a click |
 | `Prereleases` | `no` | Pre-releases are offered too |
-| `OlderVersions` | `1` | How many versions older than the one in use are kept, up to 255 |
+| `OlderVersions` | `1` | How many versions older than the one in use are kept, up to 255. The screen goes up to 10. A lower number holds from the next update on |
+| `WhilePlaying` | `minimize` | What the window does when the game starts: `stay`, `minimize` or `close` |
+| `StartGame` | `no` | The launcher starts the game as it opens |
 
 An entry that this version doesn't understand stays in the file, and its id isn't given again.
 

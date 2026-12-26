@@ -79,6 +79,10 @@ pub const home = struct {
     pub const getting = "You can play as soon as the download is over.";
     pub const cancel_download = "Cancel download";
     pub const again = "Play again";
+    /// Under the engine, to switch to another one.
+    pub const use_kept = "Use the launcher's version {version}";
+    pub const use_own = "Use your copy in {folder}, version {version}";
+    pub const manage_engine = "Let the launcher look after {engine}";
     pub const looking = "Looking for the latest {engine}...";
     pub const downloading = "Downloading {engine} {version}: {done} of {total}";
     pub const unpacking = "Checking and unpacking {engine} {version}...";
@@ -127,6 +131,20 @@ pub const versions = struct {
     pub const confirm_last = "{engine} {version} is in use. Without it, {game} can't be played until you get another version.";
     pub const remove_anyway = "Remove anyway";
     pub const keep = "Keep it";
+};
+
+/// The question about the engine that came with a game, `src/screens/beside.zig`.
+pub const beside = struct {
+    pub const title = "Who looks after {engine}?";
+    pub const found = "{engine} {version} came with this game: {file}";
+    pub const too_old = "{engine} {version} came with this game, but it is too old for this launcher, which needs {minimum} or later: {file}";
+    pub const stranger = "This program came with the game, but it isn't {engine}: {file}";
+    pub const unstartable = "This program came with the game, but it can't be started, because {reason}: {file}";
+    pub const manage = "Let the launcher do it";
+    pub const manage_recommended = manage ++ " (recommended)";
+    pub const manage_what = "The launcher keeps its own copy of {engine}, and downloads one if it has none. It tells you when a newer version is out. The program that is there stays as it is.";
+    pub const use = "Use the one that is there";
+    pub const use_what = "The launcher runs it where it is, and never changes or deletes it. You update it yourself.";
 };
 
 /// The screen that installs from disc images, `src/screens/install.zig`, and what the launcher says of
@@ -236,6 +254,80 @@ pub const settings = struct {
     pub const no_hdr = "Your display isn't in HDR now. Turn it on in the system's settings first.";
     /// Under a page: the settings that the engine is too old for.
     pub const too_new = "Not in {engine} {version}: {settings}.";
+};
+
+/// The screen of the launcher's own settings, `src/screens/preferences.zig`, and the settings
+/// themselves (`src/core/preferences.zig`).
+pub const preferences = struct {
+    pub const title = "Launcher settings";
+    pub const open = "Launcher settings";
+    pub const about = "Saved as you change them.";
+    pub const groups = struct {
+        pub const playing = "Playing";
+        pub const updates = "Updates";
+    };
+    pub const while_playing = struct {
+        pub const label = "When the game starts";
+        pub const explanation = "A closed launcher comes back only to say why the game stopped with an error.";
+        pub const stay = "Keep the launcher open";
+        pub const minimize = "Minimize the launcher";
+        pub const close = "Close the launcher";
+    };
+    pub const start_game = struct {
+        pub const label = "Start the game right away";
+        pub const explanation = "A few seconds after the launcher opens, when everything is in order. You can stop it there.";
+    };
+    pub const check_updates = struct {
+        pub const label = "Check for updates";
+        pub const explanation = "Of the engine, the mods and the launcher. When off, the launcher connects only when you ask it to.";
+    };
+    pub const automatic_updates = struct {
+        pub const label = "Install engine updates automatically";
+        pub const explanation = "Without asking first.";
+    };
+    pub const prereleases = struct {
+        pub const label = "Offer pre-releases of the engine";
+        pub const explanation = "Versions still being tested.";
+    };
+    pub const older_versions = struct {
+        pub const label = "Older engine versions to keep";
+        pub const explanation = "To go back to. The others are removed after an update.";
+    };
+};
+
+/// The screen before the game that starts right away, `src/screens/starting.zig`.
+pub const starting = struct {
+    pub const checking = "Checking that everything is in order...";
+    pub const soon = "{game} starts in {seconds}...";
+    pub const now = "Start now";
+    pub const stay = "Stay in the launcher";
+    pub const why = "Stay in the launcher to turn this off in its settings.";
+};
+
+/// The screen about the launcher, `src/screens/about.zig`.
+pub const about = struct {
+    pub const open = "About";
+    pub const title = "About";
+    pub const free = "Free software. It keeps no statistics, and has no account.";
+    pub const versions = "Versions";
+    pub const program = "{name} {version}, for {system}";
+    pub const engine = "{engine} {version}";
+    pub const no_engine = "{engine}: none yet";
+    pub const links = "Links";
+    pub const project = "Launcher's project";
+    pub const report = "Report a launcher problem";
+    pub const engine_project = "{engine}'s project";
+    pub const licenses = "Licenses";
+    pub const license = "The license of a part of the launcher.";
+    pub const read = "Read";
+    pub const open_page = "Open";
+    pub const check = "Check for updates";
+    pub const checking = "Looking for a newer launcher...";
+    pub const check_failed = "A newer launcher can't be looked for: {reason}.";
+    pub const latest = "No newer launcher is out.";
+    /// A newer version of the launcher itself (`src/core/own_update.zig`).
+    pub const available = "{name} {version} is available.";
+    pub const release_page = "Release page";
 };
 
 /// The screen of the installations, `src/screens/library.zig`.

@@ -86,13 +86,20 @@ pub fn draw(view: *View) void {
 }
 
 /// The last line of this screen and the home screen: the launcher's version, and links to what isn't
-/// needed to play.
+/// needed to play. A newer launcher has a line above.
 pub fn drawFooter(view: *View, has_folder: bool) void {
+    if (view.launcher.own.newer(view.version)) |newer| {
+        const words = strings.about;
+        widgets.noteBeforeLinks(gui.fill(words.available, .{ .name = strings.launcher.name, .version = gui.print("{f}", .{newer.version}) }));
+        if (widgets.linkAfter(words.release_page, true)) view.open = .{ .page = newer.page };
+    }
     widgets.noteBeforeLinks(gui.fill(strings.launcher.about, .{ .version = view.version }));
     if (widgets.linkAfter(strings.versions.open, true)) view.go = .versions;
     if (has_folder and widgets.linkAfter(strings.actions.open_folder, true)) {
         view.open = .{ .folder = view.launcher.installation().?.folder };
     }
+    if (widgets.linkAfter(strings.preferences.open, true)) view.go = .preferences;
+    if (widgets.linkAfter(strings.about.open, true)) view.go = .about;
 }
 
 const testing = std.testing;

@@ -589,7 +589,7 @@ test "a disc that moves leaves what is still being read alone" {
         try testing.io.sleep(.fromMilliseconds(5), .awake);
     }
     try fixture.expect(.{ .{ "slow", "Reading the disc..." }, .{ "b", "Disc 2" } });
-    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "slow", .data = "disc 1" });
+    try stand_in.replaceFile(fixture.tmp.dir, "slow", "disc 1");
     try fixture.settle();
     try fixture.expect(.{ .{ "slow", "Disc 1, First release" }, .{ "b", "Disc 2" } });
 }

@@ -1,5 +1,5 @@
 //! What the standard library doesn't do with a disk: tell how much room it has, tell where another
-//! disk starts, and wait on the programs that keep a folder from being moved.
+//! disk starts, tell a disc, and wait on the programs that keep a folder from being moved.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -53,6 +53,37 @@ fn statx(folder: Io.Dir) !std.os.linux.Statx {
     return stat;
 }
 
+/// Whether an open file is on a CD or a DVD, or on an image of one that the system shows as a disk. Also
+/// when the system doesn't say, for a caller that keeps away from discs.
+pub fn isOptical(file: Io.File) bool {
+    switch (builtin.os.tag) {
+        .windows => {
+            const windows = std.os.windows;
+            var status: windows.IO_STATUS_BLOCK = undefined;
+            var device: windows.FILE.FS_DEVICE_INFORMATION = undefined;
+            if (windows.ntdll.NtQueryVolumeInformationFile(file.handle, &status, &device, @sizeOf(@TypeOf(device)), .Device) != .SUCCESS) return true;
+            return switch (device.DeviceType.FileDevice) {
+                .CD_ROM, .CD_ROM_FILE_SYSTEM, .DVD => true,
+                else => false,
+            };
+        },
+        .linux => {
+            const linux = std.os.linux;
+            var status: extern struct { kind: c_long, rest: [248]u8 } = undefined;
+            if (linux.errno(linux.syscall2(.fstatfs, @intCast(file.handle), @intFromPtr(&status))) != .SUCCESS) return true;
+            const iso9660 = 0x9660;
+            const udf = 0x15013346;
+            return status.kind == iso9660 or status.kind == udf;
+        },
+        else => {
+            var status: DiskStatus = undefined;
+            if (fstatfs(file.handle, &status) != 0) return true;
+            const kind = std.mem.sliceTo(&status.kind, 0);
+            return std.mem.eql(u8, kind, "cd9660") or std.mem.eql(u8, kind, "udf");
+        },
+    }
+}
+
 /// How long `move` waits, at most.
 const move_tries = 40;
 const move_wait: Io.Duration = .fromMilliseconds(250);
@@ -92,6 +123,28 @@ const Status = extern struct {
 
     const Count = if (builtin.os.tag.isDarwin()) c_uint else c_ulong;
 };
+
+/// The start of macOS's `struct statfs`, with room for its end.
+const DiskStatus = extern struct {
+    counts: [72]u8 align(8),
+    /// The name of the file system.
+    kind: [16]u8,
+    rest: [2200]u8,
+};
+
+/// On Intel the plain name is an older call, with a smaller `struct statfs`.
+const fstatfs = @extern(*const fn (file: c_int, status: *DiskStatus) callconv(.c) c_int, .{
+    .name = if (builtin.cpu.arch == .x86_64) "fstatfs$INODE64" else "fstatfs",
+});
+
+test isOptical {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile(io, "file", .{});
+    defer file.close(io);
+    try std.testing.expect(!isOptical(file));
+}
 
 test isMount {
     const io = std.testing.io;

@@ -4,13 +4,16 @@
 
 test {
     _ = @import("app.zig");
+    _ = @import("app_test.zig");
     _ = @import("architecture.zig");
     _ = @import("cli.zig");
     _ = @import("main.zig");
     _ = @import("core/archive.zig");
+    _ = @import("core/own_update.zig");
     _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
     _ = @import("core/stand_in_archive.zig");
+    _ = @import("core/beside.zig");
     _ = @import("core/condition.zig");
     _ = @import("core/copy.zig");
     _ = @import("core/delete.zig");
@@ -78,6 +81,7 @@ test {
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
     _ = @import("screens/add.zig");
+    _ = @import("screens/beside.zig");
     _ = @import("screens/confirm.zig");
     _ = @import("screens/home.zig");
     _ = @import("screens/first.zig");
@@ -85,6 +89,9 @@ test {
     _ = @import("screens/problem.zig");
     _ = @import("screens/install.zig");
     _ = @import("screens/library.zig");
+    _ = @import("screens/preferences.zig");
+    _ = @import("screens/about.zig");
+    _ = @import("screens/starting.zig");
     _ = @import("screens/mods.zig");
     _ = @import("screens/unapplied.zig");
     _ = @import("screens/screens.zig");

@@ -17,6 +17,9 @@ pub const Screens = struct {
     settings: @import("settings.zig").Settings = .{},
     library: @import("library.zig").Library = .{},
     mods: @import("mods.zig").Mods = .{},
+    preferences: @import("preferences.zig").PreferencesScreen = .{},
+    about: @import("about.zig").About = .{},
+    starting: @import("starting.zig").StartingScreen = .{},
 
     pub fn draw(screens: *Screens, screen: Screen, view: *View) void {
         const stopped = if (view.launcher.notice) |notice| if (notice.title != null) notice else null else null;
