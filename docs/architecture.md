@@ -48,7 +48,8 @@ game while it runs, and the last problem. The screens show it. `App.update` lets
 jobs sent at each frame, and while the window is minimised.
 
 `src/core/game.zig` says what the launcher asks of a game: its name, its engine, whether a folder
-holds it, what the engine is given to play it, and the settings the player can change. `src/games/` answers for each game.
+holds it, what the engine is given to play it, and the settings the player can change. `src/games/`
+answers for each game.
 
 | File | Holds |
 |---|---|
