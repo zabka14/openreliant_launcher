@@ -4,8 +4,9 @@ A launcher for [OpenReliant](https://github.com/OpenReliant/openreliant), the op
 reimplementation of StarLancer's engine. It will get OpenReliant, install the game from your own
 discs, and start it.
 
-**Status:** the launcher opens its window with an empty home screen. It doesn't download, install or
-start anything yet: the [issues](../../issues) hold the plan.
+**Status:** the launcher starts a game that is already installed, with an OpenReliant program that is
+already on the machine (1.1.0-rc.3 or later). It doesn't download or install anything yet: the
+[issues](../../issues) hold the plan.
 
 The launcher ships nothing of the game: you need your own copy of StarLancer.
 
