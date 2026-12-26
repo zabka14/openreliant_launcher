@@ -21,6 +21,8 @@ pub const View = struct {
     machine: sheets.Machine = .{},
     /// Set to change the game's settings.
     set: ?sheets.Sheet.Wish = null,
+    /// Set to take the look of the game's original installer, or the neutral one.
+    set_look: ?bool = null,
     /// Set to download the engine.
     download: bool = false,
     /// Set to install the newer engine that `Launcher.offer` gives, when `Launcher.canUpdate`.

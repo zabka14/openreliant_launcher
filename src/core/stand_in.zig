@@ -12,6 +12,7 @@ const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
 const Option = @import("options.zig").Option;
 const Setting = @import("game_settings.zig").Setting;
+const look = @import("look.zig");
 const Mods = @import("mods.zig").Description;
 
 /// Copies of the program in `stand_in_program.zig`, each in a temporary folder of its own with the
@@ -170,6 +171,7 @@ pub const game: Game = .{
     .arguments = arguments,
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
     .mods = &mods,
+    .look = &look.stand_in.description,
 };
 
 /// Mods as another game might have them.
@@ -335,7 +337,10 @@ fn inspect(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) con
     const file = try std.fs.path.join(arena, &.{ path, "game.dat" });
     Io.Dir.cwd().access(io, file, .{}) catch |err| return switch (err) {
         error.Canceled => |canceled| canceled,
-        error.FileNotFound => if (Io.Dir.cwd().access(io, path, .{})) |_| .{ .missing = "game.dat" } else |_| .no_folder,
+        error.FileNotFound => if (Io.Dir.cwd().access(io, try std.fs.path.join(arena, &.{ path, look.stand_in.description.library }), .{})) |_|
+            // The files of its first disc.
+            .{ .medium = disc_texts.get("disc 1").? }
+        else |_| if (Io.Dir.cwd().access(io, path, .{})) |_| .{ .missing = "game.dat" } else |_| .no_folder,
         else => .{ .unreadable = err },
     };
     return .{ .installed = try arena.dupe(u8, path) };

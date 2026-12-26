@@ -17,12 +17,16 @@ pub const Preferences = struct {
     prereleases: bool = false,
     /// How many versions of the engine older than the one in use are kept.
     older_versions: u8 = 1,
+    /// Whether the launcher takes the look of the game's original installer, once it has read one from
+    /// the player's disc (`look.zig`).
+    disc_look: bool = true,
 
     pub const key = struct {
         pub const check_updates = "CheckUpdates";
         pub const automatic_updates = "AutomaticUpdates";
         pub const prereleases = "Prereleases";
         pub const older_versions = "OlderVersions";
+        pub const disc_look = "DiscLook";
     };
 
     /// What `settings` say. A key that is missing or that can't be read has its default.

@@ -46,6 +46,7 @@ pub const Home = struct {
             drawChoices(view);
             drawOffer(launcher);
             widgets.note(gui.fill(strings.launcher.about, .{ .version = view.version }));
+            drawLook(view);
         }
         // An install or a copy is what the player asked for, so it comes before a download.
         if (launcher.installRuns()) {
@@ -77,6 +78,15 @@ pub const Home = struct {
                 };
             }
         }
+    }
+
+    /// The switch between the neutral look and the game's. It belongs with the launcher's settings (issue
+    /// #16).
+    fn drawLook(view: *View) void {
+        const launcher = view.launcher;
+        if (!launcher.offersLook()) return;
+        const on = launcher.preferences().disc_look;
+        if (widgets.link(if (on) strings.home.leave_look else strings.home.take_look, .{ .width = gui.px(400) })) view.set_look = !on;
     }
 
     pub fn drawProgress(copying: Launcher.Copying) void {

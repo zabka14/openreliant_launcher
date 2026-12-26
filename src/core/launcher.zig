@@ -27,11 +27,15 @@ const held = @import("held.zig");
 const installs = @import("install.zig");
 const launch = @import("launch.zig");
 const leftovers = @import("leftovers.zig");
+const looks = @import("look.zig");
+const Look = looks.Look;
+const Wardrobe = looks.Wardrobe;
 const ModList = @import("mod_list.zig").ModList;
 const library = @import("library.zig");
 const Pace = @import("pace.zig").Pace;
 const Problem = @import("problem.zig").Problem;
-const Settings = @import("settings.zig").Settings;
+const settings_file = @import("settings.zig");
+const Settings = settings_file.Settings;
 const Sheet = @import("sheet.zig").Sheet;
 const Target = @import("releases.zig").Target;
 const Value = @import("field.zig").Value;
@@ -140,6 +144,8 @@ pub const Launcher = struct {
     installing: ?Installing = null,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
     left_running: ?Pace = null,
+    /// The look of the game's original installer. `look` gives it, when the player wants one.
+    wardrobe: Wardrobe,
     turn: ?Turn = null,
     notice: ?Notice = null,
     notice_memory: std.heap.ArenaAllocator,
@@ -261,6 +267,8 @@ pub const Launcher = struct {
         const game = if (installations.current()) |shown| shown.game else games[0];
         var discs: Discs = try .init(gpa, io, wake, game);
         errdefer discs.deinit();
+        var wardrobe: Wardrobe = try .init(gpa, io, wake, game.id, game.look, settings.folder);
+        errdefer wardrobe.deinit();
         const left_running = if (settings.folder) |data| isGameHeld(io, data.path) else false;
         var launcher: Launcher = .{
             .gpa = gpa,
@@ -272,6 +280,7 @@ pub const Launcher = struct {
             .library = installations,
             .left_running = if (left_running) .{} else null,
             .discs = discs,
+            .wardrobe = wardrobe,
             .destination_memory = .init(gpa),
             .notice_memory = .init(gpa),
             .news = .init(gpa),
@@ -303,6 +312,7 @@ pub const Launcher = struct {
         if (launcher.removing) |removing| removing.job.destroy();
         launcher.news.deinit();
         launcher.discs.deinit();
+        launcher.wardrobe.deinit();
         launcher.library.deinit();
         launcher.engines.deinit();
         launcher.destination_memory.deinit();
@@ -321,6 +331,32 @@ pub const Launcher = struct {
     /// What the player chose for the launcher itself.
     pub fn preferences(launcher: *const Launcher) Preferences {
         return .of(launcher.settings);
+    }
+
+    /// The look the player gets, or null for the neutral one.
+    pub fn look(launcher: *const Launcher) ?*const Look {
+        if (!launcher.preferences().disc_look) return null;
+        return if (launcher.wardrobe.look) |*worn| worn else null;
+    }
+
+    /// Whether the player can choose between looks: there is one, or they turned it off.
+    pub fn offersLook(launcher: *const Launcher) bool {
+        return launcher.game.look != null and (launcher.wardrobe.look != null or !launcher.preferences().disc_look);
+    }
+
+    /// Takes the look of the game's original installer, or the neutral one.
+    pub fn setLook(launcher: *Launcher, on: bool) Allocator.Error!void {
+        launcher.settings.file.set(settings_file.own_section, Preferences.key.disc_look, if (on) "yes" else "no") catch |err| return launcher.report(.{ .not_kept = err });
+        try launcher.keep();
+    }
+
+    /// The disc that may have a look, once it was recognised.
+    fn lookDisc(launcher: *const Launcher) ?[]const u8 {
+        const described = launcher.game.look orelse return null;
+        return switch (launcher.discs.status(described.medium)) {
+            .found => |found| if (found == .medium) launcher.discs.pathOf(described.medium) else null,
+            else => null,
+        };
     }
 
     /// The installation the player selected: Play starts it, and every screen is about it.
@@ -1314,6 +1350,7 @@ pub const Launcher = struct {
     /// Takes in what happened since the last call. Called at each frame, and when there is no frame
     /// to draw.
     pub fn update(launcher: *Launcher) Allocator.Error!void {
+        if (launcher.preferences().disc_look) try launcher.wardrobe.update(launcher.lookDisc());
         if (launcher.surveying) |surveying| {
             while (surveying.next()) |event| switch (event) {
                 // The player may have changed the list since.
@@ -1796,6 +1833,16 @@ const Fixture = struct {
         return error.TestTimedOut;
     }
 
+    /// Lets the frames pass until there is a look.
+    fn waitLook(fixture: *Fixture) !void {
+        for (0..2000) |_| {
+            try fixture.launcher.update();
+            if (fixture.launcher.look() != null) return;
+            try testing.io.sleep(.fromMilliseconds(5), .awake);
+        }
+        return error.TestTimedOut;
+    }
+
     /// Picks a new folder that holds the game, and the stand-in.
     fn pickBoth(fixture: *Fixture, name: []const u8) !void {
         try fixture.launcher.pickFolder(try fixture.makeGame(name));
@@ -2019,6 +2066,35 @@ test "a disc waits for the engine, and an installed game given for one is added"
     try testing.expectEqualStrings(folder, launcher.installation().?.folder);
     try testing.expect(launcher.discs.status(1) == .empty);
     try testing.expect(launcher.discs.status(0) == .found);
+}
+
+test "the look of a disc that the player gives is taken, and found again at the next start" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    try fixture.program.tmp.dir.createDirPath(testing.io, "disc");
+    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc/DRESS.DLL", .data = try @import("pe_resources.zig").build(arena, &.{
+        .{ .kind = "PNG", .name = "SKY", .data = try looks.stand_in.picture(arena, 6, 5, .{ 10, 20, 30 }) },
+    }) });
+    try testing.expectEqual(null, launcher.look());
+    try launcher.pickDisc(0, try fixture.path("disc"));
+    try fixture.waitLook();
+    try testing.expectEqual(6, launcher.look().?.backgrounds.get(.home).?.picture.width);
+    try testing.expectEqual(null, launcher.notice);
+
+    // Off, it goes away at once, and isn't read.
+    try testing.expect(launcher.offersLook());
+    try launcher.setLook(false);
+    try testing.expectEqual(null, launcher.look());
+    try fixture.restart();
+    launcher = &fixture.launcher;
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.wardrobe.look);
+    try testing.expect(launcher.offersLook());
+    try launcher.setLook(true);
+    try fixture.waitLook();
+    try testing.expect(launcher.look() != null);
 }
 
 test "a download is for the installation shown when it started" {

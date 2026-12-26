@@ -68,6 +68,9 @@ pub const home = struct {
     pub const deleting = "Deleting {folder}.";
     pub const progress = "{done} of {total}";
     pub const show_install = "Show install";
+    /// What gives the launcher the other look (`src/core/look.zig`).
+    pub const take_look = "Use the original installer's look";
+    pub const leave_look = "Use the launcher's own look";
     pub const mods_waiting = "Ready to play. The changes to the mods aren't applied yet.";
     /// After the game stopped with an error.
     pub const open_log = "Open log";

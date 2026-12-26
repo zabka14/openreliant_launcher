@@ -5,6 +5,7 @@ const c = @import("c");
 
 const fonts = @import("fonts.zig");
 const gui = @import("gui.zig");
+const skin = @import("skin.zig");
 const theme = @import("theme.zig");
 
 /// The screen's title.
@@ -300,7 +301,14 @@ pub fn button(words: []const u8, options: ButtonOptions) bool {
     defer c.ImGui_PopID();
     c.ImGui_BeginDisabled(!options.enabled);
     defer c.ImGui_EndDisabled();
-    const colored = options.kind == .main and options.enabled;
+    const width = options.width orelse if (options.kind == .main) @as(f32, 160) else 0;
+    const shown = gui.z(words);
+    // ImGui makes one without a width fit its words the same way.
+    const fitted = if (width > 0) gui.px(width) else c.ImGui_CalcTextSize(shown).x + 2 * c.ImGui_GetStyle().*.FramePadding.x;
+    const main = options.kind == .main and options.enabled;
+    const dress: skin.Dress = .begin(.{ .x = fitted, .y = gui.px(button_height) }, options.enabled, main);
+    defer dress.end();
+    const colored = main and !dress.worn;
     if (colored) {
         c.ImGui_PushStyleColor(c.ImGuiCol_Button, theme.accent);
         c.ImGui_PushStyleColor(c.ImGuiCol_ButtonHovered, theme.accent_hover);
@@ -308,8 +316,8 @@ pub fn button(words: []const u8, options: ButtonOptions) bool {
         c.ImGui_PushStyleColor(c.ImGuiCol_Text, theme.on_accent);
     }
     defer if (colored) c.ImGui_PopStyleColorEx(4);
-    const width = options.width orelse if (options.kind == .main) @as(f32, 160) else 0;
-    const pressed = c.ImGui_ButtonEx(gui.z(words), .{ .x = gui.px(width), .y = gui.px(button_height) });
+    const pressed = c.ImGui_ButtonEx(shown, .{ .x = gui.px(width), .y = gui.px(button_height) });
+    if (pressed) skin.notePress();
     c.ImGui_SameLine();
     return pressed;
 }
