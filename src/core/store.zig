@@ -91,7 +91,7 @@ pub fn add(arena: Allocator, io: Io, store: Store, engine: *const Engine, target
         error.FileNotFound => return .{ .refused = .not_engine },
         else => |other| return other,
     };
-    switch (try engines.ask(arena, io, engine, program)) {
+    switch (try engines.askOwn(arena, io, engine, program)) {
         .version => |version| if (version.order(name.version) != .eq) return .{ .refused = .not_engine },
         .too_old => |version| return .{ .refused = .{ .too_old = version } },
         .stranger => return .{ .refused = .not_engine },
@@ -406,7 +406,7 @@ test "an archive becomes an engine in a folder of its version, with all it holds
         try testing.expectFmt(version, "{f}", .{added.version});
         try testing.expect(std.fs.path.isAbsolute(added.program));
         // It runs from there, with what came beside it.
-        const answer = try engines.ask(arena, testing.io, &stand_in.engine, added.program);
+        const answer = try engines.askOwn(arena, testing.io, &stand_in.engine, added.program);
         try testing.expect(answer.version.order(added.version) == .eq);
         const tool = try std.fs.path.join(arena, &.{ std.fs.path.dirname(added.program).?, "tool.txt" });
         try Io.Dir.cwd().access(testing.io, tool, .{});

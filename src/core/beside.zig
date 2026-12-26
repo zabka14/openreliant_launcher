@@ -6,7 +6,6 @@ const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-const disk = @import("disk.zig");
 const engines = @import("engines.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
@@ -33,43 +32,27 @@ pub const Beside = struct {
 pub fn find(arena: Allocator, io: Io, game: *const Game, folder: []const u8) contract.InspectError!?Beside {
     const name = try std.mem.concat(arena, u8, &.{ game.engine.program, builtin.target.exeFileExt() });
     var first: ?Beside = null;
-    var in_mod: ?bool = null;
     for ([_]?[]const u8{ folder, std.fs.path.dirname(folder) }) |place| {
         const program = try std.fs.path.join(arena, &.{ place orelse continue, name });
-        if (!try isInstalled(io, program)) continue;
-        if (in_mod == null) in_mod = try isInAnother(arena, io, game, folder);
-        if (in_mod.?) return null;
-        const found: Beside = .{ .program = program, .answer = try engines.ask(arena, io, game.engine, program) };
+        if (!try isFile(io, program)) continue;
+        const found: Beside = .{ .program = program, .answer = try engines.ask(arena, io, game, program) };
+        if (found.answer == .unstartable) switch (found.answer.unstartable) {
+            error.OnDisc, error.InMod => continue,
+            else => {},
+        };
         if (found.answer == .version) return found;
         if (first == null) first = found;
     }
     return first;
 }
 
-/// Whether `path` is a file, and not one of a disc. A folder can have the engine's name too.
-fn isInstalled(io: Io, path: []const u8) Io.Cancelable!bool {
-    const file = Io.Dir.cwd().openFile(io, path, .{}) catch |err| return switch (err) {
+/// Whether `path` is a file: a folder can have the engine's name too.
+fn isFile(io: Io, path: []const u8) Io.Cancelable!bool {
+    const stat = Io.Dir.cwd().statFile(io, path, .{}) catch |err| return switch (err) {
         error.Canceled => |canceled| canceled,
         else => false,
     };
-    defer file.close(io);
-    const stat = file.stat(io) catch |err| return switch (err) {
-        error.Canceled => |canceled| canceled,
-        else => false,
-    };
-    return stat.kind == .file and !disk.isOptical(file);
-}
-
-/// Whether `folder` is inside the folder of another installed game. A game keeps its mods in its folder,
-/// so what is there came with one.
-fn isInAnother(arena: Allocator, io: Io, game: *const Game, folder: []const u8) contract.InspectError!bool {
-    var above = folder;
-    while (std.fs.path.dirname(above)) |parent| : (above = parent) {
-        const found = try game.inspect(arena, io, parent, null);
-        // It also finds a game in a folder of the one it looks at, such as this one.
-        if (found == .installed and std.mem.eql(u8, found.installed, parent)) return true;
-    }
-    return false;
+    return stat.kind == .file;
 }
 
 const testing = std.testing;

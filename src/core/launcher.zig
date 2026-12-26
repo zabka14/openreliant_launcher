@@ -1609,7 +1609,7 @@ pub const Launcher = struct {
         if (launcher.engine()) |shown| for (programs) |*program| {
             if (std.mem.eql(u8, program.id, shown.id)) std.mem.swap(engines.Installed, &programs[0], program);
         };
-        job.start(survey, .{ folders, programs }) catch |err| {
+        job.start(survey, .{ launcher.game, folders, programs }) catch |err| {
             try launcher.report(.{ .no_thread = err });
             return job.destroy();
         };
@@ -1617,17 +1617,17 @@ pub const Launcher = struct {
     }
 
     /// What `folders` and `programs` point at is in the lists' memory, which lives longer than the job.
-    fn survey(job: *Survey, folders: []const library.Installation, programs: []const engines.Installed) Io.Cancelable!void {
-        surveyAll(job, folders, programs) catch |err| switch (err) {
+    fn survey(job: *Survey, game: *const Game, folders: []const library.Installation, programs: []const engines.Installed) Io.Cancelable!void {
+        surveyAll(job, game, folders, programs) catch |err| switch (err) {
             error.Canceled => |canceled| return canceled,
             error.OutOfMemory => return job.send(.{ .failed = err }),
         };
     }
 
-    fn surveyAll(job: *Survey, folders: []const library.Installation, programs: []const engines.Installed) !void {
+    fn surveyAll(job: *Survey, game: *const Game, folders: []const library.Installation, programs: []const engines.Installed) !void {
         const first = @min(1, folders.len);
         try surveyFolders(job, folders[0..first]);
-        for (programs) |program| try job.send(.{ .engine = .{ .id = program.id, .answer = try engines.askAgain(job.arena(), job.io, program) } });
+        for (programs) |program| try job.send(.{ .engine = .{ .id = program.id, .answer = try engines.askAgain(job.arena(), job.io, game, program) } });
         try surveyFolders(job, folders[first..]);
     }
 
@@ -2288,7 +2288,7 @@ pub const Launcher = struct {
             };
             return job.send(.{ .archive = outcome });
         }
-        const answer = engines.ask(job.arena(), job.io, game.engine, path) catch |err| switch (err) {
+        const answer = engines.ask(job.arena(), job.io, game, path) catch |err| switch (err) {
             error.Canceled => |canceled| return canceled,
             error.OutOfMemory => return job.send(.{ .failed = err }),
         };

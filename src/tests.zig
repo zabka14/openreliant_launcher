@@ -70,6 +70,7 @@ test {
     _ = @import("core/preferences.zig");
     _ = @import("core/updates.zig");
     _ = @import("core/library.zig");
+    _ = @import("core/mark.zig");
     _ = @import("core/launch.zig");
     _ = @import("core/listing.zig");
     _ = @import("core/launch_options.zig");

@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const disk = @import("disk.zig");
 const Game = @import("game.zig").Game;
 const paths = @import("paths.zig");
 const process = @import("process.zig");
@@ -87,10 +88,41 @@ pub const Answer = union(enum) {
 /// An engine answers at once. The time leaves room for a system that checks a new program first.
 const answer_limits: process.Limits = .{ .time = .fromSeconds(15), .output = 4096 };
 
-/// Asks the program at `path` for its version. A program that isn't named as the engine is refused
-/// without being run: it may be one that does something else when it starts.
-pub fn ask(arena: Allocator, io: Io, engine: *const Engine, path: []const u8) (Allocator.Error || Io.Cancelable)!Answer {
-    if (!engine.isNamed(path)) return .stranger;
+/// Asks the program at `path`, which the player has, for its version. A program that isn't named as the
+/// engine of `game` is refused without being run: it may be one that does something else when it starts. So
+/// is one that is on a disc, or that came with a mod.
+pub fn ask(arena: Allocator, io: Io, game: *const Game, path: []const u8) (Allocator.Error || Io.Cancelable)!Answer {
+    if (!game.engine.isNamed(path)) return .stranger;
+    checkPlace(arena, io, game, path) catch |err| return switch (err) {
+        error.OutOfMemory, error.Canceled => |other| other,
+        else => .{ .unstartable = err },
+    };
+    return askOwn(arena, io, game.engine, path);
+}
+
+fn checkPlace(arena: Allocator, io: Io, game: *const Game, path: []const u8) !void {
+    const file = try Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
+    if (disk.isOptical(file)) return error.OnDisc;
+    if (try isInMod(arena, io, game, path) or try isInMod(arena, io, game, try Io.Dir.cwd().realPathFileAlloc(io, path, arena))) return error.InMod;
+}
+
+/// Whether the file at `path` is in the folder of the mods of an installed game.
+fn isInMod(arena: Allocator, io: Io, game: *const Game, path: []const u8) !bool {
+    const folder = (game.mods orelse return false).folder;
+    var place = path;
+    while (std.fs.path.dirname(place)) |parent| : (place = parent) {
+        if (!std.ascii.eqlIgnoreCase(std.fs.path.basename(parent), folder)) continue;
+        const above = std.fs.path.dirname(parent) orelse return false;
+        const found = try game.inspect(arena, io, above, null);
+        // It also finds a game in a folder of the one it looks at.
+        if (found == .installed and std.mem.eql(u8, found.installed, above)) return true;
+    }
+    return false;
+}
+
+/// Asks a program that the launcher has put in its own folder, as `ask` does.
+pub fn askOwn(arena: Allocator, io: Io, engine: *const Engine, path: []const u8) (Allocator.Error || Io.Cancelable)!Answer {
     const result = process.run(arena, io, &.{ path, "--version" }, answer_limits) catch |err| return switch (err) {
         error.OutOfMemory, error.Canceled => |other| other,
         error.Timeout, error.StreamTooLong => .stranger,
@@ -103,10 +135,10 @@ pub fn ask(arena: Allocator, io: Io, engine: *const Engine, path: []const u8) (A
 
 /// Whether an engine that is in the list can still be used. An external one is asked again, since the
 /// player may have replaced its program; the launcher looks after a managed one, whose program only
-/// has to be there.
-pub fn askAgain(arena: Allocator, io: Io, installed: Installed) (Allocator.Error || Io.Cancelable)!Answer {
+/// has to be there. `game` is one that it plays.
+pub fn askAgain(arena: Allocator, io: Io, game: *const Game, installed: Installed) (Allocator.Error || Io.Cancelable)!Answer {
     switch (installed.kind) {
-        .external => return ask(arena, io, installed.engine, installed.program),
+        .external => return ask(arena, io, game, installed.program),
         .managed => {
             Io.Dir.cwd().access(io, installed.program, .{}) catch |err| return switch (err) {
                 error.Canceled => |canceled| canceled,
@@ -427,9 +459,30 @@ pub const Engines = struct {
 
 const testing = std.testing;
 
+test "a program that came with a mod isn't run, nor is one that is again in the list" {
+    var program: stand_in.Program = try .create("engine");
+    defer program.destroy();
+    const arena = program.arena();
+    const dir = program.tmp.dir;
+    const name = std.fs.path.basename(program.path);
+    try dir.createDirPath(testing.io, "game/Mods/one/deep");
+    const moved = try std.fs.path.join(arena, &.{ program.folder, "game", "Mods", "one", "deep", name });
+    try dir.copyFile(name, Io.Dir.cwd(), moved, testing.io, .{});
+    const installed: Installed = .{ .id = "", .engine = &stand_in.engine, .kind = .external, .program = moved, .version = stand_in.engine.minimum };
+    // Without a game above, the folder is any other.
+    for ([_]bool{ false, true }) |is_mod| {
+        if (is_mod) try dir.writeFile(testing.io, .{ .sub_path = "game/game.dat", .data = "" });
+        for ([_]Answer{ try ask(arena, testing.io, &stand_in.game, moved), try askAgain(arena, testing.io, &stand_in.game, installed) }) |answer| {
+            if (is_mod) try testing.expectEqual(error.InMod, answer.unstartable) else try testing.expect(answer != .unstartable);
+        }
+        const ran = dir.deleteFile(testing.io, "game/Mods/one/deep/arguments.txt");
+        if (is_mod) try testing.expectError(error.FileNotFound, ran) else try ran;
+    }
+}
+
 fn testAsk(program: *stand_in.Program, reply: stand_in.Program.Reply) !Answer {
     try program.reply("version", reply);
-    return ask(program.arena(), testing.io, &stand_in.engine, program.path);
+    return ask(program.arena(), testing.io, &stand_in.game, program.path);
 }
 
 test "an engine is known by its answer, and an old one is refused" {
@@ -466,7 +519,7 @@ test "a program that can't be started says why" {
     var program: stand_in.Program = try .create("engine");
     defer program.destroy();
     const missing = try std.fs.path.join(program.arena(), &.{ program.folder, "engine-gone" });
-    try testing.expectEqual(error.FileNotFound, (try ask(program.arena(), testing.io, &stand_in.engine, missing)).unstartable);
+    try testing.expectEqual(error.FileNotFound, (try ask(program.arena(), testing.io, &stand_in.game, missing)).unstartable);
 }
 
 const test_games = [_]*const Game{&stand_in.game};
@@ -631,16 +684,16 @@ test "an engine is asked again, and its new version is kept" {
     defer again.deinit();
     try testing.expect(!again.find(id).?.isUsable());
     try program.reply("version", .{ .stdout = "engine 1.1.0-rc.9\n" });
-    try testing.expect(!try again.answered(id, try askAgain(program.arena(), testing.io, again.find(id).?)));
+    try testing.expect(!try again.answered(id, try askAgain(program.arena(), testing.io, &stand_in.game, again.find(id).?)));
     try testing.expect(again.find(id).?.isUsable());
     try program.reply("version", .{ .stdout = "engine 1.1.0\n" });
-    try testing.expect(try again.answered(id, try askAgain(program.arena(), testing.io, again.find(id).?)));
+    try testing.expect(try again.answered(id, try askAgain(program.arena(), testing.io, &stand_in.game, again.find(id).?)));
     try testing.expectFmt("1.1.0", "{f}", .{again.find(id).?.version});
     try testing.expectEqualStrings("1.1.0", settings.file.get("Engine stand-in-engine-1", "Version").?);
 
     // An old one isn't used, and the settings keep the version that was.
     try program.reply("version", .{ .stdout = "engine 1.0.2\n" });
-    try testing.expect(!try again.answered(id, try askAgain(program.arena(), testing.io, again.find(id).?)));
+    try testing.expect(!try again.answered(id, try askAgain(program.arena(), testing.io, &stand_in.game, again.find(id).?)));
     try testing.expect(!again.find(id).?.isUsable());
     try testing.expectEqualStrings("1.1.0", settings.file.get("Engine stand-in-engine-1", "Version").?);
 }
@@ -649,12 +702,12 @@ test "a managed engine only has to be there" {
     var program: stand_in.Program = try .create("engine");
     defer program.destroy();
     var installed: Installed = .{ .id = "a", .engine = &stand_in.engine, .kind = .managed, .program = program.path, .version = try .parse("1.1.0") };
-    try testing.expectFmt("1.1.0", "{f}", .{(try askAgain(program.arena(), testing.io, installed)).version});
+    try testing.expectFmt("1.1.0", "{f}", .{(try askAgain(program.arena(), testing.io, &stand_in.game, installed)).version});
     try testing.expectError(error.FileNotFound, program.tmp.dir.access(testing.io, "arguments.txt", .{}));
     installed.version = try .parse("1.0.2");
-    try testing.expect(try askAgain(program.arena(), testing.io, installed) == .too_old);
+    try testing.expect(try askAgain(program.arena(), testing.io, &stand_in.game, installed) == .too_old);
     installed.program = try std.fs.path.join(program.arena(), &.{ program.folder, "engine-gone" });
-    try testing.expectEqual(error.FileNotFound, (try askAgain(program.arena(), testing.io, installed)).unstartable);
+    try testing.expectEqual(error.FileNotFound, (try askAgain(program.arena(), testing.io, &stand_in.game, installed)).unstartable);
 }
 
 test "entries this version doesn't understand stay in the settings" {

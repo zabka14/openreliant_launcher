@@ -345,12 +345,14 @@ inside it. When the player adds an installed game, `beside.find` looks for a fil
 exact name in the game's folder, and in the one above. The first that can be used counts, or else the
 first there is.
 
-A program that is found is run to ask for its version, on the same terms as one picked by hand. It is
-left alone, and nothing is said of it, when:
+A program that is found is run to ask for its version, on the same terms as one picked by hand
+(`engines.ask`). One that isn't named as the engine isn't run, nor one that:
 
-- it is on a CD or a DVD, or on an image of one that the system shows as a disk;
-- the game's folder is itself inside the folder of an installed game, since what is there came with a
-  mod.
+- is on a CD or a DVD, or on an image of one that the system shows as a disk;
+- is in the folder of the mods of an installed game, since it came with a mod.
+
+The launcher says why for one that the player picked, and nothing for one that it found. An external engine
+of the list is asked again on these terms at each start.
 
 The installation is added first, as any other. `Launcher.beside` then holds what was found, and the
 program shows a question (`src/screens/beside.zig`) in place of the current screen:

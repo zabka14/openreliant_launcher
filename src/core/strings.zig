@@ -787,6 +787,8 @@ pub fn reason(err: anyerror) []const u8 {
         error.AccessDenied, error.PermissionDenied => "access is denied",
         error.FileBusy => "another program is using it",
         error.NotDir => "it isn't a folder",
+        error.OnDisc => "it is on a disc, and the launcher starts no program from a disc",
+        error.InMod => "it came with a mod, and the launcher starts no program from a mod",
         error.InvalidExe => "it isn't a program for this system",
         error.NoSpaceLeft => "the disk is full",
         error.ReadOnlyFileSystem => "the disk is read-only",
