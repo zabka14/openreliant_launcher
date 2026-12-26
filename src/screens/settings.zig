@@ -3,7 +3,6 @@
 const std = @import("std");
 const c = @import("c");
 
-const Field = @import("../core/field.zig").Field;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Problem = @import("../core/problem.zig").Problem;
@@ -90,7 +89,7 @@ pub const Settings = struct {
 
     const Asked = union(enum) {
         wish: Sheet.Wish,
-        pick: struct { setting: *const Setting, kind: Field.Path },
+        pick: struct { setting: *const Setting, kind: form.Pick },
     };
 
     /// Draws the names of the pages and the rows of the one shown, and returns what the player asked.

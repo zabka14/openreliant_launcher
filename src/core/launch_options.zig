@@ -162,7 +162,7 @@ test "only what differs from a plain start is chosen, in the game's order" {
     var memory: std.heap.ArenaAllocator = .init(testing.allocator);
     defer memory.deinit();
     const arena = memory.allocator();
-    const all = stand_in.game.options;
+    const all = stand_in.game.launch_options;
     var chosen: []const Chosen = &.{};
     chosen = try with(arena, all, chosen, more, .{ .text = "  --a b " });
     chosen = try with(arena, all, chosen, quick, .{ .toggle = true });

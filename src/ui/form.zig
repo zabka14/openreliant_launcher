@@ -35,6 +35,9 @@ pub const Remark = struct {
     wrong: bool = false,
 };
 
+/// What the system's dialog is to choose.
+pub const Pick = enum { file, folder };
+
 /// What the player did, to the row at `row` of the list.
 pub const Event = struct {
     row: usize,
@@ -42,7 +45,7 @@ pub const Event = struct {
         /// Set it to another value. Its words last until the next frame.
         changed: Value,
         /// Asked for the system's dialog to choose its path.
-        pick: Field.Path,
+        pick: Pick,
         /// Put it back.
         reset,
     },
@@ -82,14 +85,28 @@ pub const Form = struct {
             c.ImGui_PushID(gui.z(row.field.id));
             defer c.ImGui_PopID();
             if (row.field.kind == .path) {
-                if (widgets.choice(.{
+                const path = row.field.kind.path;
+                const words = strings.common;
+                const chosen = row.value.path.len > 0;
+                c.ImGui_SetCursorPosX(c.ImGui_GetCursorPosX() + gui.px(indent));
+                const pressed = widgets.choices(.{
                     .label = row.field.label,
-                    .value = if (row.value.path.len > 0) row.value.path else null,
+                    .value = if (chosen) row.value.path else null,
                     .none = strings.common.none,
                     .detail = if (row.field.explanation.len > 0) row.field.explanation else null,
-                    .button = strings.common.choose,
+                    .button = if (path == .either) words.file else if (chosen) words.change else words.choose,
+                    .more = if (path == .either) (if (chosen) &.{ words.folder, words.clear } else &.{words.folder}) else if (chosen) &.{words.clear} else &.{},
                     .enabled = row.enabled,
-                })) event = .{ .row = index, .what = .{ .pick = row.field.kind.path } };
+                });
+                if (pressed) |button| event = .{ .row = index, .what = switch (path) {
+                    .file => if (button == 0) .{ .pick = .file } else .{ .changed = .{ .path = "" } },
+                    .folder => if (button == 0) .{ .pick = .folder } else .{ .changed = .{ .path = "" } },
+                    .either => switch (button) {
+                        0 => .{ .pick = .file },
+                        1 => .{ .pick = .folder },
+                        else => .{ .changed = .{ .path = "" } },
+                    },
+                } };
                 endRow();
                 continue;
             }
@@ -461,6 +478,22 @@ test "a text changes its field once, when the player is done typing" {
         if (bench.event != null) break;
     }
     try testing.expectEqualStrings("ab", bench.event.?.what.changed.text);
+}
+
+test "a path can be a file or a folder, and be cleared" {
+    var bench: Bench = .begin();
+    defer bench.end();
+    const path: Field = .{ .id = "from", .group = "Other", .label = "From", .kind = .{ .path = .either } };
+    var rows = [_]Row{.{ .field = &path, .value = .{ .path = "" } }};
+    for ([_]f32{ 140, 50 }, [_]Event{ .{ .row = 0, .what = .{ .pick = .file } }, .{ .row = 0, .what = .{ .pick = .folder } } }) |right, expected| {
+        _ = try bench.seek(&rows, Bench.width - right);
+        bench.click(&rows);
+        try testing.expectEqualDeep(expected, bench.event.?);
+    }
+    rows[0].value = .{ .path = "/texts/es" };
+    _ = try bench.seek(&rows, Bench.width - 50);
+    bench.click(&rows);
+    try testing.expectEqualDeep(Event{ .row = 0, .what = .{ .changed = .{ .path = "" } } }, bench.event.?);
 }
 
 test "a text whose field is made anew at each frame keeps what is typed" {

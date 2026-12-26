@@ -10,9 +10,10 @@ const stand_in = @import("../core/stand_in.zig");
 const Disc = @import("disc.zig").Disc;
 const readImage = @import("disc.zig").readImage;
 const Field = @import("../core/field.zig").Field;
-const installer = @import("installer.zig");
+const Option = @import("../core/options.zig").Option;
 const launch_options = @import("../core/launch_options.zig");
-const Option = launch_options.Option;
+const LaunchOption = launch_options.Option;
+const installer = @import("installer.zig");
 const words = @import("../core/words.zig");
 const openreliant = @import("openreliant.zig");
 
@@ -22,6 +23,7 @@ pub const game: Game = .{
     .engine = &openreliant.engine,
     .media = &.{ .{ .name = "Disc 1" }, .{ .name = "Disc 2" } },
     .images = "bin;img;iso;nrg;cdi;cue;ccd;sub",
+    .options = &options,
     .inspect = inspect,
     .folder = suggested_folder,
     .room = installer.room,
@@ -34,6 +36,37 @@ pub const game: Game = .{
     },
     .settings = @import("starlancer_settings.zig").described,
     .mods = &openreliant.mods,
+};
+
+const options = [_]Option{
+    .{ .what = .{ .without = 1 }, .field = .{
+        .id = "without-disc-2",
+        .group = "Discs",
+        .label = "Install without disc 2",
+        .explanation = "The start of the campaign then lacks what is on it, such as its movies",
+        .kind = .{ .toggle = false },
+    } },
+    .{ .what = .unknown_release, .field = .{
+        .id = "unknown-release",
+        .group = "Discs",
+        .label = "Install from an unknown release",
+        .explanation = "For a disc 1 that OpenReliant doesn't know yet. The game may not work",
+        .kind = .{ .toggle = false },
+    } },
+    .{ .what = .folders, .field = .{
+        .id = "folders",
+        .group = "Discs",
+        .label = "Choose discs as folders too",
+        .explanation = "For a folder that holds a disc's files, in place of its image",
+        .kind = .{ .toggle = false },
+    } },
+    .{ .what = .translation, .field = .{
+        .id = "translation",
+        .group = "Text",
+        .label = "Fan translation",
+        .explanation = "The folder that holds its LANGUAGE.DLL and ITACLANG.DLL, or the program that installs it, which is read and never run",
+        .kind = .{ .path = .either },
+    } },
 };
 
 /// The file that tells disc 1: the first setup program's cabinet.
@@ -153,20 +186,20 @@ fn isBefore(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.lessThan(u8, a, b);
 }
 
-const no_intro: Option = kept("no-intro", "Skip the opening movies", "", .{ .toggle = false }, null);
-const developer_mode: Option = kept("developer-mode", "Developer mode", "Tools to write mods' scripts, such as a console on F11", .{ .toggle = false }, null);
-const others: Option = kept("arguments", "Other arguments", "For OpenReliant, as on its command line. Put double quotes around one that has spaces.", .{ .text = "" }, refuseArguments);
+const no_intro: LaunchOption = kept("no-intro", "Skip the opening movies", "", .{ .toggle = false }, null);
+const developer_mode: LaunchOption = kept("developer-mode", "Developer mode", "Tools to write mods' scripts, such as a console on F11", .{ .toggle = false }, null);
+const others: LaunchOption = kept("arguments", "Other arguments", "For OpenReliant, as on its command line. Put double quotes around one that has spaces.", .{ .text = "" }, refuseArguments);
 
-const original: Option = once("original", "Original look and sound", "Without OpenReliant's improvements", .{ .toggle = false }, null);
-const no_mods: Option = once("no-mods", "Without mods", "To tell whether a mod is the problem. Wins over the mods named below.", .{ .toggle = false }, null);
-const mods: Option = names: {
+const original: LaunchOption = once("original", "Original look and sound", "Without OpenReliant's improvements", .{ .toggle = false }, null);
+const no_mods: LaunchOption = once("no-mods", "Without mods", "To tell whether a mod is the problem. Wins over the mods named below.", .{ .toggle = false }, null);
+const mods: LaunchOption = names: {
     var option = once("mods", "Only these mods", "Their names in the mods folder, with commas between, in the order to load them. An archive's ends with .hog.", .{ .text = "" }, refuseMods);
     option.names_mods = true;
     break :names option;
 };
-const mission: Option = once("mission", "Start a mission", "Its number. 0 is OpenReliant's sandbox.", .{ .text = "" }, refuseMission);
+const mission: LaunchOption = once("mission", "Start a mission", "Its number. 0 is OpenReliant's sandbox.", .{ .text = "" }, refuseMission);
 
-fn kept(id: []const u8, label: []const u8, explanation: []const u8, kind: Field.Kind, refuse: ?*const fn ([]const u8) ?[]const u8) Option {
+fn kept(id: []const u8, label: []const u8, explanation: []const u8, kind: Field.Kind, refuse: ?*const fn ([]const u8) ?[]const u8) LaunchOption {
     return .{ .lasts = .installation, .refuse = refuse, .field = .{
         .id = id,
         .group = launch_options.Lasts.installation.heading(),
@@ -176,7 +209,7 @@ fn kept(id: []const u8, label: []const u8, explanation: []const u8, kind: Field.
     } };
 }
 
-fn once(id: []const u8, label: []const u8, explanation: []const u8, kind: Field.Kind, refuse: ?*const fn ([]const u8) ?[]const u8) Option {
+fn once(id: []const u8, label: []const u8, explanation: []const u8, kind: Field.Kind, refuse: ?*const fn ([]const u8) ?[]const u8) LaunchOption {
     var option = kept(id, label, explanation, kind, refuse);
     option.lasts = .start;
     option.field.group = launch_options.Lasts.start.heading();
@@ -421,7 +454,7 @@ test "the options chosen become OpenReliant's arguments" {
     var memory: std.heap.ArenaAllocator = .init(testing.allocator);
     defer memory.deinit();
     const arena = memory.allocator();
-    const Set = struct { *const Option, @import("../core/field.zig").Value };
+    const Set = struct { *const LaunchOption, @import("../core/field.zig").Value };
     const on: @import("../core/field.zig").Value = .{ .toggle = true };
     for ([_]struct { []const Set, []const []const u8 }{
         .{ &.{.{ &no_intro, on }}, &.{ "here", "--no-intro" } },
