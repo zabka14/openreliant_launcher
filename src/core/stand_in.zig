@@ -8,6 +8,7 @@ const testing = std.testing;
 
 const contract = @import("game.zig");
 const Game = contract.Game;
+const drives = @import("drives.zig");
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
 const Option = @import("options.zig").Option;
@@ -82,6 +83,12 @@ pub const Program = struct {
         return program.tmp.dir.readFileAlloc(testing.io, "arguments.txt", program.arena(), .unlimited);
     }
 
+    /// The arguments of each install it was asked for, one after the other. Read once one has ended.
+    pub fn installs(program: *Program) ![]const u8 {
+        try program.waitFor("installs.txt");
+        return program.tmp.dir.readFileAlloc(testing.io, "installs.txt", program.arena(), .unlimited);
+    }
+
     /// Waits for it to end by itself.
     pub fn waitEnd(program: *Program) !void {
         try program.waitFor("ended.txt");
@@ -93,6 +100,66 @@ pub const Program = struct {
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
         return error.TestTimedOut;
+    }
+};
+
+/// Drives to put the stand-in game's discs in, each a folder of a temporary one.
+pub const Drives = struct {
+    memory: std.heap.ArenaAllocator,
+    tmp: testing.TmpDir,
+    folder: []const u8,
+    /// How often the list was asked for.
+    lists: std.atomic.Value(usize) = .init(0),
+
+    pub fn init() !Drives {
+        var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+        errdefer memory.deinit();
+        var tmp = testing.tmpDir(.{ .iterate = true });
+        errdefer tmp.cleanup();
+        const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", memory.allocator());
+        return .{ .memory = memory, .tmp = tmp, .folder = folder };
+    }
+
+    pub fn deinit(all: *Drives) void {
+        all.tmp.cleanup();
+        all.memory.deinit();
+    }
+
+    /// Puts in the drive `name` a disc whose text is `text`, a key of `disc_texts`, in place of the one
+    /// it holds.
+    pub fn insert(all: *Drives, name: []const u8, text: []const u8) !void {
+        try all.tmp.dir.writeFile(testing.io, .{ .sub_path = "next", .data = text });
+        try all.tmp.dir.createDirPath(testing.io, name);
+        const file = try std.fs.path.join(all.memory.allocator(), &.{ name, disc_file });
+        try all.tmp.dir.rename("next", all.tmp.dir, file, testing.io);
+    }
+
+    pub fn eject(all: *Drives, name: []const u8) !void {
+        try all.tmp.dir.deleteTree(testing.io, name);
+    }
+
+    /// The path of the drive `name`.
+    pub fn path(all: *Drives, name: []const u8) ![]const u8 {
+        return std.fs.path.join(all.memory.allocator(), &.{ all.folder, name });
+    }
+
+    pub fn mounted(all: *Drives) drives.Mounted {
+        return .{ .context = all, .listFn = list };
+    }
+
+    fn list(context: ?*anyopaque, arena: Allocator, io: Io) contract.InspectError![]const drives.Place {
+        const all: *Drives = @ptrCast(@alignCast(context.?));
+        defer _ = all.lists.fetchAdd(1, .monotonic);
+        var places: std.ArrayList(drives.Place) = .empty;
+        for ("defg") |letter| {
+            const root = try std.fs.path.join(arena, &.{ all.folder, &.{letter} });
+            const text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(arena, &.{ root, disc_file }), arena, .limited(4096)) catch |err| switch (err) {
+                error.Canceled, error.OutOfMemory => |other| return other,
+                else => continue,
+            };
+            try places.append(arena, .{ .path = root, .disc = std.hash.Wyhash.hash(0, text) });
+        }
+        return places.items;
     }
 };
 
@@ -299,6 +366,10 @@ fn install(run: *installs.Run, order: contract.Order) contract.InspectError!inst
 /// What the text of a file says it is an image of. `disc_waits` is one that takes time to read: for as
 /// long as the file holds this text.
 pub const disc_waits = "wait";
+/// The text of one that can't be read.
+pub const disc_scratched = "scratched";
+/// The file with this text in a folder that holds a disc's files.
+const disc_file = "disc.txt";
 const disc_texts = std.StaticStringMap(contract.Medium.Found).initComptime(.{
     .{ "disc 1", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[0] } } },
     .{ "whole", contract.Medium.Found{ .medium = 0, .edition = .{ .known = &releases[1] } } },
@@ -316,6 +387,7 @@ fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8)
             error.Canceled => |canceled| canceled,
             else => .{ .unreadable = err },
         };
+        if (std.mem.eql(u8, text, disc_scratched)) return .{ .unreadable = error.InputOutput };
         if (std.mem.cutPrefix(u8, text, describes)) |name| {
             const image = try std.fs.path.join(arena, &.{ std.fs.path.dirname(path).?, name });
             const there = if (Io.Dir.cwd().access(io, image, .{})) |_| true else |_| false;
@@ -335,7 +407,14 @@ fn inspect(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) con
     const file = try std.fs.path.join(arena, &.{ path, "game.dat" });
     Io.Dir.cwd().access(io, file, .{}) catch |err| return switch (err) {
         error.Canceled => |canceled| canceled,
-        error.FileNotFound => if (Io.Dir.cwd().access(io, path, .{})) |_| .{ .missing = "game.dat" } else |_| .no_folder,
+        error.FileNotFound => {
+            const disc = try std.fs.path.join(arena, &.{ path, disc_file });
+            if (Io.Dir.cwd().access(io, disc, .{})) |_| {
+                const found = try inspectFile(arena, io, disc, "");
+                return if (found == .nothing) .{ .missing = "game.dat" } else found;
+            } else |_| {}
+            return if (Io.Dir.cwd().access(io, path, .{})) |_| .{ .missing = "game.dat" } else |_| .no_folder;
+        },
         else => .{ .unreadable = err },
     };
     return .{ .installed = try arena.dupe(u8, path) };

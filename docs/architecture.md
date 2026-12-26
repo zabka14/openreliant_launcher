@@ -75,6 +75,7 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
 | `src/core/options.zig` | The options of an install, as data, and what the player set them to |
+| `src/core/drives.zig` | The game's discs that are in the machine's drives |
 | `src/core/destination.zig` | The folder to install a game in: what is there, whether it can be written to, the room on its disk |
 | `src/core/install.zig` | An install as a job: what a game's description tells of it, and its log |
 | `src/core/flow.zig` | The course of an install, made from those events alone |
@@ -547,10 +548,54 @@ holds the image, and shows its path. When the image isn't there, the field says 
 
 `Discs.request` gives what an install needs: the path of each medium, and the release. It is null
 while a medium is missing or being read, or when the release isn't known and the player didn't accept
-that. A release on one disc needs no second, and a medium the player leaves out isn't in it.
+that. A release on one disc needs no second, and a medium the player leaves out isn't in it. With a disc
+in a drive, a medium that is missing is asked for during the install (`Request.asks`), unless the release
+or the player needs none.
 
 **Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
 that was cut short is recognised, since the tool reads only the disc's folders.
+
+## Discs in a drive
+
+`src/platform/drives.zig` lists the places where the system shows a disc, each with a number that tells
+one disc from the next in the same drive:
+
+| System | What counts | What tells the disc |
+|---|---|---|
+| Windows | Drives of the type CD-ROM with a disc in them. A disc image that Windows mounts is one too | Its serial number and label |
+| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A disc that isn't mounted isn't found | The date of its root and the names there |
+| macOS | The folders in `/Volumes` | The same |
+
+`Drives` (`src/core/drives.zig`) asks for that list every 2 seconds, in a job of its own, and gives each new
+disc to the game's `inspect`, as a folder. That is done once, or up to 3 times when it can't be read,
+and nothing on the disc stays open between two looks. It looks while the install screen or its options are
+shown and while an install waits for a disc, and at no other time. An install starts once the looking has
+stopped.
+
+On the install screen, a disc of the game goes in its field when that is empty, and leaves it with the
+drive. What the player chose stays, and the drives that no field holds are listed with a button to use them.
+
+With the first disc in a drive and no second one, the second field says that it is asked for later:
+
+1. The installer runs with disc 1 alone. OpenReliant's installer never asks for a disc without a
+   terminal.
+2. Once it has ended, nothing holds disc 1. The install asks for disc 2 through `Run.medium`, and the
+   launcher shows the screen that asks and makes its window call for attention.
+3. `Launcher.updateDrives` answers when a drive holds disc 2, and the installer runs again with it alone.
+   The player can also go on without it, which is a success with a warning.
+4. A translation goes to a last run of its own, without a disc: OpenReliant leaves it out, without a word,
+   when it adds disc 2 to a game.
+
+The options of an install count here too. An unknown release that the player accepts is installed from its
+drive, and its disc 2 is asked for. A disc that the player leaves out isn't asked for, and one that is in
+another drive isn't listed. The root of a drive that is given as a folder counts as the disc in it.
+
+The installation keeps its mark until the end. When the player goes on without disc 2, or left it out,
+where an install had stopped, the archive that it left is deleted, since it may be cut short.
+
+**Unverified:** the drives were tried with images that Windows mounts, and on Linux with an image mounted
+by hand, not with real discs. macOS wasn't tried. A drive that is slow to answer can hold back the closing
+of the launcher until it does.
 
 ## Installing the game
 
@@ -585,6 +630,7 @@ it does, and returns how it ended.
 | `progress` | How far that part is, in bytes |
 | `line` | A line of the log, which also goes to the file |
 | `medium` | The install waits for a medium. `Launcher.answerInstall` gives it, or passes over it |
+| `passed` | A step that isn't done, since the player passed over its medium |
 | `warning` | Something the player should know, which stops nothing |
 | `ended` | `done`, or a `Failure`: a reason that the launcher has words for, with the installer's own beside it |
 
@@ -615,7 +661,7 @@ For a release the launcher doesn't know, the field shows the size it found, with
 list of issues of the engine (`Engine.issues`).
 
 OpenReliant reads the program of a translation and never runs it, and the launcher only passes its path
-on. OpenReliant adds the translation last, so the launcher looks at a translation's folder before the
+on. It is added last, so the launcher looks at a translation's folder before the
 install starts: one that lacks a file is refused then. A program that OpenReliant can't read is refused
 only at the end, after the discs were copied.
 
