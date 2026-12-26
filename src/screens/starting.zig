@@ -24,7 +24,7 @@ pub const StartingScreen = struct {
         {
             page.open(.text);
             defer page.close();
-            widgets.text(if (seconds) |left| gui.fill(strings.starting.soon, .{ .game = launcher.game.name, .seconds = gui.print("{d}", .{left}) }) else strings.starting.checking);
+            widgets.text(if (seconds) |left| gui.fill(strings.starting.soon, .{ .game = launcher.game.name, .seconds = gui.print("{d}", .{left}) }) else if (launcher.getting != null) gui.fill(strings.starting.updating, .{ .engine = launcher.game.engine.name }) else strings.starting.checking);
         }
         {
             page.open(.content);

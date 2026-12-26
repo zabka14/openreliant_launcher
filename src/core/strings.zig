@@ -359,6 +359,7 @@ pub const preferences = struct {
 /// The screen before the game that starts right away, `src/screens/starting.zig`.
 pub const starting = struct {
     pub const checking = "Checking that everything is in order...";
+    pub const updating = "Updating {engine} first...";
     pub const soon = "{game} starts in {seconds}...";
     pub const now = "Start now";
     pub const stay = "Stay in the launcher";

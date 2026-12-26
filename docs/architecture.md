@@ -441,9 +441,9 @@ said in About. Pre-releases of the launcher aren't offered: `Prereleases` is abo
 `CheckUpdates` is the one switch for all of it. It is read in `Launcher.begin` and where a preference
 changes in `Launcher.update`, for the engine and the launcher, and once more in `Launcher.update` for the
 catalogue of mods, which is read when the player looks at their mods. Anything new that the launcher
-fetches without being asked goes there. Turned off, it stops what the launcher is looking for. A download that runs goes on until the player
-cancels it, and one that the player asked for and that waits its turn (`Launcher.managed_due`) still
-starts. Turned on, the launcher looks at once. Tests start the whole launcher with a stand-in network
+fetches without being asked goes there. Turned off, it stops what the launcher is looking for, and a
+download that it started by itself (`Getting.asked`). One that the player asked for goes on, and starts all the
+same when it waits its turn (`Launcher.managed_due`). Turned on, the launcher looks at once. Tests start the whole launcher with a stand-in network
 and count what it asks for.
 
 ## About
@@ -465,7 +465,8 @@ and says what is missing.
 The start waits 3 seconds. A screen of its own (`src/screens/starting.zig`) shows them, with a button to
 start at once and one to stay in the launcher, and names the options kept for every start, which the game
 gets as with Play. The player who wants to turn this off stays there and opens
-the settings. The launcher starts the game by itself once for each time it opens, so a game that crashes
+the settings. An update of the engine that installs itself meanwhile comes first, and the seconds are counted
+again after it. The launcher starts the game by itself once for each time it opens, so a game that crashes
 isn't started again. It never does so when a game runs already, even once that one has ended.
 
 ## While the game runs

@@ -361,6 +361,8 @@ pub const Launcher = struct {
         /// Null until the job says.
         step: ?downloads.Step = null,
         progress: ?downloads.Progress = null,
+        /// Whether the player asked for it. The launcher started it by itself otherwise.
+        asked: bool = true,
         /// Whether GitHub is asked for pre-releases too, if it is.
         prereleases: bool,
         /// The version an installation stays on, when that one is downloaded and not the latest: the
@@ -514,7 +516,15 @@ pub const Launcher = struct {
         if (!chosen.check_updates) return;
         try launcher.lookForLauncher();
         // A version that an installation stays on is had again only when the player asks.
-        if (launcher.engine() == null and launcher.pinnedVersion() == null) try launcher.download() else try launcher.lookForUpdates();
+        if (launcher.engine() == null and launcher.pinnedVersion() == null) {
+            try launcher.download();
+            launcher.unasked();
+        } else try launcher.lookForUpdates();
+    }
+
+    /// Notes that the launcher started the download by itself.
+    fn unasked(launcher: *Launcher) void {
+        if (launcher.getting) |*getting| getting.asked = false;
     }
 
     /// Changes one of the preferences, which holds at once.
@@ -528,6 +538,8 @@ pub const Launcher = struct {
             .check_updates => {
                 launcher.look_due = value.toggle;
                 if (!value.toggle) {
+                    launcher.automatic_due = false;
+                    if (launcher.getting) |getting| if (!getting.asked) launcher.cancelDownload();
                     if (launcher.looking) |looking| looking.job.cancel();
                     if (launcher.own.looking) |job| job.cancel();
                     try launcher.catalogue.stopLooking();
@@ -551,8 +563,14 @@ pub const Launcher = struct {
             if (launcher.surveying == null) launcher.starting = null;
             return;
         };
-        if (known.needsCare() or launcher.notice != null or !launcher.canPlay()) {
+        if (known.needsCare() or launcher.notice != null) {
             launcher.starting = null;
+            return;
+        }
+        if (!launcher.canPlay()) {
+            // An update that the launcher installs by itself, and what it removes after, end by themselves.
+            const updates_engine = if (launcher.getting) |getting| !getting.asked else if (launcher.removing) |removing| !removing.asked else false;
+            launcher.starting = if (updates_engine) .{} else null;
             return;
         }
         const now: Io.Timestamp = .now(launcher.io, .awake);
@@ -2551,7 +2569,11 @@ pub const Launcher = struct {
         if (launcher.automatic_due and launcher.preferences().automatic_updates) if (launcher.offer()) |found| {
             // The player who went back stays there, even when a later version comes out.
             const held_back = found.kind != .update or launcher.engines.left(launcher.game.engine) != null;
-            if (!held_back) try launcher.updateEngine();
+            if (!held_back) {
+                const before = launcher.getting != null;
+                try launcher.updateEngine();
+                if (!before) launcher.unasked();
+            }
         };
         try launcher.followCopy();
         try launcher.updateDrives();
@@ -3735,6 +3757,84 @@ test "one switch is for the engine and the launcher, and holds at once" {
     try launcher.setPreference(.check_updates, .{ .toggle = false });
     try fixture.settle();
     try testing.expect(!launcher.own.answered);
+}
+
+test "without checks no update is downloaded by itself, and one that is stops, not one the player asked for" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try fixture.updateThrough(&network, &.{"1.1.0"});
+    const files = try network.publish(.{ .version = "1.2.0" });
+    const archive = network.answers.get(files.archive).?;
+    try fixture.restartOn(&network);
+    try fixture.expectOffer("1.2.0", .update);
+    // What an earlier check found isn't downloaded once the checks are off.
+    try launcher.setPreference(.check_updates, .{ .toggle = false });
+    try launcher.setPreference(.automatic_updates, .{ .toggle = true });
+    try fixture.settle();
+    try fixture.expectEngine("1.1.0");
+
+    // On its way when the player turns them off.
+    for ([_]bool{ false, true }) |asked| {
+        try launcher.setPreference(.check_updates, .{ .toggle = true });
+        try launcher.setPreference(.automatic_updates, .{ .toggle = !asked });
+        try network.put(files.archive, .{ .stays = "x" });
+        network.waiting.reset();
+        fixture.close();
+        try fixture.open();
+        launcher.network = network.network();
+        try launcher.begin();
+        if (asked) {
+            try fixture.settle();
+            try launcher.updateEngine();
+        }
+        for (0..2000) |_| {
+            try launcher.update();
+            if (network.waiting.isSet()) break;
+            try testing.io.sleep(.fromMilliseconds(5), .awake);
+        }
+        try launcher.setPreference(.check_updates, .{ .toggle = false });
+        try testing.expectEqual(!asked, launcher.getting.?.job.isCanceled());
+        launcher.cancelDownload();
+        try fixture.settle();
+        try testing.expectEqual(null, launcher.notice);
+        try fixture.expectEngine("1.1.0");
+    }
+    try network.put(files.archive, archive);
+}
+
+test "an update that is downloaded before the game starts by itself only delays it" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try fixture.updateThrough(&network, &.{"1.1.0"});
+    try fixture.pickBoth("game");
+    try launcher.manageEngine();
+    try fixture.settle();
+    try launcher.setPreference(.automatic_updates, .{ .toggle = true });
+    try launcher.setPreference(.start_game, .{ .toggle = true });
+    _ = try network.publish(.{ .version = "1.2.0" });
+    fixture.close();
+    try fixture.open();
+    launcher.network = network.network();
+    launcher.start_delay = .fromMilliseconds(300);
+    try launcher.begin();
+    var updated = false;
+    for (0..4000) |_| {
+        try launcher.update();
+        updated = updated or launcher.getting != null;
+        if (launcher.starting == null or launcher.gameRuns()) break;
+        try testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try testing.expect(updated);
+    try testing.expect(launcher.gameRuns());
+    try fixture.expectEngine("1.2.0");
+    _ = try fixture.waitTurn();
+    try testing.expectEqual(Launcher.Turn.ended, try fixture.waitTurn());
 }
 
 test "pre-releases are looked for as soon as the player wants them" {
