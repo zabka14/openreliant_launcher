@@ -160,7 +160,8 @@ fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8)
             const there = if (Io.Dir.cwd().access(io, image, .{})) |_| true else |_| false;
             return .{ .nothing = .{ .description = if (there) .{ .image = image } else .{ .missing = name } } };
         }
-        if (!std.mem.eql(u8, text, disc_waits)) return if (disc_texts.get(text)) |found| .{ .medium = found } else .{ .nothing = .not_image };
+        // An empty file is one that the test writes again at this moment.
+        if (text.len > 0 and !std.mem.eql(u8, text, disc_waits)) return if (disc_texts.get(text)) |found| .{ .medium = found } else .{ .nothing = .not_image };
         try io.sleep(.fromMilliseconds(5), .awake);
     }
     return .{ .unreadable = error.TestTimedOut };
