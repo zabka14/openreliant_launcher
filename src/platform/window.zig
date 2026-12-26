@@ -38,6 +38,8 @@ pub const Options = struct {
     scale: ?f32 = null,
     /// A window that never shows, and only draws into pictures (`save`).
     hidden: bool = false,
+    /// Shows nothing at all, for the tests: they run where there is no screen.
+    screenless: bool = false,
 };
 
 pub const Window = struct {
@@ -50,6 +52,8 @@ pub const Window = struct {
     close_asked: bool = false,
     /// Whether it was minimized by `stepAside`.
     aside: bool = false,
+    /// Whether it was taken away by `goAway`.
+    away: bool = false,
     /// Frames left to draw before the window waits for the next event.
     busy_frames: u8 = settle_frames,
     dropping: Dropping = .{},
@@ -99,6 +103,7 @@ pub const Window = struct {
     };
 
     pub fn open(options: Options) Error!Window {
+        if (options.screenless) _ = c.SDL_SetHint(c.SDL_HINT_VIDEO_DRIVER, "dummy");
         if (!c.SDL_Init(c.SDL_INIT_VIDEO)) return fail("SDL_Init");
         errdefer c.SDL_Quit();
         const flags = c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_HIDDEN | c.SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -139,15 +144,15 @@ pub const Window = struct {
     }
 
     /// Reads the system's events, waiting for one when nothing has happened for a few frames. False
-    /// while the window is minimized, when there is nothing to draw.
+    /// while the window is minimized or away, when there is nothing to draw.
     pub fn readEvents(window: *Window) bool {
         var event: c.SDL_Event = undefined;
-        if (window.busy_frames == 0 or window.isMinimized()) {
+        if (window.busy_frames == 0 or window.isMinimized() or window.away) {
             if (c.SDL_WaitEventTimeout(&event, idle_wait_ms)) window.handleEvent(&event);
         }
         while (c.SDL_PollEvent(&event)) window.handleEvent(&event);
         window.busy_frames -|= 1;
-        return !window.isMinimized();
+        return !window.isMinimized() and !window.away;
     }
 
     fn handleEvent(window: *Window, event: *const c.SDL_Event) void {
@@ -180,14 +185,23 @@ pub const Window = struct {
         if (!window.aside) logError("SDL_MinimizeWindow");
     }
 
-    /// Shows the window again after `stepAside`. Otherwise it stays as the player left it.
-    pub fn comeBack(window: *Window) void {
-        if (window.aside or window.isMinimized()) window.show();
+    /// Takes the window away, also from the system's list of windows, until `comeBack`. It stays when
+    /// the system can't, so that the player isn't left without it.
+    pub fn goAway(window: *Window) void {
+        window.away = c.SDL_HideWindow(window.handle);
+        if (!window.away) logError("SDL_HideWindow");
     }
 
-    /// Brings the window to the front, minimized or not. Some systems only make it ask for attention.
+    /// Shows the window again after `stepAside` or `goAway`. Otherwise it stays as the player left it.
+    pub fn comeBack(window: *Window) void {
+        if (window.aside or window.away or window.isMinimized()) window.show();
+    }
+
+    /// Brings the window to the front, minimized, away or not. Some systems only make it ask for attention.
     pub fn show(window: *Window) void {
         window.aside = false;
+        if (window.away and !c.SDL_ShowWindow(window.handle)) logError("SDL_ShowWindow");
+        window.away = false;
         if (window.isMinimized() and !c.SDL_RestoreWindow(window.handle)) logError("SDL_RestoreWindow");
         if (!c.SDL_RaiseWindow(window.handle)) logError("SDL_RaiseWindow");
         window.busy_frames = settle_frames;

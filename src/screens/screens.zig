@@ -11,6 +11,9 @@ pub const Screens = struct {
     install: @import("install.zig").Install = .{},
     settings: @import("settings.zig").Settings = .{},
     library: @import("library.zig").Library = .{},
+    preferences: @import("preferences.zig").PreferencesScreen = .{},
+    about: @import("about.zig").About = .{},
+    starting: @import("starting.zig").StartingScreen = .{},
 
     pub fn draw(screens: *Screens, screen: Screen, view: *View) void {
         switch (screen) {

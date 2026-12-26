@@ -44,6 +44,14 @@ pub fn note(words: []const u8) void {
     label(theme.text_off, words);
 }
 
+/// A discreet line with room for links after it, at the same height.
+pub fn noteBeforeLinks(words: []const u8) void {
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = 0, .y = gui.px(2) });
+    defer c.ImGui_PopStyleVar();
+    c.ImGui_AlignTextToFramePadding();
+    note(words);
+}
+
 /// Text in a colour of its own.
 pub fn label(color: theme.Color, words: []const u8) void {
     c.ImGui_PushStyleColor(c.ImGuiCol_Text, color);
@@ -175,6 +183,34 @@ pub const Area = struct {
 pub fn endLine() void {
     c.ImGui_NewLine();
     c.ImGui_Dummy(.{ .x = 0, .y = gui.px(12) });
+}
+
+/// The room between a part of a slot and the next.
+pub fn gap() void {
+    c.ImGui_Dummy(.{ .x = 0, .y = gui.px(12) });
+}
+
+pub const LinkOptions = struct {
+    enabled: bool = true,
+    /// The widest it can be, in ImGui's pixels.
+    width: f32,
+};
+
+/// A small button without a frame, for what goes with a control. Whether the player pressed it.
+pub fn link(words: []const u8, options: LinkOptions) bool {
+    fonts.push(.regular, fonts.size.small);
+    defer fonts.pop();
+    c.ImGui_BeginDisabled(!options.enabled);
+    defer c.ImGui_EndDisabled();
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = gui.px(4), .y = gui.px(2) });
+    c.ImGui_PushStyleVar(c.ImGuiStyleVar_FrameBorderSize, 0);
+    defer c.ImGui_PopStyleVarEx(2);
+    c.ImGui_PushStyleColor(c.ImGuiCol_Button, theme.fade(theme.ground, 0));
+    c.ImGui_PushStyleColor(c.ImGuiCol_Text, if (options.enabled) theme.accent_hover else theme.text_off);
+    defer c.ImGui_PopStyleColorEx(2);
+    const shown = gui.z(words);
+    const width = c.ImGui_CalcTextSize(shown).x + 2 * gui.px(4);
+    return c.ImGui_ButtonEx(shown, .{ .x = @min(width, options.width), .y = 0 });
 }
 
 pub const button_height = 44;
