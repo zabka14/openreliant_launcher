@@ -53,8 +53,7 @@ pub const State = union(enum) {
                 .installed, .missing, .unreadable => &.{ .locate, .remove, .open_folder },
             },
             .not_writable => &.{ .copy, .play, .open_folder },
-            // Downloading one comes with issue #3.
-            .no_engine => &.{ .choose_engine, .open_folder },
+            .no_engine => &.{ .download_engine, .choose_engine, .open_folder },
         };
     }
 
@@ -104,6 +103,7 @@ pub const Action = enum {
     locate,
     /// Copy the game into a folder that can be written to.
     copy,
+    download_engine,
     choose_engine,
     /// Take the installation off the list. Its files stay.
     remove,
@@ -158,7 +158,7 @@ test "each state offers what fits it" {
         .{ .incomplete, &.{ .open_folder, .remove } },
         .{ .{ .not_found = .no_folder }, &.{ .locate, .remove } },
         .{ .{ .not_writable = error.AccessDenied }, &.{ .copy, .play, .open_folder } },
-        .{ .{ .no_engine = null }, &.{ .choose_engine, .open_folder } },
+        .{ .{ .no_engine = null }, &.{ .download_engine, .choose_engine, .open_folder } },
     }) |example| try testing.expectEqualSlices(Action, example[1], example[0].actions());
 }
 
@@ -169,7 +169,7 @@ test "a state says why, and what to do" {
     for ([_]struct { State, []const u8 }{
         .{ .{ .not_found = .{ .missing = "game.dat" } }, "The folder doesn't hold Stand-in Game any more: game.dat is missing. Find where the game is now, or remove it from the list." },
         .{ .{ .not_writable = error.ReadOnlyFileSystem }, "Stand-in Game can't keep its settings and your progress in its folder: the disk is read-only. Copy it to a folder of yours." },
-        .{ .{ .no_engine = null }, "Choose the Stand-in Engine program that plays Stand-in Game." },
+        .{ .{ .no_engine = null }, "Download Stand-in Engine, or choose a copy already on this computer, to play Stand-in Game." },
         .{ .{ .no_engine = .{ .unstartable = error.FileNotFound } }, "/engine can't be started: it isn't there. Choose Stand-in Engine again." },
         .{ .{ .no_engine = .{ .too_old = .{ .major = 1, .minor = 0, .patch = 2 } } }, "Stand-in Engine 1.0.2 is too old for this launcher. Get version 1.1.0-rc.3 or later." },
     }) |example| try testing.expectEqualStrings(example[1], try example[0].words(arena, test_installation, test_engine));

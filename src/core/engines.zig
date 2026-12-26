@@ -25,6 +25,8 @@ pub const Engine = struct {
     /// Its program's name without an extension, which is also how it introduces itself: asked for
     /// its version, it answers this name and the version.
     program: []const u8,
+    /// The repository on GitHub that has its releases, the only one it is downloaded from.
+    repository: []const u8,
     /// The oldest version the launcher can drive.
     minimum: Version,
     /// The name of the log it writes in the game's folder, afresh at each run.

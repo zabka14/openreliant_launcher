@@ -53,11 +53,6 @@ const buffer_size = 1024 * 1024;
 /// How many bytes are copied between two events.
 const step = 8 * buffer_size;
 
-/// How long the folder's last step waits on programs that look at the new files, such as an
-/// antivirus: Windows doesn't rename a folder while one has a file of it open.
-const rename_tries = 40;
-const rename_wait: Io.Duration = .fromMilliseconds(250);
-
 /// The job's work. What `command` points at must live as long as the job.
 pub fn run(job: *Copy, command: Command) Io.Cancelable!void {
     var work: Work = .{ .job = job, .command = command, .at = command.from };
@@ -130,7 +125,7 @@ const Work = struct {
                 }
             }
             work.at = to;
-            try work.rename(files_folder, to);
+            try disk.move(job.io, files_folder, to);
         }
         job.sendLast(.{ .done = to });
         // Only two empty folders are left of it.
@@ -210,23 +205,6 @@ const Work = struct {
     fn permissions(stat: Io.File.Stat) Io.File.Permissions {
         if (!Io.File.Permissions.has_executable_bit) return .default_file;
         return if (stat.permissions.toMode() & 0o100 != 0) .executable_file else .default_file;
-    }
-
-    fn rename(work: *Work, old: []const u8, new: []const u8) !void {
-        const cwd = Io.Dir.cwd();
-        var tries: usize = 1;
-        while (true) : (tries += 1) {
-            try work.job.check();
-            cwd.rename(old, cwd, new, work.job.io) catch |err| switch (err) {
-                error.AccessDenied, error.PermissionDenied, error.FileBusy, error.AntivirusInterference => {
-                    if (tries == rename_tries) return err;
-                    try work.job.io.sleep(rename_wait, .awake);
-                    continue;
-                },
-                else => return err,
-            };
-            return;
-        }
     }
 
     /// Removes the folder `partial`, which this copy made, even once cancelled.

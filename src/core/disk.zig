@@ -1,8 +1,10 @@
-//! How much room a disk has, which the standard library doesn't tell.
+//! What the standard library doesn't do with a disk: tell how much room it has, and wait on the
+//! programs that keep a folder from being moved.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
+const Io = std.Io;
 
 /// The bytes the user can still write on the disk that holds the folder `path`, or null when the
 /// system doesn't say. `path` must exist.
@@ -21,6 +23,28 @@ pub fn free(gpa: Allocator, path: []const u8) Allocator.Error!?u64 {
     var status: Status = undefined;
     if (statvfs(narrow, &status) != 0) return null;
     return @as(u64, status.available) *| status.unit;
+}
+
+/// How long `move` waits, at most.
+const move_tries = 40;
+const move_wait: Io.Duration = .fromMilliseconds(250);
+
+/// Moves the folder `from` to `to`, on the same disk. Windows doesn't move a folder while a program
+/// has a file of it open, such as an antivirus that looks at files which were just written, or while
+/// a program in it ends: it is tried again for a while.
+pub fn move(io: Io, from: []const u8, to: []const u8) Io.Dir.RenameError!void {
+    const cwd = Io.Dir.cwd();
+    var tries: usize = 1;
+    while (true) : (tries += 1) {
+        return cwd.rename(from, cwd, to, io) catch |err| switch (err) {
+            error.AccessDenied, error.PermissionDenied, error.FileBusy, error.AntivirusInterference => {
+                if (builtin.os.tag != .windows or tries == move_tries) return err;
+                try io.sleep(move_wait, .awake);
+                continue;
+            },
+            else => return err,
+        };
+    }
 }
 
 extern "kernel32" fn GetDiskFreeSpaceExW(folder: [*:0]const u16, available: *u64, total: ?*u64, all_free: ?*u64) callconv(.winapi) c_int;
@@ -46,4 +70,28 @@ test free {
     const room = (try free(gpa, ".")).?;
     try std.testing.expect(room > 0 and room < 1 << 60);
     try std.testing.expectEqual(null, try free(gpa, "no-such-folder"));
+}
+
+test "a folder is moved once the program that has a file of it open lets go" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const root = try std.fs.path.join(memory.allocator(), &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    const from = try std.fs.path.join(memory.allocator(), &.{ root, "from" });
+    const to = try std.fs.path.join(memory.allocator(), &.{ root, "to" });
+    try tmp.dir.createDir(io, "from", .default_dir);
+    const file = try tmp.dir.createFile(io, "from/open", .{});
+    const close = struct {
+        fn run(opened: Io.File) void {
+            std.testing.io.sleep(.fromMilliseconds(100), .awake) catch {};
+            opened.close(std.testing.io);
+        }
+    };
+    var closing = try io.concurrent(close.run, .{file});
+    defer closing.await(io);
+    try move(io, from, to);
+    try tmp.dir.access(io, "to/open", .{});
+    try std.testing.expectError(error.FileNotFound, move(io, from, to));
 }

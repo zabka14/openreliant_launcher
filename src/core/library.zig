@@ -256,13 +256,13 @@ pub const Library = struct {
         installation.condition = try condition.dupe(library.memory.allocator());
     }
 
-    /// Gives the selected installation the engine `id`, where there is one.
-    pub fn setEngine(library: *Library, id: []const u8) !void {
-        const installation = &library.items.items[library.selected orelse return];
+    /// Gives the installation `id` the engine whose id is `engine`.
+    pub fn setEngine(library: *Library, id: []const u8, engine: []const u8) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
         const arena = library.memory.allocator();
         const section = try Settings.sectionOf(arena, section_kind, installation.id);
-        try library.settings.file.set(section, key.engine, id);
-        installation.engine = try arena.dupe(u8, id);
+        try library.settings.file.set(section, key.engine, engine);
+        installation.engine = try arena.dupe(u8, engine);
     }
 };
 
@@ -431,15 +431,15 @@ test "the mark of an install that didn't end is kept until it is taken off" {
     try testing.expect(again.find("stand-in-2").?.incomplete);
 }
 
-test "the engine is given to the selected installation alone" {
+test "the engine is given to one installation alone" {
     var settings: Settings = try .load(testing.allocator, testing.io, null);
     defer settings.deinit();
     var library: Library = try .load(testing.allocator, &settings, &test_games);
     defer library.deinit();
-    try library.setEngine("engine-1");
+    try library.setEngine("stand-in-2", "engine-1");
     try library.add(newInstallation("/games/one"));
     try library.add(newInstallation("/games/two"));
-    try library.setEngine("engine-2");
+    try library.setEngine("stand-in-2", "engine-2");
     try testing.expectEqual(null, library.items.items[0].engine);
     try testing.expectEqualStrings("engine-2", library.current().?.engine.?);
     try testing.expectEqualStrings("engine-2", settings.file.get("Installation stand-in-2", "Engine").?);

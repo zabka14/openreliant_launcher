@@ -57,8 +57,13 @@ holds it, and what the engine is given to play it. `src/games/` answers for each
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
-| `src/core/disk.zig` | The room left on a disk |
+| `src/core/disk.zig` | The room left on a disk, and moving a folder that another program looks at |
 | `src/core/launch.zig` | Starting the game, and how it ended |
+| `src/core/download.zig` | Getting an engine: the job that looks for the latest release, fetches it, checks it and gives it to the store |
+| `src/core/releases.zig` | What GitHub says of an engine's releases, and the names of its archives |
+| `src/core/store.zig` | The engines the launcher keeps: adding one from its archive, wherever the archive comes from |
+| `src/core/archive.zig` | Unpacking a `.zip` or a `.tar.gz` |
+| `src/core/fetch.zig` | Fetching a file over HTTPS |
 | `src/core/held.zig` | Files that a running program holds, which tell that it still runs |
 | `src/core/crash.zig` | What is kept when the game stops with an error |
 | `src/core/instance.zig` | One launcher at a time on a data folder |
@@ -80,7 +85,8 @@ screen about an installation, asks it at every frame. `Launcher.select` makes it
 about the installation shown is read again there.
 
 The selection stays while the game runs, and while a folder, an engine or a copy is worked on, since
-those are about the installation shown.
+those are about the installation shown. A download lets the player go on: its engine goes to the
+installation that was shown when it started.
 
 At the start, the launcher shows the installation played last: the last one whose game Play started.
 Before any was played, or once that one is off the list, it shows the one shown last.
@@ -92,6 +98,64 @@ such as finding a folder again, is on the home screen.
 
 A new installation is named after its game, with a number where that name is taken. The player can give
 two installations the same name: the folder tells them apart.
+
+## Downloading the engine
+
+When it opens without an engine, the launcher downloads the latest release for its system and
+architecture. The player can go on meanwhile, cancel it, or pick a program that is already on the
+machine, which stops the download. Without a network the launcher says so, and that choice stays.
+
+An engine's description names its repository on GitHub, and the launcher takes no file from
+elsewhere. A release of an engine has one archive for each target, and one file with their SHA-256
+digests:
+
+| File | Name |
+|---|---|
+| Archive | `<program>-v<version>-<system>-<architecture>`, then `.zip` for Windows and `.tar.gz` for the others |
+| Checksums | `<program>-v<version>-sha256sums.txt` |
+
+The archive holds one folder of the same name. The launcher asks GitHub for the latest release, which
+is never a pre-release. With `Launcher.prereleases` it asks for the last 20 of any kind, and takes the
+highest version. The latest release can be older than the oldest version the launcher drives, or be
+out before its files are: the launcher then says so, and fetches nothing. Nothing is installed
+unchecked.
+
+The digests come from the same place as the archive. They tell a damaged download, and not a
+repository that someone else took over: the releases aren't signed.
+
+### The store
+
+`store.add` takes the archive from an open file, so a download and a file of the player's go the same
+way. It unpacks the archive in a temporary folder, checks that it holds the engine for this system in
+a version the launcher drives, asks the program for its version, and only then moves the folder to
+`engines/<engine>/<version>`. An archive that is refused leaves the store as it was. A version that
+is there already is replaced. The folder keeps all that the archive holds, such as the engine's tools
+beside its program.
+
+Only one job may use the store at a time. A launcher that is stopped during a download leaves a
+folder in `downloads/`, which the next download deletes.
+
+### Unpacking
+
+An archive isn't trusted. It is refused as a whole when one of its entries has a path that leaves the
+folder, a name that Windows takes for something else (a drive, a device, a name that ends with a dot
+or a space), or is a link. It is refused too when it holds more than the caller allows, or when a
+checksum in it is wrong. The programs can be run once unpacked, which matters on macOS and Linux.
+
+**Unverified:** that macOS doesn't put the program in quarantine. It does so for what a browser
+downloads, and the launcher doesn't ask for it.
+
+### Fetching
+
+`fetch.Network` is what the rest of the launcher asks for a file, and `fetch.Http` is the real one.
+A request says how much it takes at most, and can report its progress. It stops when its job is
+cancelled, or when nothing comes for 30 seconds. Every address is HTTPS, including those that a
+server sends to. A request names `OpenReliant-Launcher`, and says nothing else of the player or of the
+machine.
+
+Two limits come from Zig's standard library. On Windows a search for a server's address can't be
+stopped, so a cancelled download ends once the system has given up on it, and so does the launcher if
+it is closed meanwhile. The proxy that a system sets up isn't used.
 
 ## While the game runs
 
@@ -140,7 +204,7 @@ line that fits:
 | Not found | The folder is gone, or the game isn't directly in it any more | Find it, remove from the list, and open the folder where there is one |
 | Incomplete | An install into the folder didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
-| No engine | None was chosen, or its program is gone, too old, or something else now | Choose the engine, open the folder |
+| No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
 | Ready | | Play, open the folder |
 
 `Launcher.state` is null until the job has looked at what decides it, and Play waits for that. When the
@@ -214,7 +278,9 @@ the user (`src/platform/user_folder.zig`).
 | `game.running` | Nothing. Held by the game while it runs, and there after |
 | `logs/crash-<date>-<time>.txt` | What was set aside when the game stopped with an error, named after the time in UTC |
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
-| `engines/`, `downloads/`, `cache/`, `games/` | Named for later, and not made yet |
+| `engines/` | The engines the launcher downloaded, as `<engine>/<version>/` |
+| `downloads/` | What isn't finished yet. Deleted when it is empty |
+| `cache/`, `games/` | Named for later, and not made yet |
 
 `src/core/settings.zig` reads `launcher.ini` and writes it, through a temporary file that then takes
 its place. `src/core/ini.zig` changes the lines of the keys that change and leaves the others as they
@@ -236,6 +302,11 @@ An entry that this version doesn't understand stays in the file, and its id isn'
 The tests run a stand-in in place of the engine, `src/core/stand_in_program.zig`, which the build
 makes for them alone. `stand_in.Program` (`src/core/stand_in.zig`) puts a copy of it in a temporary
 folder and gives it its replies: what it writes, its exit code, and whether it stays running.
+
+`stand_in_network.zig` stands in for the network: it answers each address with what the test gave,
+and `publish` puts out a release of the stand-in engine. `stand_in_archive.zig` makes the archives.
+Only `src/core/fetch.zig` is tested with a server, one of its own on this machine: tests alone may
+ask it without HTTPS.
 
 ## Drawing
 

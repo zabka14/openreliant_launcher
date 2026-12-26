@@ -3,10 +3,12 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
+const downloads = @import("../core/download.zig");
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Action = @import("../core/state.zig").Action;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
+const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const Add = @import("add.zig").Add;
@@ -22,10 +24,9 @@ const program_filters: []const view_file.Pick.Filter = if (builtin.os.tag == .wi
 pub const Home = struct {
     pub fn draw(_: *Home, view: *View) void {
         const launcher = view.launcher;
-        const page: Page = .begin(if (launcher.copying == null)
-            .initMany(&.{ .title, .text, .content, .buttons })
-        else
-            .initMany(&.{ .title, .text, .content, .progress, .buttons }));
+        var slots: Slots = .initMany(&.{ .title, .text, .content, .buttons });
+        if (launcher.copying != null or launcher.getting != null) slots.insert(.progress);
+        const page: Page = .begin(slots);
         defer page.end();
         {
             page.open(.title);
@@ -43,10 +44,15 @@ pub const Home = struct {
             drawChoices(view);
             widgets.note(gui.fill(strings.launcher.about, .{ .version = view.version }));
         }
+        // A copy is what the player asked for, so it comes before a download.
         if (launcher.copying) |copying| {
             page.open(.progress);
             defer page.close();
             drawProgress(copying);
+        } else if (launcher.getting) |getting| {
+            page.open(.progress);
+            defer page.close();
+            drawDownload(launcher.game.engine.name, getting);
         }
         {
             page.open(.buttons);
@@ -60,6 +66,24 @@ pub const Home = struct {
                     view.open = .{ .page = address };
                 };
             }
+        }
+    }
+
+    fn drawDownload(engine: []const u8, getting: Launcher.Getting) void {
+        if (getting.job.isCanceled()) return widgets.progress(0, strings.home.canceling);
+        switch (getting.step orelse .looking) {
+            .looking => widgets.progress(0, gui.fill(strings.home.looking, .{ .engine = engine })),
+            .downloading => |version| {
+                const progress = getting.progress orelse downloads.Progress{ .received = 0, .total = 0 };
+                const total: f32 = @floatFromInt(@max(1, progress.total));
+                widgets.progress(@as(f32, @floatFromInt(progress.received)) / total, gui.fill(strings.home.downloading, .{
+                    .engine = engine,
+                    .version = gui.print("{f}", .{version}),
+                    .done = gui.size(progress.received),
+                    .total = gui.size(progress.total),
+                }));
+            },
+            .unpacking => |version| widgets.progress(1, gui.fill(strings.home.unpacking, .{ .engine = engine, .version = gui.print("{f}", .{version}) })),
         }
     }
 
@@ -80,18 +104,20 @@ pub const Home = struct {
             return;
         }
         // Without an installation, or before the launcher has looked at it, Play waits.
-        const actions: []const Action = if (launcher.state()) |state| state.actions() else &.{.play};
+        const actions: []const Action = if (launcher.state()) |state| state.actions() else if (launcher.canDownload()) &.{ .play, .download_engine } else &.{.play};
         for (actions, 0..) |action, index| {
             const words = switch (action) {
                 .play => strings.common.play,
                 .locate => strings.actions.locate,
                 .copy => strings.actions.copy,
+                .download_engine => gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name }),
                 .choose_engine => gui.fill(strings.actions.choose_engine, .{ .engine = launcher.game.engine.name }),
                 .remove => strings.actions.remove,
                 .open_folder => strings.actions.open_folder,
             };
             const enabled = switch (action) {
                 .play => launcher.canPlay(),
+                .download_engine => launcher.canDownload(),
                 .open_folder => true,
                 .locate, .copy, .choose_engine, .remove => launcher.canPick(),
             };
@@ -103,12 +129,16 @@ pub const Home = struct {
                 .play => view.play = true,
                 .locate => view.pick = .{ .what = .moved_folder, .kind = .folder, .start = if (folder) |path| std.fs.path.dirname(path) else null },
                 .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
+                .download_engine => view.download = true,
                 .choose_engine => view.pick = enginePick(launcher),
                 .remove => view.remove = true,
                 .open_folder => if (folder) |path| {
                     view.open = .{ .folder = path };
                 },
             }
+        }
+        if (launcher.getting) |getting| {
+            if (widgets.button(strings.home.cancel_download, .{ .enabled = !getting.job.isCanceled() })) view.cancel_download = true;
         }
     }
 
@@ -152,6 +182,7 @@ pub const Home = struct {
         if (busy(launcher)) |words| return words;
         const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = launcher.game.name });
         const state = launcher.state() orelse return strings.home.checking;
+        if (state == .no_engine and launcher.getting != null) return strings.home.getting;
         return state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory");
     }
 };

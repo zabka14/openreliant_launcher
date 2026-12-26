@@ -6,6 +6,7 @@ const std = @import("std");
 const App = @import("app.zig").App;
 const cli = @import("cli.zig");
 const DataFolder = @import("core/data_folder.zig").DataFolder;
+const Http = @import("core/fetch.zig").Http;
 const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
 const Settings = @import("core/settings.zig").Settings;
@@ -83,8 +84,13 @@ pub fn main(init: std.process.Init) !u8 {
     defer window.close();
     fonts.load();
 
+    var http: Http = .init(init.gpa, io);
+    defer http.deinit();
     var launcher: Launcher = try .init(init.gpa, io, window_file.wake, &settings, &games.all);
     defer launcher.deinit();
+    launcher.network = http.network();
+    // A picture shows a screen, and does nothing else.
+    if (options.screenshot == null) try launcher.begin();
     var app: App = .{
         .launcher = &launcher,
         .window = &window,

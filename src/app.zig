@@ -66,6 +66,8 @@ pub const App = struct {
         app.screens.draw(app.screen, &view);
         if (view.go) |screen| app.screen = screen;
         if (view.play) try app.launcher.play();
+        if (view.download) try app.launcher.download();
+        if (view.cancel_download) app.launcher.cancelDownload();
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.cancel_copy) app.launcher.cancelCopy();
         // An open dialog may be for the installation shown, so that one stays.
