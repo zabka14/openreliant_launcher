@@ -10,8 +10,10 @@ const testing = std.testing;
 const contract = @import("game.zig");
 const Game = contract.Game;
 const jobs = @import("job.zig");
+const Options = @import("options.zig").Options;
 const stand_in = @import("stand_in.zig");
 const strings = @import("strings.zig");
+const Value = @import("field.zig").Value;
 
 const Look = jobs.Job(union(enum) { found: contract.Inspection, failed: anyerror }, void);
 
@@ -42,6 +44,8 @@ pub const Discs = struct {
     game: *const Game,
     /// One for each of the game's media, in its order.
     fields: []?Given,
+    /// What the player asks for beyond the default. `setOption` changes it.
+    options: Options,
     /// What the player replaced while the launcher looked at it.
     leaving: std.ArrayList(*Look) = .empty,
 
@@ -53,12 +57,16 @@ pub const Discs = struct {
         found: contract.Inspection,
         /// It is this medium, which its own field holds already.
         twice: usize,
+        /// It is this medium, which the install doesn't use.
+        unneeded: usize,
     };
 
     pub fn init(gpa: Allocator, io: Io, wake: ?jobs.Wake, game: *const Game) Allocator.Error!Discs {
+        var options: Options = try .init(gpa, game.options);
+        errdefer options.deinit();
         const fields = try gpa.alloc(?Given, game.media.len);
         @memset(fields, null);
-        return .{ .gpa = gpa, .io = io, .wake = wake, .game = game, .fields = fields };
+        return .{ .gpa = gpa, .io = io, .wake = wake, .game = game, .fields = fields, .options = options };
     }
 
     pub fn deinit(discs: *Discs) void {
@@ -66,6 +74,7 @@ pub const Discs = struct {
         for (discs.leaving.items) |job| job.destroy();
         discs.leaving.deinit(discs.gpa);
         discs.gpa.free(discs.fields);
+        discs.options.deinit();
         discs.* = undefined;
     }
 
@@ -82,6 +91,39 @@ pub const Discs = struct {
         };
         discs.clear(index);
         discs.fields[index] = given;
+    }
+
+    /// Forgets all that was given, and puts the options back to their defaults.
+    pub fn reset(discs: *Discs) void {
+        for (0..discs.fields.len) |index| discs.clear(index);
+        discs.options.reset();
+    }
+
+    /// Sets the option at `index` of the game's options.
+    pub fn setOption(discs: *Discs, index: usize, value: Value) Allocator.Error!void {
+        try discs.options.set(index, value);
+        // What had no field of its own may have one now.
+        var at: usize = 0;
+        while (at < discs.fields.len) {
+            const found = if (discs.fields[at]) |given| given.found != null else false;
+            at = if (found and discs.place(at)) 0 else at + 1;
+        }
+    }
+
+    /// Whether the install uses the medium `index`, so that its field is shown: not when the player
+    /// leaves it out, nor when another medium holds the whole game. What its field holds then stays
+    /// there, unused.
+    pub fn needs(discs: *const Discs, index: usize) bool {
+        if (discs.options.has(.{ .without = index })) return false;
+        for (discs.fields, 0..) |field, other| {
+            const given = field orelse continue;
+            if (other == index or !given.isMedium(other)) continue;
+            switch (given.found.?.medium.edition) {
+                .known => |release| if (release.one_medium) return false,
+                .unknown, .untold => {},
+            }
+        }
+        return true;
     }
 
     /// Empties the field `index`.
@@ -145,7 +187,7 @@ pub const Discs = struct {
         const found = discs.fields[index].?.found.?;
         if (found != .medium) return false;
         const own = found.medium.medium;
-        if (own == index) return false;
+        if (own == index or !discs.needs(own)) return false;
         if (discs.fields[own]) |other| if (other.isMedium(own)) return false;
         std.mem.swap(?Given, &discs.fields[index], &discs.fields[own]);
         // What isn't a medium at all was given for that field alone.
@@ -165,6 +207,7 @@ pub const Discs = struct {
         const found = given.found orelse return .looking;
         if (found == .medium and found.medium.medium != index) {
             const own = found.medium.medium;
+            if (!discs.needs(own)) return .{ .unneeded = own };
             if (discs.fields[own]) |other| if (other.isMedium(own)) return .{ .twice = own };
         }
         return .{ .found = found };
@@ -176,39 +219,52 @@ pub const Discs = struct {
         return discs.leaving.items.len > 0;
     }
 
-    /// What to install from, made in `arena`: null until every medium that the release needs was
-    /// recognised, and while the release isn't one the launcher knows.
+    /// What to install, made in `arena`: null until every medium that is needed was recognised, and
+    /// while the release is one the launcher doesn't know, unless the player accepts it.
     pub fn request(discs: *const Discs, arena: Allocator) Allocator.Error!?contract.Request {
-        const first, const release = for (discs.fields, 0..) |field, index| {
+        const release: ?*const contract.Release = for (discs.fields, 0..) |field, index| {
             const given = field orelse continue;
             if (!given.isMedium(index)) continue;
             switch (given.found.?.medium.edition) {
-                .known => |release| break .{ index, release },
-                .unknown, .untold => {},
+                .known => |release| break release,
+                .unknown => if (discs.options.has(.unknown_release)) break null,
+                .untold => {},
             }
         } else return null;
         var sources: std.ArrayList(contract.Request.Source) = .empty;
         for (discs.fields, 0..) |field, index| {
-            if (release.one_medium and index != first) continue;
+            if (!discs.needs(index)) continue;
             const given = field orelse return null;
-            if (!given.isMedium(index) or given.found.?.medium.edition == .unknown) return null;
+            if (!given.isMedium(index)) return null;
+            if (given.found.?.medium.edition == .unknown and !discs.options.has(.unknown_release)) return null;
             try sources.append(arena, .{ .medium = index, .path = try arena.dupe(u8, given.path) });
         }
-        return .{ .sources = sources.items, .release = release };
+        const translation = discs.options.translation();
+        return .{
+            .sources = sources.items,
+            .release = release,
+            .translation = if (translation) |path| try arena.dupe(u8, path) else null,
+        };
     }
 
     /// Whether what the field `index` holds can't be used, so that `words` say what is wrong.
     pub fn isWrong(discs: *const Discs, index: usize) bool {
         return switch (discs.status(index)) {
             .empty, .looking => false,
-            .twice => true,
+            .twice, .unneeded => true,
             .found => |found| switch (found) {
-                .medium => |medium| medium.edition == .unknown,
+                .medium => |medium| medium.edition == .unknown and !discs.options.has(.unknown_release),
                 .nothing => |why| why != .no_engine,
                 .installed => false,
                 .missing, .no_folder, .unreadable => true,
             },
         };
+    }
+
+    /// Whether the field `index` holds a medium of a release the launcher doesn't know.
+    pub fn isUnknown(discs: *const Discs, index: usize) bool {
+        const status_ = discs.status(index);
+        return status_ == .found and status_.found == .medium and status_.found.medium.edition == .unknown;
     }
 
     /// What the field `index` holds, for the player: what it is, or what is wrong with it and what to
@@ -221,13 +277,14 @@ pub const Discs = struct {
             .empty => null,
             .looking => texts.looking,
             .twice => |own| try strings.fill(arena, texts.twice, .{ .medium = game.media[own].name, .wanted = wanted }),
+            .unneeded => |own| try strings.fill(arena, texts.unneeded, .{ .medium = game.media[own].name, .wanted = wanted }),
             .found => |found| switch (found) {
                 .medium => |medium| {
                     const name = game.media[medium.medium].name;
                     return switch (medium.edition) {
                         .untold => name,
                         .known => |release| try strings.fill(arena, texts.known, .{ .medium = name, .release = release.name }),
-                        .unknown => |file| try strings.fill(arena, texts.unknown, .{
+                        .unknown => |file| try strings.fill(arena, if (discs.options.offers(.unknown_release) and !discs.options.has(.unknown_release)) texts.unknown_offer else texts.unknown, .{
                             .medium = name,
                             .file = file.file,
                             .size = try std.fmt.allocPrint(arena, "{d}", .{file.size}),
@@ -325,7 +382,7 @@ test "a disc given in each field is recognised, and makes a request" {
     try fixture.settle();
     try fixture.expect(.{ .{ "a", "Disc 1, First release" }, .{ "b", "Disc 2" } });
     const request = (try fixture.request()).?;
-    try testing.expectEqualStrings("First release", request.release.name);
+    try testing.expectEqualStrings("First release", request.release.?.name);
     try testing.expectEqual(2, request.sources.len);
     for (request.sources, [_][]const u8{ "a", "b" }, 0..) |source, name, medium| {
         try testing.expectEqual(medium, source.medium);
@@ -409,7 +466,7 @@ test "what can't be used is said for what it is" {
     try fixture.give(0, "a", "unknown");
     try fixture.give(1, "b", "disc 2");
     try fixture.settle();
-    try fixture.expect(.{ .{ "a", "Disc 1, from a release the launcher doesn't know: its game.cab is 1234 bytes." }, .{ "b", "Disc 2" } });
+    try fixture.expect(.{ .{ "a", "Disc 1, from a release the launcher doesn't know: its game.cab is 1234 bytes. An advanced option installs from it all the same." }, .{ "b", "Disc 2" } });
     try testing.expect(fixture.discs.isWrong(0));
     try testing.expectEqual(null, try fixture.request());
 
@@ -450,5 +507,60 @@ test "a release on one disc needs no other" {
     const request = (try fixture.request()).?;
     try testing.expectEqual(1, request.sources.len);
     try testing.expectEqual(0, request.sources[0].medium);
-    try testing.expectEqualStrings("Small release", request.release.name);
+    try testing.expectEqualStrings("Small release", request.release.?.name);
+    try testing.expect(!fixture.discs.needs(1));
+
+    // What the other field holds isn't used, whatever it is.
+    for ([_][]const u8{ "disc 2", "a letter" }) |text| {
+        try fixture.give(1, "b", text);
+        try fixture.settle();
+        try testing.expectEqual(1, (try fixture.request()).?.sources.len);
+    }
+    try fixture.give(1, "b", "disc 2");
+    try fixture.settle();
+    // It is again once the first is of another release.
+    try fixture.give(0, "c", "disc 1");
+    try fixture.settle();
+    try testing.expect(fixture.discs.needs(1));
+    try testing.expectEqual(2, (try fixture.request()).?.sources.len);
+}
+
+test "an install can leave a disc out" {
+    var fixture: Fixture = try .init();
+    defer fixture.deinit();
+    const option = stand_in.option.without_disc_2;
+    try fixture.give(0, "a", "disc 1");
+    try fixture.settle();
+    try testing.expectEqual(null, try fixture.request());
+    try fixture.discs.setOption(option, .{ .toggle = true });
+    try testing.expect(!fixture.discs.needs(1));
+    try testing.expectEqual(1, (try fixture.request()).?.sources.len);
+    // One that is given all the same stays where the player sees it.
+    try fixture.give(0, "b", "disc 2");
+    try fixture.settle();
+    try fixture.expect(.{ .{ "b", "This is Disc 2, which the install leaves out. Choose Disc 1 here." }, null });
+    try testing.expect(fixture.discs.isWrong(0));
+    try testing.expectEqual(null, try fixture.request());
+    try fixture.discs.setOption(option, .{ .toggle = false });
+    try fixture.expect(.{ null, .{ "b", "Disc 2" } });
+}
+
+test "an unknown release is accepted when the player asks" {
+    var fixture: Fixture = try .init();
+    defer fixture.deinit();
+    try fixture.give(0, "a", "unknown");
+    try fixture.give(1, "b", "disc 2");
+    try fixture.settle();
+    try testing.expect(fixture.discs.isUnknown(0) and !fixture.discs.isUnknown(1));
+    try fixture.discs.setOption(stand_in.option.unknown_release, .{ .toggle = true });
+    // The size is still there, to report.
+    try fixture.expect(.{ .{ "a", "Disc 1, from a release the launcher doesn't know: its game.cab is 1234 bytes." }, .{ "b", "Disc 2" } });
+    try testing.expect(!fixture.discs.isWrong(0) and fixture.discs.isUnknown(0));
+    const request = (try fixture.request()).?;
+    try testing.expectEqual(null, request.release);
+    try testing.expectEqual(2, request.sources.len);
+    // One that is known is installed as what it is.
+    try fixture.give(0, "c", "disc 1");
+    try fixture.settle();
+    try testing.expectEqualStrings("First release", (try fixture.request()).?.release.?.name);
 }

@@ -9,6 +9,7 @@ const Game = contract.Game;
 const stand_in = @import("../core/stand_in.zig");
 const Disc = @import("disc.zig").Disc;
 const readImage = @import("disc.zig").readImage;
+const Option = @import("../core/options.zig").Option;
 const Setting = @import("../core/game_settings.zig").Setting;
 const installer = @import("installer.zig");
 const openreliant = @import("openreliant.zig");
@@ -19,12 +20,44 @@ pub const game: Game = .{
     .engine = &openreliant.engine,
     .media = &.{ .{ .name = "Disc 1" }, .{ .name = "Disc 2" } },
     .images = "bin;img;iso;nrg;cdi",
+    .options = &options,
     .inspect = inspect,
     .folder = suggested_folder,
     .room = installer.room,
     .install = installer.install,
     .arguments = arguments,
     .settings = .{ .file = "starlancer.ini", .settings = &settings },
+};
+
+const options = [_]Option{
+    .{ .what = .{ .without = 1 }, .field = .{
+        .id = "without-disc-2",
+        .group = "Discs",
+        .label = "Install without disc 2",
+        .explanation = "The start of the campaign then lacks what is on it, such as its movies",
+        .kind = .{ .toggle = false },
+    } },
+    .{ .what = .unknown_release, .field = .{
+        .id = "unknown-release",
+        .group = "Discs",
+        .label = "Install from an unknown release",
+        .explanation = "For a disc 1 that OpenReliant doesn't know yet. The game may not work",
+        .kind = .{ .toggle = false },
+    } },
+    .{ .what = .folders, .field = .{
+        .id = "folders",
+        .group = "Discs",
+        .label = "Choose discs as folders too",
+        .explanation = "For a folder that holds a disc's files, in place of its image",
+        .kind = .{ .toggle = false },
+    } },
+    .{ .what = .translation, .field = .{
+        .id = "translation",
+        .group = "Text",
+        .label = "Fan translation",
+        .explanation = "The folder that holds its LANGUAGE.DLL and ITACLANG.DLL, or the program that installs it, which is read and never run",
+        .kind = .{ .path = .either },
+    } },
 };
 
 /// The file that tells disc 1: the first setup program's cabinet.

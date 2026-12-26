@@ -10,6 +10,7 @@ const contract = @import("game.zig");
 const Game = contract.Game;
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
+const Option = @import("options.zig").Option;
 const Setting = @import("game_settings.zig").Setting;
 
 /// Copies of the program in `stand_in_program.zig`, each in a temporary folder of its own with the
@@ -118,6 +119,7 @@ pub const engine: Engine = .{
     .minimum = std.SemanticVersion.parse("1.1.0-rc.3") catch unreachable,
     .log = "engine.log",
     .report = "https://example.com/report",
+    .issues = "https://example.com/issues",
 };
 
 /// A game made of one file, `game.dat`, which comes on two discs. A file whose text is a key of
@@ -128,12 +130,27 @@ pub const game: Game = .{
     .engine = &engine,
     .media = &.{ .{ .name = "Disc 1" }, .{ .name = "Disc 2" } },
     .images = "img",
+    .options = &options,
     .inspect = inspect,
     .folder = "Stand-in",
     .room = room,
     .install = install,
     .arguments = arguments,
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music } },
+};
+
+/// The place of each in `options`.
+pub const option = struct {
+    pub const without_disc_2 = 0;
+    pub const unknown_release = 1;
+    pub const folders = 2;
+    pub const translation = 3;
+};
+const options = [_]Option{
+    .{ .field = .{ .id = "without-2", .group = "Discs", .label = "Without disc 2", .kind = .{ .toggle = false } }, .what = .{ .without = 1 } },
+    .{ .field = .{ .id = "unknown", .group = "Discs", .label = "Unknown release", .kind = .{ .toggle = false } }, .what = .unknown_release },
+    .{ .field = .{ .id = "folders", .group = "Discs", .label = "Folders", .kind = .{ .toggle = false } }, .what = .folders },
+    .{ .field = .{ .id = "translation", .group = "Text", .label = "Translation", .kind = .{ .path = .either } }, .what = .translation },
 };
 
 pub const loud: Setting = .{
@@ -155,7 +172,7 @@ pub const releases = [_]contract.Release{
 };
 
 fn room(request: contract.Request) u64 {
-    return if (request.release == &releases[2]) std.math.maxInt(u64) / 2 else 1000;
+    return if (request.release == @as(?*const contract.Release, &releases[2])) std.math.maxInt(u64) / 2 else 1000;
 }
 
 /// What an install of the stand-in game does, and how it ends. A test that changes it puts it back.
@@ -172,6 +189,8 @@ pub const Script = struct {
         /// Makes the game's file in the folder.
         make_game,
         warn: installs.Warning,
+        /// Says what the install was asked for: its media, its release and its translation.
+        tell_request,
         /// Asks for a medium, and says what it got.
         ask: usize,
         /// Runs until the install is cancelled.
@@ -194,6 +213,12 @@ fn install(run: *installs.Run, order: contract.Order) contract.InspectError!inst
             };
         },
         .warn => |warning| try run.warn(warning),
+        .tell_request => {
+            var text: std.ArrayList(u8) = .empty;
+            for (order.request.sources) |source| try text.print(run.job.arena(), "{d} ", .{source.medium});
+            const release = if (order.request.release) |known| known.name else "unknown";
+            try run.line(try std.fmt.allocPrint(run.job.arena(), "{s}{s}, {s}", .{ text.items, release, order.request.translation orelse "no translation" }));
+        },
         .ask => |medium| switch (try run.medium(medium)) {
             .path => |path| try run.line(path),
             .without => try run.line("without"),

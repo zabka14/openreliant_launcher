@@ -34,6 +34,17 @@ test "each setting of a game has an id of its own, and makes sense" {
     };
 }
 
+test "each option of an install has an id of its own, makes sense, and is off by default" {
+    for (all) |game| for (game.options, 0..) |option, index| {
+        try std.testing.expect(option.isValid());
+        for (game.options[0..index]) |before| {
+            try std.testing.expect(!std.mem.eql(u8, before.field.id, option.field.id));
+            try std.testing.expect(!std.meta.eql(before.what, option.what));
+        }
+        if (option.what == .without) try std.testing.expect(option.what.without < game.media.len);
+    };
+}
+
 test "each game has an id of its own" {
     for (all) |game| {
         try std.testing.expect(contract.isId(game.id));

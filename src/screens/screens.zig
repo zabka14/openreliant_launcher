@@ -8,6 +8,7 @@ const View = @import("view.zig").View;
 pub const Screens = struct {
     home: @import("home.zig").Home = .{},
     install: @import("install.zig").Install = .{},
+    options: @import("options.zig").Options = .{},
     installing: @import("installing.zig").Installing = .{},
     settings: @import("settings.zig").Settings = .{},
     library: @import("library.zig").Library = .{},

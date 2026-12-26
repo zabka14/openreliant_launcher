@@ -43,6 +43,8 @@ test {
     _ = @import("core/settings.zig");
     _ = @import("core/library.zig");
     _ = @import("core/launch.zig");
+    _ = @import("core/options.zig");
+    _ = @import("screens/options.zig");
     _ = @import("core/problem.zig");
     _ = @import("core/launcher.zig");
     _ = @import("core/paths.zig");

@@ -510,6 +510,11 @@ pub const Launcher = struct {
         try launcher.discs.pick(index, path, launcher.usableProgram());
     }
 
+    /// Sets the option at `index` of the game's install options, for the next install.
+    pub fn setOption(launcher: *Launcher, index: usize, value: fields.Value) Allocator.Error!void {
+        try launcher.discs.setOption(index, value);
+    }
+
     /// Adds the installed game that was given for the medium `index`, as `pickFolder` does.
     pub fn addFromDisc(launcher: *Launcher, index: usize) Allocator.Error!void {
         const folder = switch (launcher.discs.status(index)) {
@@ -905,6 +910,7 @@ pub const Launcher = struct {
         for (sources) |*source| source.path = try arena.dupe(u8, source.path);
         var given = request;
         given.sources = sources;
+        if (request.translation) |translation| given.translation = try arena.dupe(u8, translation);
         const command: installs.Command = .{
             .game = launcher.game,
             .order = .{ .request = given, .engine = try arena.dupe(u8, used.program), .folder = folder },
@@ -963,7 +969,7 @@ pub const Launcher = struct {
         launcher.library.setIncomplete(installing.id, false) catch |err| return launcher.report(.{ .not_kept = err });
         try launcher.library.setCondition(installing.id, .writable);
         // The next install starts from nothing.
-        for (0..launcher.discs.fields.len) |index| launcher.discs.clear(index);
+        launcher.discs.reset();
         launcher.destination = null;
         try launcher.shownChanged();
         try launcher.keep();
@@ -2090,6 +2096,31 @@ test "an install that fails says why, in the installer's words too" {
     try testing.expect(try isMarked(fixture));
     // The discs stay, to try again.
     try testing.expect(launcher.discs.status(0) == .found);
+}
+
+test "an install does what its options ask, and the next one starts without them" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .tell_request, .make_game } };
+    try prepareInstall(fixture, &.{"unknown"});
+    try testing.expect(!try launcher.canInstall());
+    try launcher.setOption(stand_in.option.without_disc_2, .{ .toggle = true });
+    try testing.expect(!try launcher.canInstall());
+    try launcher.setOption(stand_in.option.unknown_release, .{ .toggle = true });
+    try launcher.setOption(stand_in.option.translation, .{ .path = "/texts/es" });
+    try testing.expect(try launcher.canInstall());
+    try launcher.install();
+    try fixture.settle();
+    try testing.expect(launcher.installing.?.flow.phase == .done);
+    try testing.expectEqualStrings("0 unknown, /texts/es", launcher.installing.?.flow.lines.items[0]);
+    for (0..stand_in.game.options.len) |index| try testing.expect(!launcher.discs.options.isOn(index));
+
+    try prepareInstall(fixture, &.{ "disc 1", "disc 2" });
+    try launcher.install();
+    try fixture.settle();
+    try testing.expectEqualStrings("0 1 First release, no translation", launcher.installing.?.flow.lines.items[0]);
 }
 
 test "a folder that isn't fit is refused before anything is written" {

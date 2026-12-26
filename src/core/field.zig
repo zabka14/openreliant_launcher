@@ -41,8 +41,8 @@ pub const Field = struct {
     /// A whole number, both ends included.
     pub const Range = struct { min: i32, max: i32, default: i32 };
 
-    /// A file or a folder, which starts empty.
-    pub const Path = enum { file, folder };
+    /// What the player can choose for it, which starts empty.
+    pub const Path = enum { file, folder, either };
 
     pub fn default(field: Field) Value {
         return switch (field.kind) {
