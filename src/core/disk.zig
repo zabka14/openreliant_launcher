@@ -15,7 +15,8 @@ pub fn readFile(io: Io, folder: Io.Dir, path: []const u8, gpa: Allocator, limit:
     var reader = file.reader(io, &.{});
     // The reader keeps the size.
     _ = reader.getSize() catch |err| if (err == error.Canceled) return error.Canceled;
-    return reader.interface.allocRemaining(gpa, limit) catch |err| switch (err) {
+    // As that one does, it refuses a file that reaches the limit: `allocRemaining` takes one more byte.
+    return reader.interface.allocRemainingAlignedSentinel(gpa, limit, .of(u8), null) catch |err| switch (err) {
         error.ReadFailed => reader.err.?,
         else => |other| other,
     };
@@ -261,6 +262,17 @@ test free {
     const room = (try free(gpa, ".")).?;
     try std.testing.expect(room > 0 and room < 1 << 60);
     try std.testing.expectEqual(null, try free(gpa, "no-such-folder"));
+}
+
+test readFile {
+    const testing = std.testing;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "file", .data = "text" });
+    const text = try readFile(testing.io, tmp.dir, "file", testing.allocator, .limited(5));
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("text", text);
+    try testing.expectError(error.StreamTooLong, readFile(testing.io, tmp.dir, "file", testing.allocator, .limited(4)));
 }
 
 test "reading a file never loses a cancel" {

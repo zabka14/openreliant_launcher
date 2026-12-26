@@ -6269,7 +6269,8 @@ test "a mod of the catalogue is installed and recorded, then updated" {
     try testing.expectEqual(null, launcher.notice);
     try expectMods(fixture, "one -two two.pak viper.pak");
     try testing.expect(launcher.mods().?.hasChanges());
-    try testing.expectEqual(.loads, std.meta.activeTag(launcher.mods().?.statuses[3]));
+    const list = launcher.mods().?;
+    for (list.items, list.statuses) |item, status| if (std.mem.eql(u8, item.name, "viper.pak")) try testing.expectEqual(.loads, std.meta.activeTag(status));
     try expectSettings(fixture, "[Mods]\r\none=1\r\ntwo=1\r\nTWO.pak=1\r\ntwo.pak=0\r\ngone=0\r\n[Sound]\r\nMusic=3\r\n[Downloaded]\r\ntwo.pak=there\r\nother.pak=there\r\nviper.pak=official\r\n");
     try files.access(testing.io, "game/mods/viper.pak.sum", .{});
     try testing.expectEqual(.none, std.meta.activeTag(launcher.actionOf(&found.entries[found.find("viper").?]).?));
@@ -6397,6 +6398,8 @@ test "a mod that needs a newer engine says what can be done about it" {
     fixture.close();
     try fixture.program.tmp.dir.deleteTree(testing.io, "data");
     try fixture.open();
+    try launcher.pickFolder(try fixture.makeGame("second"));
+    try fixture.settle();
     try fixture.updateThrough(&network, &.{"1.1.0"});
     try testing.expectEqual(Launcher.Remedy.wait, launcher.remedyFor(needed));
     _ = try network.publish(.{ .version = "1.2.0" });
