@@ -2901,11 +2901,13 @@ test "the game is started with the options chosen, and those for one start are f
     try launcher.setOption(&stand_in.level, .{ .text = "none" });
     try testing.expectEqual(null, launcher.notice);
     const folder = try fixture.path("game");
+    try fixture.program.hold();
     try launcher.play();
     try testing.expectEqual(.started, try fixture.waitTurn());
     const first = try std.fmt.allocPrint(fixture.program.arena(), "--play\n{s}\nquick\nyes\nmore\nC:\\My \"Mods\"\\\nlevel\n3\n", .{folder});
     try testing.expectEqualStrings(first, try fixture.program.arguments());
     try testing.expectEqual(2, launcher.installation().?.options.len);
+    try fixture.program.release();
     try fixture.settle();
 
     // Set again, and lost with the launcher, which keeps the others.
