@@ -1,0 +1,90 @@
+//! OpenReliant Launcher: gets OpenReliant, installs the game from the player's own discs, and starts
+//! it. This file reads the command line and runs the window's frames; `app.zig` is the launcher.
+
+const std = @import("std");
+
+const App = @import("app.zig").App;
+const cli = @import("cli.zig");
+const DataFolder = @import("core/data_folder.zig").DataFolder;
+const Settings = @import("core/settings.zig").Settings;
+const strings = @import("core/strings.zig");
+const user_folder = @import("platform/user_folder.zig");
+const Window = @import("platform/window.zig").Window;
+const fonts = @import("ui/fonts.zig");
+const gui = @import("ui/gui.zig");
+const theme = @import("ui/theme.zig");
+
+const version: []const u8 = @import("build_options").version;
+
+/// The frames drawn before a picture is taken, which ImGui needs to settle its layout.
+const frames_before_picture = 3;
+
+pub fn main(init: std.process.Init) !u8 {
+    const io = init.io;
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    const usage = try strings.fill(arena, strings.launcher.usage, .{ .screens = cli.screen_names });
+    const command = cli.parse(if (args.len > 0) args[1..] else args) catch {
+        std.debug.print("{s}", .{usage});
+        return 2;
+    };
+    const options = switch (command) {
+        .run => |options| options,
+        .version => return print(io, strings.launcher.name ++ " " ++ version ++ "\n"),
+        .help => return print(io, usage),
+    };
+
+    const folder: ?DataFolder = if (options.data_dir) |path|
+        .{ .path = path }
+    else if (options.screenshot != null)
+        null
+    else if (try user_folder.find(arena)) |path|
+        .{ .path = path }
+    else
+        null;
+    var settings: Settings = try .load(init.gpa, io, folder);
+    defer settings.deinit();
+    if (settings.unread) |err| std.log.warn("can't read the settings: {t}", .{err});
+
+    var window: Window = try .open(.{
+        .title = strings.launcher.name,
+        .width = @floatFromInt(options.width),
+        .height = @floatFromInt(options.height),
+        .scale = options.windowScale(),
+        .hidden = options.screenshot != null,
+    });
+    defer window.close();
+    fonts.load();
+
+    var app: App = .{ .settings = &settings, .version = version, .screen = options.screen };
+    const background = theme.vec4(theme.ground);
+    var styled_for: ?f32 = null;
+    var frame: usize = 0;
+    while (!window.close_asked) {
+        if (!window.readEvents()) continue;
+        if (styled_for != window.scale) {
+            theme.apply(window.scale);
+            gui.scale = window.scale;
+            styled_for = window.scale;
+        }
+        gui.newFrame();
+        window.beginFrame();
+        app.frame();
+        frame += 1;
+        if (options.screenshot) |path| if (frame > frames_before_picture) {
+            try window.save(background, path);
+            break;
+        };
+        window.endFrame(background);
+    }
+    return 0;
+}
+
+fn print(io: std.Io, text: []const u8) !u8 {
+    try std.Io.File.stdout().writeStreamingAll(io, text);
+    return 0;
+}
+
+test {
+    _ = @import("tests.zig");
+}

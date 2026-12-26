@@ -1,2 +1,34 @@
-# openreliant_launcher
-A launcher for OpenReliant
+# OpenReliant Launcher
+
+A launcher for [OpenReliant](https://github.com/OpenReliant/openreliant), the open-source
+reimplementation of StarLancer's engine. It will get OpenReliant, install the game from your own
+discs, and start it.
+
+**Status:** the launcher opens its window with an empty home screen. It doesn't download, install or
+start anything yet: the [issues](../../issues) hold the plan.
+
+The launcher ships nothing of the game: you need your own copy of StarLancer.
+
+## Building it
+
+With [Zig 0.17.1](https://ziglang.org), on Windows, macOS or Linux:
+
+```bash
+zig build --release=safe
+zig-out/bin/openreliant-launcher
+```
+
+The first build fetches the libraries that `build.zig.zon` names, and needs a network. `zig build run`
+builds the launcher and starts it, and `zig build test` runs its tests.
+
+The launcher keeps its files in the folder your system gives each user for them, never beside its
+program:
+
+| System | Folder |
+|---|---|
+| Windows | `%APPDATA%\OpenReliant\Launcher` |
+| macOS | `~/Library/Application Support/OpenReliant/Launcher` |
+| Linux | `~/.local/share/OpenReliant/Launcher` |
+
+[CONTRIBUTING.md](CONTRIBUTING.md) describes how to work on the launcher, and
+[docs/architecture.md](docs/architecture.md) how it is put together.

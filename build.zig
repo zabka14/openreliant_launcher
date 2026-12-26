@@ -1,0 +1,179 @@
+const std = @import("std");
+const Translator = @import("translate_c").Translator;
+const rc = @import("rc");
+
+const program = "openreliant-launcher";
+const version = @import("build.zig.zon").version;
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    // The releases leave the debug information out of the launcher.
+    const strip = b.option(bool, "strip", "Leave the debug information out of the launcher") orelse false;
+
+    // SDL3 for the window, the input and the drawing, the same package as OpenReliant's. Building on
+    // a Mac for the other kind of Mac, SDL and the launcher need the SDK's paths: from xcrun.
+    const macos_sdk: ?[]const u8 = if (target.result.os.tag == .macos and !target.query.isNative() and b.graph.host.result.os.tag == .macos)
+        std.mem.trimEnd(u8, b.run(&.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" }), "\n")
+    else
+        null;
+    const sdl_dependency = if (macos_sdk) |sdk| b.dependency("sdl", .{
+        .target = target,
+        .optimize = optimize,
+        .system_include_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/include" })),
+        .system_framework_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "System/Library/Frameworks" })),
+        .library_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/lib" })),
+    }) else b.dependency("sdl", .{ .target = target, .optimize = optimize });
+    const sdl_library = sdl_dependency.artifact("SDL3");
+
+    // Dear ImGui draws the whole interface.
+    const interface = interfaceLibrary(b, target, sdl_library);
+    if (macos_sdk) |sdk| addMacosSdk(b, interface.root_module, sdk);
+
+    // One translated header holds SDL and Dear ImGui, so that the types they share, such as
+    // `SDL_Renderer`, are the same Zig types.
+    const translator: Translator = .init(b.dependency("translate_c", .{}), .{
+        .c_source_file = b.path("src/platform/c.h"),
+        .target = target,
+        .optimize = optimize,
+        .default_init = true,
+    });
+    translator.linkLibrary(interface);
+    translator.linkLibrary(sdl_library);
+    for (interfaceIncludes(b)) |include| translator.addIncludePath(include);
+
+    const build_options = b.addOptions();
+    build_options.addOption([]const u8, "version", version);
+
+    const launcher = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .strip = strip,
+        .imports = &.{.{ .name = "c", .module = translator.mod }},
+    });
+    launcher.addOptions("build_options", build_options);
+    if (macos_sdk) |sdk| addMacosSdk(b, launcher, sdk);
+    addFonts(b, launcher);
+
+    const exe = b.addExecutable(.{ .name = program, .root_module = launcher });
+    if (target.result.os.tag == .windows) {
+        // Without this, Windows opens a console beside the launcher's window.
+        exe.subsystem = .windows;
+        addWindowsResources(b, exe, target, optimize);
+    }
+    b.installArtifact(exe);
+
+    const run = b.addRunArtifact(exe);
+    run.step.dependOn(b.getInstallStep());
+    run.addPassthruArgs();
+    b.step("run", "Run the launcher").dependOn(&run.step);
+
+    const tests = b.addTest(.{ .root_module = launcher });
+    const run_tests = b.addRunArtifact(tests);
+    // `src/architecture.zig` reads the sources, so the tests run from the project's folder, and run
+    // again even when what they are compiled from is the same.
+    run_tests.setCwd(b.path("."));
+    run_tests.has_side_effects = true;
+    b.step("test", "Run the tests").dependOn(&run_tests.step);
+
+    const check = b.step("check", "Check that the program and the tests compile, without writing binaries");
+    check.dependOn(&b.addTest(.{ .root_module = launcher }).step);
+    check.dependOn(&b.addExecutable(.{ .name = program, .root_module = launcher }).step);
+}
+
+/// Gives `module` the macOS SDK's headers, frameworks and libraries at `sdk`, which a build for a
+/// Mac other than the host does not find by itself.
+fn addMacosSdk(b: *std.Build, module: *std.Build.Module, sdk: []const u8) void {
+    module.addSystemIncludePath(b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/include" })));
+    module.addSystemFrameworkPath(b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "System/Library/Frameworks" })));
+    module.addLibraryPath(b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/lib" })));
+}
+
+/// Gives the Windows executable its name and version for the file's properties and the Task Manager,
+/// and its manifest (`src/platform/windows.manifest`). The rc package compiles them without the
+/// system's headers, so every system builds the same bytes.
+fn addWindowsResources(b: *std.Build, exe: *std.Build.Step.Compile, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) void {
+    const numbers = std.SemanticVersion.parse(version) catch @panic("build.zig.zon's version isn't a semantic version");
+    const script = b.addWriteFiles().add("launcher.rc", b.fmt(
+        \\1 VERSIONINFO
+        \\FILEVERSION {0d},{1d},{2d},0
+        \\PRODUCTVERSION {0d},{1d},{2d},0
+        \\BEGIN
+        \\  BLOCK "StringFileInfo"
+        \\  BEGIN
+        \\    BLOCK "040904B0"
+        \\    BEGIN
+        \\      VALUE "ProductName", "OpenReliant Launcher"
+        \\      VALUE "FileDescription", "OpenReliant Launcher"
+        \\      VALUE "ProductVersion", "{3s}"
+        \\      VALUE "FileVersion", "{3s}"
+        \\      VALUE "OriginalFilename", "{4s}.exe"
+        \\    END
+        \\  END
+        \\  BLOCK "VarFileInfo"
+        \\  BEGIN
+        \\    VALUE "Translation", 0x0409, 1200
+        \\  END
+        \\END
+        \\
+    , .{ numbers.major, numbers.minor, numbers.patch, version, program }));
+    const resources: rc.Compiler = .init(b.dependency("rc", .{ .optimize = .debug }), .{
+        .rc_files = &.{script},
+        .manifest = .{ .file = b.path("src/platform/windows.manifest"), .for_dll = false },
+        .target = target,
+        .optimize = optimize,
+        .rc_options = .{ .auto_includes = .none },
+    });
+    exe.root_module.addObjectFile(resources.getObjectFile());
+}
+
+/// Dear ImGui, Dear Bindings' C API over it, and its SDL3 and SDL_Renderer backends, as one static
+/// library, built optimized whatever the launcher's own mode. SDL_Renderer draws with what the
+/// system has, and in software where there is no graphics driver to use.
+fn interfaceLibrary(b: *std.Build, target: std.Build.ResolvedTarget, sdl_library: *std.Build.Step.Compile) *std.Build.Step.Compile {
+    const imgui = b.dependency("imgui", .{});
+    const bindings = b.dependency("dear_bindings", .{});
+    const library = b.addLibrary(.{
+        .name = "interface",
+        .linkage = .static,
+        .root_module = b.createModule(.{ .target = target, .optimize = .fast, .link_libcpp = true }),
+    });
+    library.root_module.linkLibrary(sdl_library);
+    for (interfaceIncludes(b)) |include| library.root_module.addIncludePath(include);
+    const flags: []const []const u8 = &.{ "-std=c++17", "-fno-sanitize=undefined" };
+    library.root_module.addCSourceFiles(.{
+        .root = imgui.path("."),
+        .files = &.{ "imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", "imgui_demo.cpp", "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_sdlrenderer3.cpp" },
+        .flags = flags,
+    });
+    library.root_module.addCSourceFiles(.{
+        .root = bindings.path("."),
+        .files = &.{ "dcimgui.cpp", "backends/dcimgui_impl_sdl3.cpp", "backends/dcimgui_impl_sdlrenderer3.cpp" },
+        .flags = flags,
+    });
+    installNotice(b, imgui.path("LICENSE.txt"), "LICENSE-imgui.txt");
+    installNotice(b, bindings.path("LICENSE.txt"), "LICENSE-dear-bindings.txt");
+    return library;
+}
+
+/// The folders the interface's headers are in.
+fn interfaceIncludes(b: *std.Build) [4]std.Build.LazyPath {
+    const imgui = b.dependency("imgui", .{});
+    const bindings = b.dependency("dear_bindings", .{});
+    return .{ imgui.path("."), imgui.path("backends"), bindings.path("."), bindings.path("backends") };
+}
+
+/// The fonts the launcher carries, which `src/ui/fonts.zig` embeds.
+fn addFonts(b: *std.Build, module: *std.Build.Module) void {
+    const plex = b.dependency("plex_sans", .{});
+    for ([_][]const u8{ "IBMPlexSans-Regular.ttf", "IBMPlexSans-SemiBold.ttf" }) |file| {
+        module.addAnonymousImport(file, .{ .root_source_file = plex.path(b.fmt("fonts/complete/ttf/{s}", .{file})) });
+    }
+    installNotice(b, plex.path("LICENSE.txt"), "LICENSE-ibm-plex.txt");
+}
+
+/// Puts a library's licence beside the program, which it has to go with.
+fn installNotice(b: *std.Build, file: std.Build.LazyPath, name: []const u8) void {
+    b.getInstallStep().dependOn(&b.addInstallFile(file, name).step);
+}

@@ -9,8 +9,25 @@ This guide gives what is the launcher's own, and is written for people and codin
 
 ## Getting started
 
-- Install [Zig 0.17.1](https://ziglang.org). The repository has no code yet: issue #1 sets up the
-  Zig project, and adds the commands that build, run and test it to this guide.
+- Install [Zig 0.17.1](https://ziglang.org). The first build fetches the libraries `build.zig.zon`
+  names, and builds the C and C++ ones.
+
+  ```bash
+  zig build                              # build the launcher, in zig-out/bin
+  zig build run                          # build it and start it
+  zig build test                         # run the tests
+  zig build check -fincremental --watch  # report compile errors moments after a save
+  ```
+- Try the launcher on a folder of its own, so that your own settings stay as they are:
+  `zig build run -- --data-dir <folder>`.
+- Check how a screen looks without opening a window. The picture is the same on every display:
+
+  ```bash
+  zig-out/bin/openreliant-launcher --screenshot home.png --screen home
+  ```
+
+  `--size 640x480` and `--scale 2` draw it in another window and on another display. `--help` lists
+  the options.
 - Install the pre-commit hook once. It keeps the game's files out of the repository:
 
   ```bash
@@ -41,8 +58,9 @@ The launcher is a Zig program on SDL3 and Dear ImGui, like OpenReliant Editor. I
 | The interface | The theme, the widgets and the screens, which show what the core gives them | the core, Dear ImGui |
 | The platform | The window, the system's dialogs, the drives, other programs, the network | SDL3, the standard library |
 
-The core never imports a game or the interface, and the interface never imports a game. Issue #1
-adds the test that checks it.
+The core never imports a game or the interface, and the interface never imports a game.
+`src/architecture.zig` checks it, as one of the tests. [docs/architecture.md](docs/architecture.md)
+describes the parts, and how to add a screen or a game.
 
 ### Games come from their description
 
@@ -91,8 +109,8 @@ error says what happened, why, and what the player can do.
 ### Text on screen
 
 Labels and short fragments rather than sentences. Every word the launcher shows comes from one
-table of strings. The text on screen uses American spelling, as OpenReliant's screens do; docs and
-comments use British spelling.
+table of strings, `src/core/strings.zig`. The text on screen uses American spelling, as OpenReliant's
+screens do; docs and comments use British spelling.
 
 ## Writing Zig
 
@@ -118,11 +136,12 @@ of em and en dashes, which `scripts/check-files.sh` refuses.
 Before you open a pull request, run:
 
 ```bash
+zig fmt --check build.zig build.zig.zon src
+zig build test
 scripts/check-files.sh
 ```
 
-It checks that nothing from the game, and no em or en dash, is in the repository. Once the Zig
-project exists, check the formatting and run the tests too.
+The last one checks that nothing from the game, and no em or en dash, is in the repository.
 
 ## Commits and pull requests
 

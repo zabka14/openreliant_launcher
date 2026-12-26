@@ -1,0 +1,168 @@
+//! The launcher's window: SDL3 for the window, its events and the drawing, and Dear ImGui's own
+//! backends to feed ImGui the events and draw what it makes.
+
+const std = @import("std");
+const c = @import("c");
+
+pub const Error = error{Sdl};
+
+/// SDL's last error, logged under the call `what` that failed, as an error.
+fn fail(what: []const u8) Error {
+    logError(what);
+    return error.Sdl;
+}
+
+fn logError(what: []const u8) void {
+    std.log.scoped(.sdl).err("{s}: {s}", .{ what, c.SDL_GetError() });
+}
+
+/// How long the window waits for an event before it draws again when nothing happens, which keeps
+/// a text cursor blinking.
+const idle_wait_ms = 250;
+
+/// How many frames the window draws after the last event, which ImGui needs to settle what an event
+/// changed.
+const settle_frames = 3;
+
+/// The smallest window, in the design's pixels.
+const min_width = 640;
+const min_height = 480;
+
+pub const Options = struct {
+    title: [:0]const u8,
+    /// In the design's pixels, before the scale.
+    width: f32,
+    height: f32,
+    /// A scale to use in place of the display's.
+    scale: ?f32 = null,
+    /// A window that never shows, and only draws into pictures (`save`).
+    hidden: bool = false,
+};
+
+pub const Window = struct {
+    handle: *c.SDL_Window,
+    renderer: *c.SDL_Renderer,
+    /// How many of ImGui's pixels a design pixel takes, such as 1.5 on a display at 150%.
+    scale: f32,
+    fixed_scale: bool,
+    /// Whether the system asked the window to close.
+    close_asked: bool = false,
+    /// Frames left to draw before the window waits for the next event.
+    busy_frames: u8 = settle_frames,
+
+    pub fn open(options: Options) Error!Window {
+        if (!c.SDL_Init(c.SDL_INIT_VIDEO)) return fail("SDL_Init");
+        errdefer c.SDL_Quit();
+        const flags = c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_HIDDEN | c.SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        const handle = c.SDL_CreateWindow(options.title, @intFromFloat(options.width), @intFromFloat(options.height), flags) orelse return fail("SDL_CreateWindow");
+        errdefer c.SDL_DestroyWindow(handle);
+        const scale = options.scale orelse displayScale(handle);
+        if (!c.SDL_SetWindowSize(handle, @intFromFloat(@round(options.width * scale)), @intFromFloat(@round(options.height * scale)))) logError("SDL_SetWindowSize");
+        setMinimumSize(handle, scale);
+        _ = c.SDL_SetWindowPosition(handle, c.SDL_WINDOWPOS_CENTERED, c.SDL_WINDOWPOS_CENTERED);
+
+        const renderer = c.SDL_CreateRenderer(handle, null) orelse return fail("SDL_CreateRenderer");
+        errdefer c.SDL_DestroyRenderer(renderer);
+        if (!options.hidden and !c.SDL_SetRenderVSync(renderer, 1)) logError("SDL_SetRenderVSync");
+
+        _ = c.ImGui_CreateContext(null);
+        errdefer c.ImGui_DestroyContext(null);
+        const io = c.ImGui_GetIO();
+        io.*.ConfigFlags |= c.ImGuiConfigFlags_NavEnableKeyboard;
+        // ImGui would write a file of its own beside the program.
+        io.*.IniFilename = null;
+        io.*.LogFilename = null;
+        if (!c.cImGui_ImplSDL3_InitForSDLRenderer(handle, renderer)) return fail("ImGui_ImplSDL3_InitForSDLRenderer");
+        errdefer c.cImGui_ImplSDL3_Shutdown();
+        if (!c.cImGui_ImplSDLRenderer3_Init(renderer)) return fail("ImGui_ImplSDLRenderer3_Init");
+        if (!options.hidden and !c.SDL_ShowWindow(handle)) logError("SDL_ShowWindow");
+        return .{ .handle = handle, .renderer = renderer, .scale = scale, .fixed_scale = options.scale != null };
+    }
+
+    pub fn close(window: *Window) void {
+        c.cImGui_ImplSDLRenderer3_Shutdown();
+        c.cImGui_ImplSDL3_Shutdown();
+        c.ImGui_DestroyContext(null);
+        c.SDL_DestroyRenderer(window.renderer);
+        c.SDL_DestroyWindow(window.handle);
+        c.SDL_Quit();
+        window.* = undefined;
+    }
+
+    /// Reads the system's events, waiting for one when nothing has happened for a few frames. False
+    /// while the window is minimized, when there is nothing to draw.
+    pub fn readEvents(window: *Window) bool {
+        var event: c.SDL_Event = undefined;
+        const minimized = c.SDL_GetWindowFlags(window.handle) & c.SDL_WINDOW_MINIMIZED != 0;
+        if (window.busy_frames == 0 or minimized) {
+            if (c.SDL_WaitEventTimeout(&event, idle_wait_ms)) window.handleEvent(&event);
+        }
+        while (c.SDL_PollEvent(&event)) window.handleEvent(&event);
+        window.busy_frames -|= 1;
+        return c.SDL_GetWindowFlags(window.handle) & c.SDL_WINDOW_MINIMIZED == 0;
+    }
+
+    fn handleEvent(window: *Window, event: *const c.SDL_Event) void {
+        _ = c.cImGui_ImplSDL3_ProcessEvent(event);
+        window.busy_frames = settle_frames;
+        switch (event.type) {
+            c.SDL_EVENT_QUIT, c.SDL_EVENT_WINDOW_CLOSE_REQUESTED => window.close_asked = true,
+            c.SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED => if (!window.fixed_scale) {
+                window.scale = displayScale(window.handle);
+                setMinimumSize(window.handle, window.scale);
+            },
+            else => {},
+        }
+    }
+
+    pub fn beginFrame(_: *Window) void {
+        c.cImGui_ImplSDLRenderer3_NewFrame();
+        c.cImGui_ImplSDL3_NewFrame();
+        c.ImGui_NewFrame();
+    }
+
+    /// Draws ImGui's frame on `background` and shows it.
+    pub fn endFrame(window: *Window, background: c.ImVec4) void {
+        window.draw(background);
+        if (!c.SDL_RenderPresent(window.renderer)) logError("SDL_RenderPresent");
+    }
+
+    /// Draws ImGui's frame and saves it at `path`, as a BMP file when its name ends in `.bmp`, and as
+    /// a PNG file otherwise.
+    pub fn save(window: *Window, background: c.ImVec4, path: [:0]const u8) Error!void {
+        window.draw(background);
+        const picture = c.SDL_RenderReadPixels(window.renderer, null) orelse return fail("SDL_RenderReadPixels");
+        defer c.SDL_DestroySurface(picture);
+        if (std.ascii.endsWithIgnoreCase(path, ".bmp")) {
+            if (!c.SDL_SaveBMP(picture, path)) return fail("SDL_SaveBMP");
+        } else if (!c.SDL_SavePNG(picture, path)) return fail("SDL_SavePNG");
+    }
+
+    fn draw(window: *Window, background: c.ImVec4) void {
+        c.ImGui_Render();
+        const data = c.ImGui_GetDrawData();
+        _ = c.SDL_SetRenderScale(window.renderer, data.*.FramebufferScale.x, data.*.FramebufferScale.y);
+        _ = c.SDL_SetRenderDrawColorFloat(window.renderer, background.x, background.y, background.z, background.w);
+        _ = c.SDL_RenderClear(window.renderer);
+        c.cImGui_ImplSDLRenderer3_RenderDrawData(data, window.renderer);
+    }
+};
+
+/// Makes a window that waits for events draw a frame: from any thread, such as a job's that has
+/// something to show.
+pub fn wake() void {
+    var event: c.SDL_Event = .{ .type = c.SDL_EVENT_USER };
+    if (!c.SDL_PushEvent(&event)) logError("SDL_PushEvent");
+}
+
+/// How many of the window's units a design pixel takes. SDL's display scale counts the display's
+/// pixels, and on macOS a unit already holds several.
+fn displayScale(handle: *c.SDL_Window) f32 {
+    const scale = c.SDL_GetWindowDisplayScale(handle);
+    const density = c.SDL_GetWindowPixelDensity(handle);
+    return if (scale > 0 and density > 0) scale / density else 1;
+}
+
+fn setMinimumSize(handle: *c.SDL_Window, scale: f32) void {
+    if (!c.SDL_SetWindowMinimumSize(handle, @intFromFloat(min_width * scale), @intFromFloat(min_height * scale))) logError("SDL_SetWindowMinimumSize");
+}

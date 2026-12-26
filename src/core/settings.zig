@@ -1,0 +1,132 @@
+//! The launcher's settings file, `launcher.ini` in its data folder. Each part of the launcher reads
+//! and writes the sections that are its own, and what this version doesn't know stays in the file.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+const DataFolder = @import("data_folder.zig").DataFolder;
+const ini = @import("ini.zig");
+
+/// More than any settings file holds, so that a file that isn't one doesn't fill the memory.
+const max_size = 4 * 1024 * 1024;
+
+pub const Settings = struct {
+    /// The file's contents. Change them here, then `save`.
+    file: ini.Document,
+    /// Null when the launcher keeps nothing: the system gives no folder, or a picture is taken.
+    folder: ?DataFolder,
+    /// Why the file that is there couldn't be read. The launcher then starts with no settings, and
+    /// leaves the file alone.
+    unread: ?anyerror = null,
+
+    /// Reads the settings in `folder`, whose path must outlive them. No file means no settings yet.
+    pub fn load(gpa: Allocator, io: Io, folder: ?DataFolder) Allocator.Error!Settings {
+        var settings: Settings = .{ .file = .init(gpa), .folder = folder };
+        const place = folder orelse return settings;
+        const path = try place.join(gpa, .settings);
+        defer gpa.free(path);
+        const text = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_size)) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            error.FileNotFound => return settings,
+            else => {
+                settings.unread = err;
+                return settings;
+            },
+        };
+        defer gpa.free(text);
+        settings.file = try .parse(gpa, text);
+        return settings;
+    }
+
+    pub fn deinit(settings: *Settings) void {
+        settings.file.deinit();
+        settings.* = undefined;
+    }
+
+    /// Writes the file whole to a temporary one, then puts that in its place. `error.NotKept` when
+    /// there is no folder, or when the file that is there couldn't be read.
+    pub fn save(settings: *const Settings, io: Io) !void {
+        const place = settings.folder orelse return error.NotKept;
+        if (settings.unread != null) return error.NotKept;
+        const gpa = settings.file.gpa;
+        const path = try place.join(gpa, .settings);
+        defer gpa.free(path);
+        var atomic = try Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
+        defer atomic.deinit(io);
+        try atomic.file.writeStreamingAll(io, settings.file.text());
+        try atomic.file.sync(io);
+        try atomic.replace(io);
+    }
+};
+
+const testing = std.testing;
+
+/// A data folder for a test, inside the test's temporary folder.
+fn testFolder(arena: Allocator, tmp: *const testing.TmpDir) !DataFolder {
+    return .{ .path = try std.fs.path.join(arena, &.{ ".zig-cache", "tmp", &tmp.sub_path, "data" }) };
+}
+
+test "settings are found again at the next start, with what this version doesn't know" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const folder = try testFolder(arena.allocator(), &tmp);
+    try tmp.dir.createDir(testing.io, "data", .default_dir);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "data/launcher.ini", .data = "; mine\n[Later]\nKey=kept\n" });
+
+    {
+        var settings: Settings = try .load(testing.allocator, testing.io, folder);
+        defer settings.deinit();
+        try settings.file.set("Launcher", "Color", "teal");
+        try settings.save(testing.io);
+    }
+    var settings: Settings = try .load(testing.allocator, testing.io, folder);
+    defer settings.deinit();
+    try testing.expectEqualStrings("teal", settings.file.get("Launcher", "Color").?);
+    try testing.expectEqualStrings("; mine\n[Later]\nKey=kept\n\n[Launcher]\nColor=teal\n", settings.file.text());
+}
+
+test "the first save makes the folder and the file" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var settings: Settings = try .load(testing.allocator, testing.io, try testFolder(arena.allocator(), &tmp));
+    defer settings.deinit();
+    try testing.expectEqualStrings("", settings.file.text());
+    try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "data", .{}));
+    try settings.file.set("Launcher", "Color", "teal");
+    try settings.save(testing.io);
+    const written = try tmp.dir.readFileAlloc(testing.io, "data/launcher.ini", arena.allocator(), .unlimited);
+    try testing.expectEqualStrings("[Launcher]\nColor=teal\n", written);
+
+    // The temporary file it went through is gone.
+    var data = try tmp.dir.openDir(testing.io, "data", .{ .iterate = true });
+    defer data.close(testing.io);
+    var entries = data.iterate();
+    try testing.expectEqualStrings("launcher.ini", (try entries.next(testing.io)).?.name);
+    try testing.expectEqual(null, try entries.next(testing.io));
+}
+
+test "a file that can't be read is never written over" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // A folder stands where the file goes.
+    try tmp.dir.createDirPath(testing.io, "data/launcher.ini");
+    var settings: Settings = try .load(testing.allocator, testing.io, try testFolder(arena.allocator(), &tmp));
+    defer settings.deinit();
+    try testing.expect(settings.unread != null);
+    try testing.expectError(error.NotKept, settings.save(testing.io));
+}
+
+test "without a folder nothing is kept" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    try settings.file.set("Launcher", "Color", "teal");
+    try testing.expectEqualStrings("teal", settings.file.get("Launcher", "Color").?);
+    try testing.expectError(error.NotKept, settings.save(testing.io));
+}

@@ -1,0 +1,23 @@
+//! The launcher's screens. Adding one is a file beside this one, and a line in `Screens`.
+
+const std = @import("std");
+
+const View = @import("view.zig").View;
+
+/// Every screen, with what each keeps from one frame to the next.
+pub const Screens = struct {
+    home: @import("home.zig").Home = .{},
+
+    pub fn draw(screens: *Screens, screen: Screen, view: *View) void {
+        switch (screen) {
+            inline else => |which| @field(screens, @tagName(which)).draw(view),
+        }
+    }
+};
+
+pub const Screen = std.meta.FieldEnum(Screens);
+
+test Screen {
+    // `--screen` takes a screen by its name.
+    try std.testing.expectEqual(Screen.home, std.meta.stringToEnum(Screen, "home").?);
+}
