@@ -17,7 +17,11 @@ pub const Flow = struct {
     step: usize = 0,
     /// Of that step. Null while it doesn't tell.
     progress: ?install.Progress = null,
+    /// The places in `steps` of the ones that the player went on without.
+    passed: std.ArrayList(usize) = .empty,
     lines: std.ArrayList([]const u8) = .empty,
+    /// How many of `lines` came before the step that runs, or before it went on after waiting.
+    lines_before: usize = 0,
     warnings: std.ArrayList(install.Warning) = .empty,
     /// The media that are copied whole, by their places in the game's `media`.
     whole: std.ArrayList(usize) = .empty,
@@ -41,9 +45,10 @@ pub const Flow = struct {
     };
 
     /// Where a step is.
-    pub const Mark = enum { ahead, runs, stopped, over };
+    pub const Mark = enum { ahead, runs, stopped, passed, over };
 
     pub fn deinit(flow: *Flow) void {
+        flow.passed.deinit(flow.gpa);
         flow.lines.deinit(flow.gpa);
         flow.warnings.deinit(flow.gpa);
         flow.whole.deinit(flow.gpa);
@@ -61,8 +66,10 @@ pub const Flow = struct {
                 // A step doesn't start twice, and none goes back.
                 if (index <= flow.step) return;
                 flow.step = index;
+                flow.lines_before = flow.lines.items.len;
                 flow.progress = null;
             },
+            .passed => |index| try flow.passed.append(flow.gpa, index),
             .progress => |progress| flow.progress = .{ .done = @min(progress.done, progress.total), .total = progress.total },
             .line => |line| try flow.lines.append(flow.gpa, line),
             .medium => |medium| flow.phase = .{ .waiting = medium },
@@ -78,7 +85,9 @@ pub const Flow = struct {
 
     /// The medium it waited for was given, or passed over.
     pub fn answered(flow: *Flow) void {
-        if (flow.phase == .waiting) flow.phase = .running;
+        if (flow.phase != .waiting) return;
+        flow.phase = .running;
+        flow.lines_before = flow.lines.items.len;
     }
 
     /// The install has stopped, and sends nothing more. Without an end of its own it was cancelled.
@@ -86,7 +95,14 @@ pub const Flow = struct {
         if (!flow.phase.isEnd()) flow.phase = .canceled;
     }
 
+    /// The last line of the step that runs. Null while it has none.
+    pub fn lastLine(flow: *const Flow) ?[]const u8 {
+        const lines = flow.lines.items;
+        return if (lines.len > flow.lines_before) lines[lines.len - 1] else null;
+    }
+
     pub fn markOf(flow: *const Flow, index: usize) Mark {
+        if (std.mem.findScalar(usize, flow.passed.items, index) != null) return .passed;
         if (flow.phase == .done or index < flow.step) return .over;
         if (index > flow.step) return .ahead;
         return if (flow.phase.isEnd()) .stopped else .runs;
@@ -151,9 +167,23 @@ test "an install waits for a medium, and goes on once it has an answer" {
     var flow = try play(&.{ .{ .steps = &test_steps }, .{ .step = 1 }, .{ .medium = 1 } });
     defer flow.deinit();
     try testing.expectEqual(1, flow.phase.waiting);
+    try flow.take(.{ .line = "one" });
+    try testing.expectEqualStrings("one", flow.lastLine().?);
     try expectMarks(.{ .over, .runs, .ahead }, &flow);
     flow.answered();
     try testing.expect(flow.phase == .running);
+    try testing.expectEqual(null, flow.lastLine());
+}
+
+test "a step that the player went on without isn't done" {
+    var flow = try play(&.{ .{ .steps = &test_steps }, .{ .step = 1 }, .{ .medium = 1 } });
+    defer flow.deinit();
+    flow.answered();
+    try flow.take(.{ .passed = 1 });
+    try flow.take(.{ .step = 2 });
+    try expectMarks(.{ .over, .passed, .runs }, &flow);
+    try flow.take(.{ .ended = .done });
+    try expectMarks(.{ .over, .passed, .over }, &flow);
 }
 
 test "an install that stops without an end was cancelled" {

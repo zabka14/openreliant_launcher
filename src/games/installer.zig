@@ -71,6 +71,7 @@ fn partsOf(request: Request) Parts {
         second_disc => parts.insert(.second_archive),
         else => {},
     };
+    if (request.asks) parts.insert(.second_archive);
     if (request.translation != null) parts.insert(.translation);
     return parts;
 }
@@ -119,42 +120,41 @@ pub fn install(run: *installs.Run, given: contract.Order) contract.InspectError!
         // The installer adds disc 2 alone to a game that is there.
         order.request.sources = for (given.request.sources) |*source| {
             if (source.medium == second_disc) break source[0..1];
-        } else unreachable;
+        } else &.{};
         try run.whole(first_disc);
     }
-    var follower: Follower = .{ .run = run, .order = order };
+    var follower: Follower = .{ .run = run, .order = order, .sources = order.request.sources };
     var parts = partsOf(order.request).iterator();
     while (parts.next()) |part| try follower.parts.append(arena, .{ .part = part });
     const steps = try arena.alloc(installs.Step, follower.parts.items.len);
     for (steps, follower.parts.items) |*step, state| step.* = state.part.step();
     try run.steps(steps);
     if (order.request.translation) |path| if (try translationLacks(io, path)) |why| return .{ .failed = .{ .why = why } };
-    for (follower.parts.items) |*state| if (state.part.archive()) |name| {
-        state.before = try sizeIn(io, order.folder, name);
-        state.total = try sizeOnDisc(arena, io, order, state.part);
-    };
     try run.step(0);
-
-    var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(arena, &.{ order.engine, "install" });
-    const from_first = for (order.request.sources) |source| {
-        if (source.medium == first_disc) break true;
-    } else false;
-    if (from_first and order.request.release == null) try argv.append(arena, "--force");
-    if (order.request.translation) |path| try argv.appendSlice(arena, &.{ "--translation", path });
-    for (order.request.sources) |source| try argv.appendSlice(arena, &.{ "--from", source.path });
-    try argv.append(arena, order.folder);
-    const term = process.follow(run.job.gpa, io, argv.items, &follower) catch |err| switch (err) {
-        error.Canceled, error.OutOfMemory => |other| return other,
-        else => |other| return .{ .failed = .{ .why = .{ .unstartable = other } } },
-    };
-    if (!term.success()) return .{ .failed = try follower.failure() };
+    const from_first = follower.sourceOf(.unpack) != null;
+    const from_second = follower.sourceOf(.second_archive) != null;
+    // OpenReliant adds a translation at the end of an install from disc 1, or to a game that is there when
+    // it is given no disc. Along with disc 2 alone it leaves it out, without a word.
+    const translates_alone = order.request.asks or !from_first;
+    if (!translates_alone) follower.translation = order.request.translation;
+    if (follower.sources.len > 0) if (try follower.runInstaller()) |failure| return .{ .failed = failure };
 
     // The files of an install that stopped can look like the game, so the end above counts first.
     const found = try starlancer.game.inspect(arena, io, order.folder, null);
     if (found == .missing) return lacks(first_disc, found.missing);
-    for (follower.parts.items) |state| if (state.part.archive()) |name| {
+    for (follower.parts.items) |state| if (follower.sourceOf(state.part) != null) if (state.part.archive()) |name| {
         if (try sizeIn(io, order.folder, name) == null) return lacks(state.part.medium(), name);
+    };
+    if (order.request.asks) {
+        if (try addSecond(&follower)) |failure| return .{ .failed = failure };
+    } else if (from_first and !from_second and !order.request.isOneMedium()) {
+        if (try dropUnfinished(order, io)) |failure| return .{ .failed = failure };
+    }
+    if (translates_alone) if (order.request.translation) |path| {
+        try follower.reach(follower.placeOf(.translation).?);
+        follower.sources = &.{};
+        follower.translation = path;
+        if (try follower.runInstaller()) |failure| return .{ .failed = failure };
     };
     if (order.request.isOneMedium() and try sizeIn(io, order.folder, Part.first_archive.archive().?) == null) {
         return lacks(first_disc, Part.first_archive.archive().?);
@@ -165,22 +165,59 @@ pub fn install(run: *installs.Run, given: contract.Order) contract.InspectError!
     return .done;
 }
 
-/// Whether an install that stopped left all of disc 1 in the folder, so that only disc 2 is to be copied.
-/// The launcher keeps that disc 1's archive, its last file, was whole. The folder may have changed since.
+/// Whether an install that stopped left all of disc 1 in the folder, so that only disc 2 is to be copied,
+/// whether it is given or asked for. The launcher keeps that disc 1's archive, its last file, was whole. The folder may have changed since.
 fn firstIsWhole(arena: Allocator, io: Io, order: contract.Order) contract.InspectError!bool {
     if (std.mem.findScalar(usize, order.whole, first_disc) == null or order.request.isOneMedium()) return false;
-    // The installer passes over a translation that comes with disc 2 alone.
-    if (order.request.translation != null) return false;
-    for (order.request.sources) |source| {
-        if (source.medium == second_disc) break;
-    } else return false;
+    var first: ?[]const u8 = null;
+    var goes_on = order.request.asks;
+    for (order.request.sources) |source| switch (source.medium) {
+        first_disc => first = source.path,
+        second_disc => goes_on = true,
+        else => {},
+    };
+    if (!goes_on) return false;
     if (try starlancer.game.inspect(arena, io, order.folder, null) != .installed) return false;
     const there = try sizeIn(io, order.folder, Part.first_archive.archive().?) orelse return false;
-    return there == try sizeOnDisc(arena, io, order, .first_archive);
+    return there == try sizeOnDisc(arena, io, first orelse return false, order.engine, .first_archive);
 }
 
 fn lacks(medium: ?usize, file: []const u8) Outcome {
     return .{ .failed = .{ .why = .{ .lacks = .{ .medium = medium, .file = file } } } };
+}
+
+/// Asks for disc 2, now that the installer has ended and holds disc 1 no more, and adds its archive to
+/// the game with a second run. Returns why it couldn't.
+fn addSecond(follower: *Follower) contract.InspectError!?Failure {
+    const io = follower.run.job.io;
+    const folder = follower.order.folder;
+    const name = Part.second_archive.archive().?;
+    const at = follower.placeOf(.second_archive).?;
+    try follower.reach(at);
+    switch (try follower.run.medium(second_disc)) {
+        .path => |path| {
+            follower.sources = try follower.run.job.arena().dupe(Request.Source, &.{.{ .medium = second_disc, .path = path }});
+            if (try follower.runInstaller()) |failure| return failure;
+            if (try sizeIn(io, folder, name) == null) return lacks(second_disc, name).failed;
+        },
+        .without => {
+            try follower.run.pass(at);
+            return dropUnfinished(follower.order, io);
+        },
+    }
+    return null;
+}
+
+/// Deletes disc 2's archive where an install that stopped may have left it, since the player installs
+/// without that disc: one cut short would pass for the whole one, and the game would read it. Returns why
+/// it couldn't.
+fn dropUnfinished(order: contract.Order, io: Io) Io.Cancelable!?Failure {
+    if (!order.unfinished) return null;
+    deleteIn(io, order.folder, Part.second_archive.archive().?) catch |err| return switch (err) {
+        error.Canceled => |canceled| canceled,
+        else => |other| .{ .why = .{ .unwritable = other } },
+    };
+    return null;
 }
 
 /// The size of the file `name` in the folder at `path`, whatever its case. Null when it isn't there, or
@@ -192,15 +229,22 @@ fn sizeIn(io: Io, path: []const u8, name: []const u8) Io.Cancelable!?u64 {
     return disc.sizeOf(io, name) catch |err| if (err == error.Canceled) error.Canceled else null;
 }
 
+/// Deletes the file `name` in the folder at `path`, whatever its case.
+fn deleteIn(io: Io, path: []const u8, name: []const u8) !void {
+    var folder = try Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
+    defer folder.close(io);
+    var entries = folder.iterate();
+    while (try entries.next(io)) |entry| {
+        if (entry.kind == .file and std.ascii.eqlIgnoreCase(entry.name, name)) return folder.deleteFile(io, entry.name);
+    }
+}
+
 /// The size of the archive that `part` copies, on its disc. Null when the disc doesn't tell: the install
 /// says why, if it matters.
-fn sizeOnDisc(arena: Allocator, io: Io, order: contract.Order, part: Part) contract.InspectError!?u64 {
-    const path = for (order.request.sources) |source| {
-        if (source.medium == part.medium()) break source.path;
-    } else return null;
+fn sizeOnDisc(arena: Allocator, io: Io, path: []const u8, engine: []const u8, part: Part) contract.InspectError!?u64 {
     const name = try std.fmt.allocPrint(arena, "GAME/{s}", .{part.archive().?});
     if (try sizeIn(io, path, name)) |size| return size;
-    return switch (try readImage(arena, io, path, order.engine)) {
+    return switch (try readImage(arena, io, path, engine)) {
         .files => |files| (Disc{ .image = files }).sizeOf(io, name) catch null,
         .not => null,
     };
@@ -210,6 +254,10 @@ fn sizeOnDisc(arena: Allocator, io: Io, order: contract.Order, part: Part) contr
 const Follower = struct {
     run: *installs.Run,
     order: contract.Order,
+    /// The discs that this run of the installer is given.
+    sources: []const Request.Source,
+    /// The translation that this run is given.
+    translation: ?[]const u8 = null,
     parts: std.ArrayList(State) = .empty,
     /// The place in `parts` of the one that runs.
     at: usize = 0,
@@ -226,13 +274,51 @@ const Follower = struct {
         before: ?u64 = null,
     };
 
+    /// Runs the installer on `sources` and `translation` to its end. Returns why it failed.
+    fn runInstaller(follower: *Follower) contract.InspectError!?Failure {
+        const arena = follower.run.job.arena();
+        const io = follower.run.job.io;
+        const order = follower.order;
+        follower.last = null;
+        follower.told = null;
+        follower.errors = .empty;
+        for (follower.parts.items) |*state| if (state.part.archive()) |name| {
+            const path = follower.sourceOf(state.part) orelse continue;
+            state.before = try sizeIn(io, order.folder, name);
+            state.total = try sizeOnDisc(arena, io, path, order.engine, state.part);
+        };
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(arena, &.{ order.engine, "install" });
+        if (order.request.release == null and follower.sourceOf(.unpack) != null) try argv.append(arena, "--force");
+        if (follower.translation) |path| try argv.appendSlice(arena, &.{ "--translation", path });
+        for (follower.sources) |source| try argv.appendSlice(arena, &.{ "--from", source.path });
+        try argv.append(arena, order.folder);
+        const term = process.follow(follower.run.job.gpa, io, argv.items, follower) catch |err| switch (err) {
+            error.Canceled, error.OutOfMemory => |other| return other,
+            else => |other| return .{ .why = .{ .unstartable = other } },
+        };
+        return if (term.success()) null else try follower.failure();
+    }
+
+    /// The place of `part` in `parts`. Null when the install doesn't have it.
+    fn placeOf(follower: *const Follower, part: Part) ?usize {
+        for (follower.parts.items, 0..) |state, index| if (state.part == part) return index;
+        return null;
+    }
+
+    /// The disc that `part` reads in this run. Null when the run doesn't have it.
+    fn sourceOf(follower: *const Follower, part: Part) ?[]const u8 {
+        for (follower.sources) |source| if (source.medium == part.medium()) return source.path;
+        return null;
+    }
+
     pub fn line(follower: *Follower, output: process.Output, text: []const u8) contract.InspectError!void {
         const arena = follower.run.job.arena();
         try follower.run.line(text);
         switch (output) {
             .stderr => try follower.errors.print(arena, "{s}\n", .{text}),
             .stdout => if (std.mem.startsWith(u8, text, "Adding the ")) {
-                for (follower.parts.items, 0..) |state, index| if (state.part == .translation) try follower.reach(index);
+                if (follower.placeOf(.translation)) |index| try follower.reach(index);
             } else if (std.mem.startsWith(u8, text, "  ")) {
                 const name = try arena.dupe(u8, text[2..]);
                 follower.last = name;
@@ -370,7 +456,7 @@ const Follower = struct {
     }
 
     fn damaged(follower: *const Follower) Failure.Damaged {
-        const sources = follower.order.request.sources;
+        const sources = follower.sources;
         // Before its first file, the installer may be at either disc.
         const medium: ?usize = if (follower.last != null) follower.parts.items[follower.at].part.medium() else if (sources.len == 1) sources[0].medium else null;
         return .{ .medium = medium, .after = follower.last };
@@ -379,16 +465,15 @@ const Follower = struct {
     /// The path in `said`, of those the installer was given: the longest, since one may be inside
     /// another.
     fn sourceIn(follower: *const Follower, said: []const u8) []const u8 {
-        const request = follower.order.request;
         var found: ?[]const u8 = null;
-        if (request.translation) |path| if (std.mem.find(u8, said, path) != null) {
+        if (follower.translation) |path| if (std.mem.find(u8, said, path) != null) {
             found = path;
         };
-        for (request.sources) |source| {
+        for (follower.sources) |source| {
             if (found) |path| if (path.len >= source.path.len) continue;
             if (std.mem.find(u8, said, source.path) != null) found = source.path;
         }
-        return found orelse if (request.sources.len == 1 and request.translation == null) request.sources[0].path else said;
+        return found orelse if (follower.sources.len == 1 and follower.translation == null) follower.sources[0].path else said;
     }
 };
 
@@ -438,20 +523,62 @@ const Fixture = struct {
     }
 
     fn start(fixture: *Fixture, sources: []const Request.Source) !*Install {
-        return fixture.startAfter(sources, &.{});
+        return fixture.startOrder(.{ .request = .{ .sources = sources, .release = fixture.releaseOf(), .translation = fixture.translation }, .engine = fixture.engine.path, .folder = fixture.folder });
     }
 
-    /// Starts an install after one that had copied the media `whole`.
-    fn startAfter(fixture: *Fixture, sources: []const Request.Source, whole: []const usize) !*Install {
+    fn releaseOf(fixture: *const Fixture) ?*const contract.Release {
+        return if (fixture.known) &fixture.release else null;
+    }
+
+    /// Makes a folder that holds a translation, for the install to add.
+    fn translate(fixture: *Fixture) !void {
+        const dir = fixture.engine.tmp.dir;
+        try dir.createDirPath(testing.io, "spanish");
+        for (translated) |name| {
+            const file = try std.fs.path.join(fixture.engine.arena(), &.{ "spanish", name });
+            try dir.writeFile(testing.io, .{ .sub_path = file, .data = "made up" });
+        }
+        fixture.translation = try std.fs.path.join(fixture.engine.arena(), &.{ fixture.engine.folder, "spanish" });
+    }
+
+    fn startOrder(fixture: *Fixture, order: contract.Order) !*Install {
+        _ = fixture;
         const job: *Install = try .create(testing.allocator, testing.io, null);
         errdefer job.destroy();
         try job.start(installs.run, .{installs.Command{
             .game = &starlancer.game,
-            .order = .{ .request = .{ .sources = sources, .release = if (fixture.known) &fixture.release else null, .translation = fixture.translation }, .engine = fixture.engine.path, .folder = fixture.folder, .whole = whole },
+            .order = order,
             .engine = "OpenReliant 1.1.0-rc.9",
             .logs = null,
         }});
         return job;
+    }
+
+    /// Starts an install with disc 1 alone, which asks for the other, and waits until it does.
+    fn startAsking(fixture: *Fixture, unfinished: bool) !*Install {
+        try fixture.engine.reply("install", .{ .stdout = one_disc });
+        const job = try fixture.startOrder(.{
+            .request = .{ .sources = fixture.sources[0..1], .release = fixture.releaseOf(), .asks = true, .translation = fixture.translation },
+            .engine = fixture.engine.path,
+            .folder = fixture.folder,
+            .unfinished = unfinished,
+        });
+        errdefer job.destroy();
+        while (true) switch (try waitNext(job)) {
+            .medium => |medium| {
+                try testing.expectEqual(1, medium);
+                return job;
+            },
+            .ended => return error.TestExpectedQuestion,
+            else => {},
+        };
+    }
+
+    fn waitOutcome(job: *Install) !Outcome {
+        while (true) switch (try waitNext(job)) {
+            .ended => |outcome| return outcome,
+            else => {},
+        };
     }
 
     /// Runs an install to its end, and returns what it told, as text, and how it ended.
@@ -483,7 +610,7 @@ const Fixture = struct {
                     .said = if (failure.said) |said| try arena.dupe(u8, said) else null,
                 } },
             } },
-            .progress, .line, .medium, .whole, .log => {},
+            .progress, .line, .medium, .whole, .log, .passed => {},
         };
     }
 
@@ -522,6 +649,11 @@ const one_disc = unpacked ++
     \\StarLancer is installed in game. To play it: openreliant game
     \\
 ;
+const second_alone =
+    \\Adding disc 2's archive from two to the install in game.
+    \\  CD2.HOG
+    \\
+;
 const whole_game = [_][]const u8{ "resource.hog", "tcachehw.dat", "shipstats.bin", "LANGUAGE.DLL", "CD1.HOG" };
 
 test "an install from both discs goes through its steps" {
@@ -544,10 +676,9 @@ test "an install that stopped at disc 2 goes on with it alone, when all of disc 
     const dir = fixture.engine.tmp.dir;
     const both = try std.fmt.allocPrint(arena, "install\n--from\n{s}\n--from\n{s}\n{s}\n", .{ fixture.sources[0].path, fixture.sources[1].path, fixture.folder });
     const second = try std.fmt.allocPrint(arena, "install\n--from\n{s}\n{s}\n", .{ fixture.sources[1].path, fixture.folder });
-    try dir.createDirPath(testing.io, "text");
-    for (translated) |name| try dir.writeFile(testing.io, .{ .sub_path = try std.fs.path.join(arena, &.{ "text", name }), .data = "text" });
-    const text = try std.fs.path.join(arena, &.{ fixture.engine.folder, "text" });
-    const with_text = try std.fmt.allocPrint(arena, "install\n--translation\n{s}\n{s}", .{ text, both["install\n".len..] });
+    try fixture.translate();
+    const text = fixture.translation.?;
+    const text_alone = try std.fmt.allocPrint(arena, "install\n--translation\n{s}\n{s}\n", .{ text, fixture.folder });
     const Case = struct { whole: []const usize = &.{0}, archive: []const u8 = "ten bytes!", lacks: ?[]const u8 = null, translated: bool = false, expected: []const u8 };
     for ([_]Case{
         .{ .expected = second },
@@ -557,8 +688,8 @@ test "an install that stopped at disc 2 goes on with it alone, when all of disc 
         .{ .archive = "ten", .expected = both },
         .{ .lacks = "CD1.HOG", .expected = both },
         .{ .lacks = "resource.hog", .expected = both },
-        // OpenReliant doesn't put a translation over a game that it adds disc 2 to.
-        .{ .translated = true, .expected = with_text },
+        // The last run adds the translation, after one for disc 2.
+        .{ .translated = true, .expected = text_alone },
     }) |case| {
         fixture.translation = if (case.translated) text else null;
         try fixture.put(&whole_game);
@@ -566,8 +697,13 @@ test "an install that stopped at disc 2 goes on with it alone, when all of disc 
         try dir.writeFile(testing.io, .{ .sub_path = "game/CD1.HOG", .data = case.archive });
         if (case.lacks) |name| try dir.deleteFile(testing.io, try std.fs.path.join(arena, &.{ "game", name }));
         dir.deleteFile(testing.io, "arguments.txt") catch {};
-        try fixture.engine.reply("install", .{ .stdout = if (case.expected.ptr == second.ptr) "  CD2.HOG\n" else both_discs });
-        const job = try fixture.startAfter(&fixture.sources, case.whole);
+        try fixture.engine.reply("install", .{ .stdout = if (case.expected.ptr == both.ptr) both_discs else second_alone });
+        const job = try fixture.startOrder(.{
+            .request = .{ .sources = &fixture.sources, .release = fixture.releaseOf(), .translation = fixture.translation },
+            .engine = fixture.engine.path,
+            .folder = fixture.folder,
+            .whole = case.whole,
+        });
         defer job.destroy();
         var first_whole = false;
         const outcome = while (true) switch (try Fixture.waitNext(job)) {
@@ -580,6 +716,22 @@ test "an install that stopped at disc 2 goes on with it alone, when all of disc 
         if (case.lacks == null) try testing.expect(outcome == .done);
         try testing.expectEqualStrings(case.expected, try fixture.engine.arguments());
     }
+
+    // With one drive, disc 2 is asked for at once.
+    try dir.deleteFile(testing.io, "arguments.txt");
+    try fixture.engine.reply("install", .{ .stdout = second_alone });
+    const job = try fixture.startOrder(.{
+        .request = .{ .sources = fixture.sources[0..1], .release = fixture.releaseOf(), .asks = true },
+        .engine = fixture.engine.path,
+        .folder = fixture.folder,
+        .whole = &.{0},
+    });
+    defer job.destroy();
+    while (try Fixture.waitNext(job) != .medium) {}
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "arguments.txt", .{}));
+    job.answer(.{ .path = fixture.sources[1].path });
+    try testing.expect(try Fixture.waitOutcome(job) == .done);
+    try testing.expectEqualStrings(second, try fixture.engine.arguments());
 }
 
 test "without disc 2, the install tells what is missing" {
@@ -677,6 +829,143 @@ test "a translation's program is given to the installer, and never run" {
     // The traces are there when it does run.
     _ = try process.run(translation.arena(), testing.io, &.{translation.path}, .{ .time = .fromSeconds(30), .output = 4096 });
     try testing.expectEqualStrings("", std.mem.trim(u8, try translation.arguments(), "\n"));
+}
+
+test "disc 2 is asked for once the installer has let go of disc 1, then installed alone" {
+    var fixture: Fixture = try .init();
+    defer fixture.deinit();
+    const arena = fixture.engine.arena();
+    try fixture.put(&whole_game);
+    const job = try fixture.startAsking(false);
+    defer job.destroy();
+    try testing.expectEqualStrings(try std.fmt.allocPrint(arena, "install\n--from\n{s}\n{s}\n", .{ fixture.sources[0].path, fixture.folder }), try fixture.engine.arguments());
+    try fixture.engine.waitEnd();
+    // Windows moves no folder that something is open in.
+    try fixture.engine.tmp.dir.rename("one", fixture.engine.tmp.dir, "ejected", testing.io);
+
+    try fixture.engine.tmp.dir.deleteFile(testing.io, "arguments.txt");
+    try fixture.put(&.{"CD2.HOG"});
+    try fixture.engine.reply("install", .{ .stdout = second_alone });
+    job.answer(.{ .path = fixture.sources[1].path });
+    try testing.expect(try Fixture.waitOutcome(job) == .done);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(arena, "install\n--from\n{s}\n{s}\n", .{ fixture.sources[1].path, fixture.folder }), try fixture.engine.arguments());
+}
+
+test "going on without disc 2 succeeds, and leaves no archive cut short by an install before" {
+    var fixture: Fixture = try .init();
+    defer fixture.deinit();
+    const dir = fixture.engine.tmp.dir;
+    try fixture.put(&whole_game);
+    try fixture.put(&.{"CD2.HOG"});
+    for ([_]bool{ false, true }) |unfinished| {
+        const job = try fixture.startAsking(unfinished);
+        defer job.destroy();
+        job.answer(.without);
+        try testing.expectEqual(2, (try Fixture.waitNext(job)).passed);
+        const next = try Fixture.waitNext(job);
+        if (!unfinished) {
+            // The player put it there.
+            try testing.expect(next.ended == .done);
+            try dir.access(testing.io, "game/CD2.HOG", .{});
+        } else {
+            try testing.expectEqual(1, next.warning.without_medium);
+            try testing.expect(try Fixture.waitOutcome(job) == .done);
+            try testing.expectError(error.FileNotFound, dir.access(testing.io, "game/CD2.HOG", .{}));
+        }
+    }
+}
+
+test "with disc 2 asked for, the translation goes to the last run, once, and an unknown release is forced once" {
+    for ([_]bool{ true, false }) |given| {
+        var fixture: Fixture = try .init();
+        defer fixture.deinit();
+        const arena = fixture.engine.arena();
+        try fixture.translate();
+        fixture.known = false;
+        try fixture.put(&whole_game);
+        const job = try fixture.startAsking(false);
+        defer job.destroy();
+        const first = try std.fmt.allocPrint(arena, "install\n--force\n--from\n{s}\n{s}\n", .{ fixture.sources[0].path, fixture.folder });
+        try testing.expectEqualStrings(first, try fixture.engine.installs());
+        try fixture.put(&.{"CD2.HOG"});
+        try fixture.engine.reply("install", .{ .stdout = translation_added });
+        job.answer(if (given) .{ .path = fixture.sources[1].path } else .without);
+        var step: usize = 0;
+        while (true) switch (try Fixture.waitNext(job)) {
+            .step => |index| step = index,
+            .passed => |index| try testing.expect(!given and index == 2),
+            .ended => |outcome| {
+                try testing.expect(outcome == .done);
+                break;
+            },
+            else => {},
+        };
+        try testing.expectEqual(3, step);
+        // OpenReliant leaves a translation out when it adds disc 2, so it isn't given one then.
+        const second = if (given) try std.fmt.allocPrint(arena, "install\n--from\n{s}\n{s}\n", .{ fixture.sources[1].path, fixture.folder }) else "";
+        try testing.expectEqualStrings(try std.fmt.allocPrint(arena, "{s}{s}install\n--translation\n{s}\n{s}\n", .{ first, second, fixture.translation.?, fixture.folder }), try fixture.engine.installs());
+    }
+}
+
+test "a translation is added to the game that is there without a disc, and after disc 2 alone" {
+    for ([_]usize{ 0, 1 }) |count| {
+        var fixture: Fixture = try .init();
+        defer fixture.deinit();
+        const arena = fixture.engine.arena();
+        try fixture.translate();
+        try fixture.put(&whole_game);
+        try fixture.put(&.{"CD2.HOG"});
+        try fixture.engine.reply("install", .{ .stdout = translation_added });
+        _, const outcome = try fixture.play(fixture.sources[1..][0..count]);
+        try testing.expect(outcome == .done);
+        const second = if (count == 1) try std.fmt.allocPrint(arena, "install\n--from\n{s}\n{s}\n", .{ fixture.sources[1].path, fixture.folder }) else "";
+        try testing.expectEqualStrings(try std.fmt.allocPrint(arena, "{s}install\n--translation\n{s}\n{s}\n", .{ second, fixture.translation.?, fixture.folder }), try fixture.engine.installs());
+    }
+}
+
+test "leaving disc 2 out leaves no archive cut short by an install before" {
+    var fixture: Fixture = try .init();
+    defer fixture.deinit();
+    const dir = fixture.engine.tmp.dir;
+    try fixture.put(&whole_game);
+    try fixture.put(&.{"CD2.HOG"});
+    try fixture.engine.reply("install", .{ .stdout = one_disc });
+    const one = contract.Release{ .name = "One disc", .one_medium = true };
+    for ([_]struct { bool, *const contract.Release, bool }{
+        // The player put it there.
+        .{ false, &fixture.release, true },
+        // It came with the one disc.
+        .{ true, &one, true },
+        .{ true, &fixture.release, false },
+    }) |case| {
+        const unfinished, const release, const stays = case;
+        const job = try fixture.startOrder(.{
+            .request = .{ .sources = fixture.sources[0..1], .release = release },
+            .engine = fixture.engine.path,
+            .folder = fixture.folder,
+            .unfinished = unfinished,
+        });
+        defer job.destroy();
+        try testing.expect(try Fixture.waitOutcome(job) == .done);
+        try testing.expectEqual(stays, if (dir.access(testing.io, "game/CD2.HOG", .{})) |_| true else |_| false);
+    }
+}
+
+test "a disc 2 that fails is the one that is blamed" {
+    var fixture: Fixture = try .init();
+    defer fixture.deinit();
+    try fixture.put(&whole_game);
+    for ([_]struct { []const u8, Failure.Why }{
+        .{ "openreliant: the install failed: EndOfImage\n", .{ .damaged = .{ .medium = 1, .after = null } } },
+        // It succeeds, and leaves nothing.
+        .{ "", .{ .lacks = .{ .medium = 1, .file = "CD2.HOG" } } },
+    }) |case| {
+        const job = try fixture.startAsking(false);
+        defer job.destroy();
+        try fixture.engine.reply("install", .{ .stderr = case[0], .exit = @intFromBool(case[0].len > 0) });
+        job.answer(.{ .path = fixture.sources[1].path });
+        try testing.expectEqualDeep(case[1], (try Fixture.waitOutcome(job)).failed.why);
+    }
 }
 
 test "the size of an archive tells how far it is" {
@@ -811,5 +1100,7 @@ test room {
     const sources = [_]Request.Source{ .{ .medium = 0, .path = "" }, .{ .medium = 1, .path = "" } };
     // About 1.2 GB either way.
     try testing.expectEqual(room(.{ .sources = &sources, .release = &large }), room(.{ .sources = sources[0..1], .release = &small }));
+    // A disc that is asked for later needs its room too.
+    try testing.expectEqual(room(.{ .sources = &sources, .release = &large }), room(.{ .sources = sources[0..1], .release = &large, .asks = true }));
     try testing.expect(room(.{ .sources = sources[1..], .release = &large }) > 535_385_670);
 }

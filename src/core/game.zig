@@ -95,6 +95,9 @@ pub const Request = struct {
     sources: []const Source,
     /// Null for one the launcher doesn't know, which the player asked to install from all the same.
     release: ?*const Release,
+    /// Whether the media are changed in a drive during the install: once those in `sources` are
+    /// installed and free to be taken out, it asks for the others that the release needs.
+    asks: bool = false,
     /// A translation to put over the game's text: the folder that holds its files, or the program that
     /// installs it. The program is read, and never run.
     translation: ?[]const u8 = null,
@@ -123,6 +126,9 @@ pub const Order = struct {
     /// The media that such an install had copied whole from the same paths, by their places in the
     /// game's `media`. The game makes sure of it before it leaves one out.
     whole: []const usize = &.{},
+    /// Whether an install that stopped was in the folder, so that a file of the game there may be cut
+    /// short.
+    unfinished: bool = false,
 };
 
 /// What a file or a folder is.

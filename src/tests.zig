@@ -19,6 +19,7 @@ test {
     _ = @import("core/data_folder.zig");
     _ = @import("core/discs.zig");
     _ = @import("core/disk.zig");
+    _ = @import("core/drives.zig");
     _ = @import("core/engines.zig");
     _ = @import("core/field.zig");
     _ = @import("core/game.zig");
@@ -73,6 +74,7 @@ test {
     _ = @import("games/starlancer.zig");
     _ = @import("games/starlancer_settings.zig");
     _ = @import("platform/dialog.zig");
+    _ = @import("platform/drives.zig");
     _ = @import("platform/open.zig");
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
