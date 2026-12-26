@@ -53,7 +53,7 @@ pub const Document = struct {
     /// doesn't have them. A line that has this value already stays as it is.
     pub fn set(document: *Document, section: []const u8, key: []const u8, value: []const u8) SetError!void {
         if (!isPlain(section) or std.mem.findScalar(u8, section, ']') != null) return error.Unwritable;
-        if (!isPlain(key) or key.len == 0 or key[0] == '[' or std.mem.findScalar(u8, key, '=') != null) return error.Unwritable;
+        if (!isKey(key)) return error.Unwritable;
         if (!isOneLine(value)) return error.Unwritable;
         const place = document.find(section, key);
         if (place.entry) |entry| if (std.mem.eql(u8, entry.value, value)) return;
@@ -158,6 +158,11 @@ fn unquoted(written: []const u8) []const u8 {
 
 fn isOneLine(words: []const u8) bool {
     return std.mem.findAny(u8, words, "\r\n\x00") == null;
+}
+
+/// Whether `name` can be a key: one that can't wouldn't read back the same.
+pub fn isKey(name: []const u8) bool {
+    return isPlain(name) and name.len > 0 and name[0] != '[' and std.mem.findScalar(u8, name, '=') == null;
 }
 
 /// Whether a name stays the same once written on a line and read back.
