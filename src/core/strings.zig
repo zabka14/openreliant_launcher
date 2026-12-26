@@ -71,7 +71,7 @@ pub const home = struct {
 /// the files given there (`src/core/discs.zig`).
 pub const install = struct {
     pub const title = "Install {game}";
-    pub const about = "Choose an image of each disc, or drop it on its field.";
+    pub const about = "Put a disc in a drive, or choose an image of each disc.";
     pub const from_discs = "Install from discs";
     pub const images = "Disc images";
     pub const none = "None yet";
@@ -101,16 +101,28 @@ pub const install = struct {
     pub const damaged = "This disc image is damaged or incomplete: {reason}. Copy it or make it again.";
 };
 
+/// The discs in the machine's drives, on the screens that install (`src/core/drives.zig`).
+pub const drives = struct {
+    pub const drive = "In {drive}";
+    pub const use = "Use";
+    pub const later = "Asked for once {medium} is installed";
+    pub const clear = "Clear";
+    pub const unreadable = "This disc can't be read: {reason}. Clean it, or try another drive.";
+    pub const insert = "Insert {medium}. The install goes on by itself once the disc is read.";
+    pub const without = "Go on without {medium}";
+};
+
 /// The screen of the install that runs, `src/screens/installing.zig`.
 pub const installing = struct {
     pub const running = "Installing {game} in {folder}. You can use the launcher meanwhile.";
-    pub const waiting = "The install needs {medium} to go on.";
     pub const done = "{game} is installed in {folder}.";
     pub const without = "{medium} isn't installed. The game works without it, but lacks what is on it.";
     pub const said = "{engine} said: {text}";
     pub const canceled = "The install was stopped, so {game} can't be played yet.";
     pub const runs = "In progress";
+    pub const waits = "Waiting for the disc";
     pub const over = "Done";
+    pub const passed = "Skipped";
     pub const stopped = "Stopped here";
     pub const file = "{step}: {file}";
     pub const progress = "{step}: {done} of {total}";

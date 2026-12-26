@@ -87,6 +87,9 @@ pub const Request = struct {
     /// In the order of the game's `media`. Without the media that the release doesn't need.
     sources: []const Source,
     release: *const Release,
+    /// Whether the media are changed in a drive during the install: once those in `sources` are
+    /// installed and free to be taken out, it asks for the others that the release needs.
+    asks: bool = false,
 
     pub const Source = struct {
         /// Its place in the game's `media`.
@@ -104,6 +107,9 @@ pub const Order = struct {
     /// The folder to install in: a full path. It is there, and can be written to. It may hold what an
     /// install that stopped left.
     folder: []const u8,
+    /// Whether an install that stopped was in the folder, so that a file of the game there may be cut
+    /// short.
+    unfinished: bool = false,
 };
 
 /// What a file or a folder is.

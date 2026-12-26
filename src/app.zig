@@ -33,6 +33,8 @@ pub const App = struct {
     screen: Screen = .home,
     /// Whether the player is asked if the launcher may close.
     closing: bool = false,
+    /// Whether the player was told that the install waits for a disc.
+    asked: bool = false,
 
     /// Takes in what happened since the last frame, even when there is no frame to draw.
     pub fn update(app: *App) Allocator.Error!void {
@@ -41,7 +43,14 @@ pub const App = struct {
             .canceled => {},
             .failed => |why| try app.launcher.report(.{ .no_dialog = why }),
         };
+        app.launcher.preparing = app.screen == .install;
         try app.launcher.update();
+        const asks = app.launcher.awaited() != null;
+        if (asks and !app.asked) {
+            app.screen = .installing;
+            app.window.callAttention();
+        }
+        app.asked = asks;
         if (app.launcher.takeTurn()) |turn| switch (turn) {
             .started => switch (app.while_playing) {
                 .stay => {},
@@ -107,6 +116,9 @@ pub const App = struct {
             const count = app.launcher.discs.game.media.len;
             for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
         };
+        if (view.clear_disc) |index| app.launcher.clearDisc(index);
+        if (view.take_drive) |index| try app.launcher.takeDrive(index);
+        if (view.install_without) try app.launcher.answerInstall(.without);
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
         if (view.install) try app.launcher.install();
         if (view.add_from_destination) try app.launcher.addFromDestination();

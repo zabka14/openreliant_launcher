@@ -3,6 +3,7 @@
 
 const std = @import("std");
 
+const driveWords = @import("../core/discs.zig").driveWords;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
 const Page = @import("../ui/page.zig").Page;
@@ -33,6 +34,7 @@ pub const Install = struct {
             page.open(.content);
             defer page.close();
             for (0..launcher.discs.game.media.len) |index| drawField(view, index);
+            drawDrives(view);
             drawDestination(view);
         }
         {
@@ -53,8 +55,8 @@ pub const Install = struct {
             .label = launcher.discs.game.media[index].name,
             .value = discs.words(gui.frameArena(), index) catch @panic("out of memory"),
             .wrong = discs.isWrong(index),
-            .none = strings.install.none,
-            .detail = path,
+            .none = if (discs.isAskedLater(index)) gui.fill(strings.drives.later, .{ .medium = discs.game.media[0].name }) else strings.install.none,
+            .detail = if (discs.isInDrive(index)) gui.fill(strings.drives.drive, .{ .drive = path.? }) else path,
             .button = if (path == null) strings.common.choose else strings.common.change,
         })) view.pick = .{
             .what = .{ .disc = index },
@@ -72,9 +74,35 @@ pub const Install = struct {
             },
             .empty, .looking, .twice => {},
         }
+        if (discs.isWrong(index)) {
+            if (widgets.button(strings.drives.clear, .{ .id = index })) view.clear_disc = index;
+            widgets.endLine();
+        }
         if (view.drop) |drop| if (area.holds(drop.x, drop.y)) {
             view.drop_disc = index;
         };
+    }
+
+    /// The discs in the drives that no field holds.
+    fn drawDrives(view: *View) void {
+        const launcher = view.launcher;
+        const discs = &launcher.discs;
+        for (launcher.drives.found orelse return, 0..) |drive, index| {
+            const taken = for (0..discs.game.media.len) |field| {
+                if (discs.isInDrive(field) and std.mem.eql(u8, discs.pathOf(field).?, drive.path)) break true;
+            } else false;
+            if (taken) continue;
+            const words = driveWords(gui.frameArena(), discs.game, drive) catch @panic("out of memory");
+            const place = gui.fill(strings.drives.drive, .{ .drive = drive.path });
+            if (widgets.choice(.{
+                .label = place,
+                .value = words,
+                .wrong = drive.found == .unreadable,
+                .none = strings.install.none,
+                .button = strings.drives.use,
+                .enabled = drive.found == .medium,
+            })) view.take_drive = index;
+        }
     }
 
     /// The folder to install in, and what is wrong with it.

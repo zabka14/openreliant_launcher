@@ -63,6 +63,7 @@ player can change. `src/games/` answers for each game.
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
+| `src/core/drives.zig` | The game's discs that are in the machine's drives |
 | `src/core/destination.zig` | The folder to install a game in: what is there, whether it can be written to, the room on its disk |
 | `src/core/install.zig` | An install as a job: what a game's description tells of it, and its log |
 | `src/core/flow.zig` | The course of an install, made from those events alone |
@@ -321,10 +322,46 @@ The extension counts for one thing: when the tool finds no image in a `.cue`, a 
 
 `Discs.request` gives what an install needs: the path of each medium, and the release. It is null
 while a medium is missing or being read, or when the release isn't known. A release on one disc
-needs no second.
+needs no second. With a disc in a drive, a medium that is missing is asked for during the install
+(`Request.asks`).
 
 **Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
 that was cut short is recognised, since the tool reads only the disc's folders.
+
+## Discs in a drive
+
+`src/platform/drives.zig` lists the places where the system shows a disc, each with a number that tells
+one disc from the next in the same drive:
+
+| System | What counts | What tells the disc |
+|---|---|---|
+| Windows | Drives of the type CD-ROM with a disc in them. A disc image that Windows mounts is one too | Its serial number and label |
+| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A disc that isn't mounted isn't found | The date and number of its root |
+| macOS | The folders in `/Volumes` | The same |
+
+`Drives` (`src/core/drives.zig`) asks for that list every 2 seconds, in a job of its own, and gives each new
+disc to the game's `inspect`, as a folder. A disc is read once, or up to 3 times when it can't be read,
+and nothing on it stays open between two looks. It looks while the install screen is shown and while
+an install waits for a disc, and at no other time. An install starts once the looking has stopped.
+
+On the install screen, a disc of the game goes in its field when that is empty, and leaves it with the
+drive. What the player chose stays, and the drives that no field holds are listed with a button to use them.
+
+With the first disc in a drive and no second one, the second field says that it is asked for later:
+
+1. The installer runs with disc 1 alone. OpenReliant's installer never asks for a disc without a
+   terminal.
+2. Once it has ended, nothing holds disc 1. The install asks for disc 2 through `Run.medium`, and the
+   launcher shows the screen that asks and makes its window call for attention.
+3. `Launcher.updateDrives` answers when a drive holds disc 2, and the installer runs again with it alone.
+   The player can also go on without it, which is a success with a warning.
+
+The installation keeps its mark until the end. When the player goes on without disc 2 where an install
+had stopped, the archive that it left is deleted, since it may be cut short.
+
+**Unverified:** the drives were tried with images that Windows mounts, and on Linux with an image mounted
+by hand, not with real discs. macOS wasn't tried. A drive that is slow to answer can hold back the closing
+of the launcher until it does.
 
 ## Installing the game
 
@@ -359,6 +396,7 @@ it does, and returns how it ended.
 | `progress` | How far that part is, in bytes |
 | `line` | A line of the log, which also goes to the file |
 | `medium` | The install waits for a medium. `Launcher.answerInstall` gives it, or passes over it |
+| `passed` | A step that isn't done, since the player passed over its medium |
 | `warning` | Something the player should know, which stops nothing |
 | `ended` | `done`, or a `Failure`: a reason that the launcher has words for, with the installer's own beside it |
 

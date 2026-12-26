@@ -219,6 +219,7 @@ pub fn busy(launcher: *const Launcher) ?[]const u8 {
     if (launcher.installRuns()) {
         const running = &launcher.installing.?;
         if (running.job.isCanceled()) return strings.home.canceling;
+        if (launcher.awaited()) |medium| return gui.fill(strings.drives.insert, .{ .medium = launcher.game.media[medium].name });
         return gui.fill(strings.installing.running, .{ .game = game, .folder = running.folder });
     }
     if (launcher.copying) |copying| {
