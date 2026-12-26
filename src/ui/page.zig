@@ -27,7 +27,7 @@ pub var shown: [:0]const u8 = "##page";
 var opened: Slot = .title;
 
 /// Where the page keeps how many lines its buttons took when they were last drawn.
-const lines_kept = "lines";
+const lines_kept = "##lines";
 
 pub const Page = struct {
     layout: layout.Layout,

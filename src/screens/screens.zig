@@ -2,6 +2,7 @@
 
 const std = @import("std");
 
+const mod_questions = @import("mod_questions.zig");
 const pages = @import("../ui/page.zig");
 const problem = @import("problem.zig");
 const unapplied = @import("unapplied.zig");
@@ -35,6 +36,7 @@ pub const Screens = struct {
             },
         }
         unapplied.draw(view);
+        mod_questions.drawReplace(view);
     }
 };
 

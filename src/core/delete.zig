@@ -73,11 +73,18 @@ pub const Delete = Job(Event, bool);
 
 /// The job's work. What `order` points at must live as long as the job.
 pub fn run(job: *Delete, order: Order) Io.Cancelable!void {
-    var work: Work = .{ .job = job, .at = order.what.folder() };
+    var work: Work = .{ .job = job, .arena = job.arena(), .io = job.io, .at = order.what.folder() };
     work.delete(order) catch |err| {
         // Even a cancelled one tells whether it left the folder whole.
         job.sendLast(.{ .stopped = .{ .path = work.at, .err = err, .touched = work.touched } });
     };
+}
+
+/// Deletes the folder `name` of `parent`, which is the launcher's own, with all it holds, by the same
+/// rules. `path` is its full path.
+pub fn deleteOwn(arena: Allocator, io: Io, parent: Io.Dir, name: []const u8, path: []const u8) !void {
+    var work: Work = .{ .job = null, .arena = arena, .io = io, .at = path };
+    try work.deleteFolder(parent, name, path);
 }
 
 /// How often what another program holds is tried again on Windows, where an antivirus may look at a
@@ -86,7 +93,10 @@ const tries_max = 8;
 const try_wait: Io.Duration = .fromMilliseconds(250);
 
 const Work = struct {
-    job: *Delete,
+    /// What asks for it to stop, if anything does.
+    job: ?*Delete,
+    arena: Allocator,
+    io: Io,
     /// What it is working on, for `Event.stopped`.
     at: []const u8,
     touched: bool = false,
@@ -95,7 +105,7 @@ const Work = struct {
     const Place = struct { parent: Io.Dir, name: []const u8 };
 
     fn delete(work: *Work, order: Order) !void {
-        const job = work.job;
+        const job = work.job.?;
         const place = switch (try work.look(order)) {
             .place => |place| place,
             .refused => |why| return job.send(.{ .refused = why }),
@@ -110,8 +120,8 @@ const Work = struct {
 
     /// Looks at what the folder is now.
     fn look(work: *Work, order: Order) !Looked {
-        const arena = work.job.arena();
-        const io = work.job.io;
+        const arena = work.arena;
+        const io = work.io;
         const cwd = Io.Dir.cwd();
         const written = order.what.folder();
         if (order.what == .installation and !order.what.installation.made) return .{ .refused = .not_made };
@@ -176,8 +186,8 @@ const Work = struct {
 
     /// Deletes the folder `name` of `parent` and what it holds. `path` is its full path.
     fn deleteFolder(work: *Work, parent: Io.Dir, name: []const u8, path: []const u8) !void {
-        const arena = work.job.arena();
-        const io = work.job.io;
+        const arena = work.arena;
+        const io = work.io;
         var tries: usize = 1;
         while (true) : (tries += 1) {
             work.at = path;
@@ -226,12 +236,12 @@ const Work = struct {
     fn deleteOne(work: *Work, comptime call: anytype, folder: Io.Dir, name: []const u8) !void {
         var tries: usize = 1;
         while (true) : (tries += 1) {
-            try work.job.check();
-            call(folder, work.job.io, name) catch |err| switch (err) {
+            if (work.job) |job| try job.check();
+            call(folder, work.io, name) catch |err| switch (err) {
                 error.FileNotFound => return,
                 error.AccessDenied, error.PermissionDenied, error.FileBusy => {
                     if (builtin.os.tag != .windows or tries == tries_max) return err;
-                    try work.job.io.sleep(try_wait, .awake);
+                    try work.io.sleep(try_wait, .awake);
                     continue;
                 },
                 else => return err,

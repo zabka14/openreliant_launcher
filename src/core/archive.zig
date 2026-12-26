@@ -225,7 +225,9 @@ fn safePath(buffer: []u8, name: []const u8) ?[]const u8 {
     return buffer[0..length];
 }
 
-fn isSafeName(name: []const u8) bool {
+/// Whether a file or a folder can have this name on every system the launcher runs on, and nothing
+/// takes it for something else.
+pub fn isSafeName(name: []const u8) bool {
     // What the systems take at most.
     if (name.len > 255) return false;
     if (!std.unicode.utf8ValidateSlice(name)) return false;

@@ -10,6 +10,7 @@ const disk = @import("disk.zig");
 const engines = @import("engines.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
+const corner_name = @import("mod_place.zig").corner_name;
 const stand_in = @import("stand_in.zig");
 
 pub const Beside = struct {
@@ -148,12 +149,15 @@ test "only a file with the engine's own name counts" {
 test "a program that came with a mod isn't run" {
     var fixture: Fixture = try .init("engine");
     defer fixture.program.destroy();
-    // The program is in the folder of a mod that holds a whole game, inside the player's game.
     try fixture.makeGame(".");
-    try fixture.makeGame("mods/one");
-    const copy = "mods/one/engine" ++ comptime builtin.target.exeFileExt();
-    try fixture.program.tmp.dir.copyFile(std.fs.path.basename(fixture.program.path), fixture.program.tmp.dir, copy, testing.io, .{});
-    try testing.expectEqual(null, try fixture.find("mods/one"));
-    try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, "mods/one/arguments.txt", .{}));
-    try fixture.expectNotRun();
+    // The program is in the folder of a mod that holds a whole game, inside the player's game, or in one
+    // that the launcher was putting there.
+    inline for (.{ "mods/one", "mods/" ++ corner_name ++ "/new/one" }) |mod| {
+        try fixture.makeGame(mod);
+        const copy = mod ++ "/engine" ++ comptime builtin.target.exeFileExt();
+        try fixture.program.tmp.dir.copyFile(std.fs.path.basename(fixture.program.path), fixture.program.tmp.dir, copy, testing.io, .{});
+        try testing.expectEqual(null, try fixture.find(mod));
+        try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, mod ++ "/arguments.txt", .{}));
+        try fixture.expectNotRun();
+    }
 }

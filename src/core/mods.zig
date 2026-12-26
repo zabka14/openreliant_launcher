@@ -40,14 +40,33 @@ pub const Description = struct {
     downloaded_section: []const u8,
     /// How many mods the game's own screen lists.
     most_listed: usize,
+    /// The folder of the game's where the mods save, each in a file named as the mod is in its folder,
+    /// letter for letter, with this after it.
+    saved_folder: []const u8,
+    saved_extension: []const u8,
 
     /// The name mods need each other by: an archive's without its extension.
     pub fn plainName(description: *const Description, name: []const u8) []const u8 {
         return withoutEnd(name, description.archive_extension) orelse name;
     }
 
+    /// Where the mod `name` saves, from the game's folder.
+    pub fn savedFile(description: *const Description, arena: Allocator, name: []const u8) Allocator.Error![]const u8 {
+        return std.mem.concat(arena, u8, &.{ description.saved_folder, std.fs.path.sep_str, name, description.saved_extension });
+    }
+
+    /// Whether `name` is that of a checksum file, which is never a mod's.
+    pub fn isChecksumFile(description: *const Description, name: []const u8) bool {
+        return withoutEnd(name, description.checksum_extension) != null;
+    }
+
+    /// Whether `name` is that of an archive, for a file.
+    pub fn isArchive(description: *const Description, name: []const u8) bool {
+        return withoutEnd(name, description.archive_extension) != null;
+    }
+
     /// Whether the file `name` can replace one of the game's.
-    fn replaces(description: *const Description, name: []const u8, manifest: *const Manifest) bool {
+    pub fn replaces(description: *const Description, name: []const u8, manifest: *const Manifest) bool {
         for ([_][]const u8{ description.manifest, description.picture }) |own| if (std.ascii.eqlIgnoreCase(name, own)) return false;
         for ([_][]const []const u8{ description.own_files, manifest.files }) |list| {
             for (list) |own| if (std.ascii.eqlIgnoreCase(name, own)) return false;
@@ -65,7 +84,7 @@ fn withoutEnd(name: []const u8, end: []const u8) ?[]const u8 {
 
 // What is read of a mod at most.
 const max_manifest = 256 * 1024;
-const max_checksum_file = 64 * 1024;
+pub const max_checksum_file = 64 * 1024;
 /// The files of a folder.
 const max_files = 65_536;
 /// The names of the files of all the mods together, in bytes.
@@ -95,7 +114,11 @@ pub const Checksum = union(enum) {
 pub const Mod = struct {
     /// Its folder or its archive, as the disk spells it: what the game's settings call it.
     name: []const u8,
-    kind: enum { folder, archive },
+    kind: Kind,
+    /// Whether that is a link to a folder or an archive elsewhere.
+    linked: bool = false,
+    /// Whether it saved something in the game's folder.
+    saved: bool = false,
     /// Why the game can't open it. The rest is then empty.
     unreadable: ?anyerror = null,
     manifest: Manifest = .{},
@@ -128,6 +151,8 @@ pub const Mod = struct {
         }
     }
 };
+
+pub const Kind = enum { folder, archive };
 
 pub const Digest = [std.crypto.hash.sha2.Sha256.digest_length]u8;
 
@@ -172,8 +197,22 @@ pub fn read(gpa: Allocator, arena: Allocator, io: Io, description: *const Descri
         };
         const is_archive = withoutEnd(entry.name, description.archive_extension) != null;
         if (kind != .directory and !(kind == .file and is_archive)) continue;
-        try mods.append(arena, .{ .name = try arena.dupe(u8, entry.name), .kind = if (kind == .directory) .folder else .archive });
+        try mods.append(arena, .{
+            .name = try arena.dupe(u8, entry.name),
+            .kind = if (kind == .directory) .folder else .archive,
+            .linked = entry.kind == .sym_link,
+        });
     }
+    if (Io.Dir.cwd().openDir(io, game, .{})) |own| {
+        defer own.close(io);
+        for (mods.items) |*mod| {
+            own.access(io, try description.savedFile(arena, mod.name), .{}) catch |err| switch (err) {
+                error.Canceled => |canceled| return canceled,
+                else => continue,
+            };
+            mod.saved = true;
+        }
+    } else |err| if (err == error.Canceled) return error.Canceled;
 
     var reader: Reader = .{ .arena = arena, .io = io, .description = description, .folder = folder, .scratch = .init(gpa) };
     defer reader.scratch.deinit();
@@ -181,7 +220,7 @@ pub fn read(gpa: Allocator, arena: Allocator, io: Io, description: *const Descri
         _ = reader.scratch.reset(.{ .retain_with_limit = max_manifest });
         reader.readMod(mod, checksum_files.items) catch |err| switch (err) {
             error.Canceled, error.OutOfMemory => |other| return other,
-            else => mod.* = .{ .name = mod.name, .kind = mod.kind, .unreadable = err },
+            else => mod.* = .{ .name = mod.name, .kind = mod.kind, .linked = mod.linked, .saved = mod.saved, .unreadable = err },
         };
         mod.takeChecksum(known);
     }
@@ -315,7 +354,7 @@ const Content = union(enum) {
 };
 
 /// The kind of `entry`, or of what it links to.
-fn kindOf(io: Io, folder: Io.Dir, entry: Io.Dir.Entry) !Io.File.Kind {
+pub fn kindOf(io: Io, folder: Io.Dir, entry: Io.Dir.Entry) !Io.File.Kind {
     return switch (entry.kind) {
         .sym_link, .unknown => (try folder.statFile(io, entry.name, .{})).kind,
         else => entry.kind,
@@ -324,7 +363,7 @@ fn kindOf(io: Io, folder: Io.Dir, entry: Io.Dir.Entry) !Io.File.Kind {
 
 /// The digest that the checksum file `text` gives for the archive `name`: on the line that names it,
 /// or on the only line, whatever that names. Null when it has lines for others alone.
-fn digestIn(text: []const u8, name: []const u8) error{Malformed}!?Digest {
+pub fn digestIn(text: []const u8, name: []const u8) error{Malformed}!?Digest {
     const digits = 2 * @sizeOf(Digest);
     var last: ?Digest = null;
     var count: usize = 0;
