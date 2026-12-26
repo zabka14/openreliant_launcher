@@ -5,6 +5,7 @@
 //! `play` for anything else. From its own folder it then:
 //!
 //! - writes the arguments it was given to `arguments.txt`, one on each line;
+//! - adds them to `installs.txt` when it is asked to install;
 //! - copies `<reply>.stdout.txt` and `<reply>.stderr.txt`, where they exist, to its outputs;
 //! - starts itself again where there is a file named `starts`: that one writes `another.txt`, waits in
 //!   the same way, and writes `another-ended.txt`;
@@ -40,6 +41,11 @@ pub fn main(init: std.process.Init) !u8 {
     // Written whole under another name first: a test waits for the file, then reads it.
     try folder.writeFile(io, .{ .sub_path = "arguments.part", .data = given.items });
     try folder.rename("arguments.part", folder, "arguments.txt", io);
+
+    if (std.mem.eql(u8, first, "install")) {
+        const before = try read(io, arena, folder, "installs.txt") orelse "";
+        try folder.writeFile(io, .{ .sub_path = "installs.txt", .data = try std.mem.concat(arena, u8, &.{ before, given.items }) });
+    }
 
     const reply = if (std.mem.eql(u8, first, "--version")) "version" else if (std.mem.eql(u8, first, "install")) "install" else "play";
     for ([_]struct { []const u8, Io.File }{ .{ "stdout", .stdout() }, .{ "stderr", .stderr() } }) |output| {
