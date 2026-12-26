@@ -62,6 +62,13 @@ pub const State = union(enum) {
         return std.mem.findScalar(Action, state.actions(), action) != null;
     }
 
+    /// The state in a word or two, for a list.
+    pub fn label(state: State) []const u8 {
+        return switch (state) {
+            inline else => |_, which| @field(strings.state_labels, @tagName(which)),
+        };
+    }
+
     /// The state in words, for the player: why the installation is in it, and what to do.
     pub fn words(state: State, arena: Allocator, installation: Installation, engine: ?engines.Installed) Allocator.Error![]const u8 {
         const texts = strings.states;

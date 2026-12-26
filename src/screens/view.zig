@@ -16,6 +16,10 @@ pub const View = struct {
     play: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
+    /// Set to the id of another installation, to show that one.
+    select: ?[]const u8 = null,
+    /// Set to give the installation shown another name.
+    rename: ?[]const u8 = null,
     /// Set to take the installation shown off the list.
     remove: bool = false,
     /// Set to stop the copy that runs.

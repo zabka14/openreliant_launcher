@@ -51,8 +51,9 @@ pub const Library = struct {
         const engine = "Engine";
         const incomplete = "Incomplete";
     };
-    /// In the launcher's own section.
+    /// In the launcher's own section: the installation shown, and the one played last.
     const selected_key = "Installation";
+    const played_key = "Played";
     const yes = "yes";
     const no = "no";
 
@@ -67,7 +68,10 @@ pub const Library = struct {
             if (library.indexOf(id) != null) continue;
             if (try library.read(id, games)) |installation| try library.items.append(library.memory.allocator(), installation);
         }
-        if (settings.file.get(settings_file.own_section, selected_key)) |id| library.selected = library.indexOf(id);
+        // The one played last is the one the player wants again, whatever they looked at since.
+        for ([_][]const u8{ played_key, selected_key }) |own| {
+            if (library.selected == null) library.selected = library.indexOf(settings.file.get(settings_file.own_section, own) orelse continue);
+        }
         if (library.selected == null and library.items.items.len > 0) library.selected = 0;
         return library;
     }
@@ -136,13 +140,14 @@ pub const Library = struct {
     pub fn add(library: *Library, new: New) !void {
         const arena = library.memory.allocator();
         const file = &library.settings.file;
-        if (try library.at(new.game, new.folder)) |there| return library.select(library.indexOf(there.id).?);
+        if (try library.at(new.game, new.folder)) |there| return library.select(there.id);
         const id = try library.settings.newId(arena, section_kind, new.game.id);
+        const name = try library.newName(new.game.name);
         const section = try Settings.sectionOf(arena, section_kind, id);
         // The folder first: a path the file can't hold then leaves nothing behind.
         try file.set(section, key.folder, new.folder);
         try file.set(section, key.game, new.game.id);
-        try file.set(section, key.name, new.game.name);
+        try file.set(section, key.name, name);
         try file.set(section, key.made, if (new.made) yes else no);
         if (new.engine) |engine| try file.set(section, key.engine, engine);
         if (new.incomplete) try file.set(section, key.incomplete, yes);
@@ -150,15 +155,33 @@ pub const Library = struct {
             .id = id,
             .game = new.game,
             .folder = try arena.dupe(u8, new.folder),
-            .name = new.game.name,
+            .name = name,
             .made = new.made,
             .engine = if (new.engine) |engine| try arena.dupe(u8, engine) else null,
             .incomplete = new.incomplete,
         });
-        try library.select(library.items.items.len - 1);
+        try library.show(library.items.items.len - 1);
     }
 
-    fn select(library: *Library, index: usize) !void {
+    /// `base`, with a number where an installation has that name already.
+    fn newName(library: *Library, base: []const u8) Allocator.Error![]const u8 {
+        var name = base;
+        var number: usize = 2;
+        search: while (true) : (number += 1) {
+            for (library.items.items) |installation| if (std.ascii.eqlIgnoreCase(installation.name, name)) {
+                name = try std.fmt.allocPrint(library.memory.allocator(), "{s} {d}", .{ base, number });
+                continue :search;
+            };
+            return name;
+        }
+    }
+
+    /// Makes the installation `id` the one the launcher shows.
+    pub fn select(library: *Library, id: []const u8) !void {
+        try library.show(library.indexOf(id) orelse return);
+    }
+
+    fn show(library: *Library, index: usize) !void {
         try library.settings.file.set(settings_file.own_section, selected_key, library.items.items[index].id);
         library.selected = index;
     }
@@ -169,6 +192,7 @@ pub const Library = struct {
         const index = library.indexOf(id) orelse return;
         const file = &library.settings.file;
         const own = settings_file.own_section;
+        if (library.isPlayed(id)) try file.remove(own, played_key);
         const left = library.items.items.len - 1;
         const selected: ?usize = if (left == 0) null else if (library.selected) |shown|
             @min(if (shown > index) shown - 1 else shown, left - 1)
@@ -177,7 +201,30 @@ pub const Library = struct {
         try file.removeSection(try Settings.sectionOf(library.memory.allocator(), section_kind, library.items.items[index].id));
         _ = library.items.orderedRemove(index);
         library.selected = null;
-        if (selected) |shown| try library.select(shown) else try file.remove(own, selected_key);
+        if (selected) |shown| try library.show(shown) else try file.remove(own, selected_key);
+    }
+
+    /// Notes that the installation `id` is the one played last. Returns whether another was.
+    pub fn setPlayed(library: *Library, id: []const u8) !bool {
+        if (library.isPlayed(id)) return false;
+        try library.settings.file.set(settings_file.own_section, played_key, id);
+        return true;
+    }
+
+    fn isPlayed(library: *const Library, id: []const u8) bool {
+        const played = library.settings.file.get(settings_file.own_section, played_key) orelse return false;
+        return std.ascii.eqlIgnoreCase(played, id);
+    }
+
+    /// Gives the installation `id` another name, without the spaces around it. Does nothing when no
+    /// name is left.
+    pub fn rename(library: *Library, id: []const u8, name: []const u8) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const kept = try arena.dupe(u8, std.mem.trim(u8, name, " \t"));
+        if (kept.len == 0) return;
+        try library.settings.file.set(try Settings.sectionOf(arena, section_kind, installation.id), key.name, kept);
+        installation.name = kept;
     }
 
     /// Notes that the files of the installation `id` are in `folder` now, and whether the launcher
@@ -284,6 +331,61 @@ test "an installation is taken off the list, and another is shown" {
     try testing.expectEqual(null, library.current());
     try testing.expectEqual(null, settings.file.get("Launcher", "Installation"));
     try testing.expectEqual(null, settings.file.get("Installation stand-in-3", "Folder"));
+}
+
+test "the installation played last is the one shown at the start" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    for ([_][]const u8{ "/games/one", "/games/two", "/games/three" }) |folder| try library.add(newInstallation(folder));
+    try library.select("stand-in-2");
+    try testing.expectEqualStrings("/games/two", library.current().?.folder);
+    // One that isn't in the list changes nothing.
+    try library.select("stand-in-9");
+    try testing.expectEqualStrings("/games/two", library.current().?.folder);
+    // Before any was played, the one shown last.
+    {
+        var again: Library = try .load(testing.allocator, &settings, &test_games);
+        defer again.deinit();
+        try testing.expectEqualStrings("stand-in-2", again.current().?.id);
+    }
+    try testing.expect(try library.setPlayed("stand-in-2"));
+    try testing.expect(!try library.setPlayed("stand-in-2"));
+    try library.select("stand-in-1");
+    {
+        var again: Library = try .load(testing.allocator, &settings, &test_games);
+        defer again.deinit();
+        try testing.expectEqualStrings("stand-in-2", again.current().?.id);
+    }
+    // Once it is off the list, the one shown last again.
+    try library.remove("stand-in-3");
+    try testing.expectEqualStrings("stand-in-2", settings.file.get("Launcher", "Played").?);
+    try library.remove("stand-in-2");
+    try testing.expectEqual(null, settings.file.get("Launcher", "Played"));
+    var again: Library = try .load(testing.allocator, &settings, &test_games);
+    defer again.deinit();
+    try testing.expectEqualStrings("stand-in-1", again.current().?.id);
+}
+
+test "an installation has the name the player gives it, and a new one a name of its own" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    for ([_][]const u8{ "/games/one", "/games/two" }) |folder| try library.add(newInstallation(folder));
+    try testing.expectEqualStrings("Stand-in Game", library.items.items[0].name);
+    try testing.expectEqualStrings("Stand-in Game 2", library.items.items[1].name);
+    try library.rename("stand-in-1", "  With mods ");
+    try testing.expectEqualStrings("With mods", library.find("stand-in-1").?.name);
+    // A name of spaces is no name.
+    try library.rename("stand-in-1", "  ");
+    try testing.expectError(error.Unwritable, library.rename("stand-in-1", "two\nlines"));
+    var again: Library = try .load(testing.allocator, &settings, &test_games);
+    defer again.deinit();
+    try testing.expectEqualStrings("With mods", again.find("stand-in-1").?.name);
+    try testing.expectEqualStrings("Stand-in Game 2", again.find("stand-in-2").?.name);
+    try testing.expectEqualStrings("/games/one", again.find("stand-in-1").?.folder);
 }
 
 test "an installation that moved keeps all but its folder" {
