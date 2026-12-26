@@ -130,6 +130,9 @@ pub const Order = struct {
     /// The folder to install in: a full path. It is there, and can be written to. It may hold what an
     /// install that stopped left.
     folder: []const u8,
+    /// The media that such an install had copied whole from the same paths, by their places in the
+    /// game's `media`. The game makes sure of it before it leaves one out.
+    whole: []const usize = &.{},
     /// Whether an install that stopped was in the folder, so that a file of the game there may be cut
     /// short.
     unfinished: bool = false,

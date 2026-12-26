@@ -69,6 +69,8 @@ pub const Problem = union(enum) {
     version_not_removed: struct { version: engines.Version, err: anyerror },
     /// The version was taken off the list alone: its program isn't in the store.
     version_elsewhere: []const u8,
+    /// The version stays, since its folder holds this file or folder, which isn't the engine's.
+    version_holds: struct { version: engines.Version, path: []const u8 },
     /// The store didn't take the archive `file`. The launcher needs the one for `needed`.
     archive_refused: struct { file: []const u8, why: store.Refusal, needed: releases.Target },
     /// The archive `file` couldn't be read, or its engine written to the store.
@@ -117,6 +119,7 @@ pub const Problem = union(enum) {
             .release_unready => |version| strings.fill(arena, texts.release_unready, .{ .engine = engine.name, .version = try print(arena, version) }),
             .digest_wrong => |file| strings.fill(arena, texts.digest_wrong, .{ .file = file }),
             .version_not_removed => |what| strings.fill(arena, texts.version_not_removed, .{ .engine = engine.name, .version = try print(arena, what.version), .reason = strings.reason(what.err) }),
+            .version_holds => |what| strings.fill(arena, texts.version_holds, .{ .engine = engine.name, .version = try print(arena, what.version), .path = what.path }),
             .version_elsewhere => |program| strings.fill(arena, texts.version_elsewhere, .{ .file = program }),
             .import_failed => |what| strings.fill(arena, texts.import_failed, .{ .file = what.file, .reason = strings.reason(what.err) }),
             .archive_refused => |what| switch (what.why) {
@@ -129,6 +132,7 @@ pub const Problem = union(enum) {
                 }),
                 .too_old => |version| tooOld(arena, texts.engine_too_old, engine, version),
                 .unstartable => |err| strings.fill(arena, texts.engine_unstartable, .{ .file = engine.name, .reason = strings.reason(err) }),
+                .holds => |path| strings.fill(arena, texts.archive_holds, .{ .engine = engine.name, .path = path }),
             },
         };
     }
