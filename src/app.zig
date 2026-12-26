@@ -10,6 +10,7 @@ const Launcher = @import("core/launcher.zig").Launcher;
 const dialogs = @import("platform/dialog.zig");
 const open = @import("platform/open.zig");
 const Window = @import("platform/window.zig").Window;
+const closing = @import("screens/closing.zig");
 const screens = @import("screens/screens.zig");
 const Screen = screens.Screen;
 const views = @import("screens/view.zig");
@@ -30,6 +31,8 @@ pub const App = struct {
     picking: views.Pick.What = .game_folder,
     screens: screens.Screens = .{},
     screen: Screen = .home,
+    /// Whether the player is asked if the launcher may close.
+    closing: bool = false,
 
     /// Takes in what happened since the last frame, even when there is no frame to draw.
     pub fn update(app: *App) Allocator.Error!void {
@@ -48,6 +51,15 @@ pub const App = struct {
             .ended => app.window.comeBack(),
         };
         if (app.instance) |instance| if (instance.called()) app.window.show();
+        const unfinished = app.launcher.unfinished() != null;
+        if (app.window.close_asked and unfinished) {
+            app.window.close_asked = false;
+            app.closing = true;
+            // It may be minimized, and the question unseen.
+            app.window.show();
+        }
+        // What the question was about is over.
+        if (!unfinished) app.closing = false;
     }
 
     /// Does what the last dialog was for with `path`, which the player chose.
@@ -58,12 +70,20 @@ pub const App = struct {
             .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
+            .install_folder => try app.launcher.pickDestination(path),
             .disc => |index| try app.launcher.pickDisc(index, path),
         }
     }
 
     /// Draws the current screen, then does what it asked for.
     pub fn frame(app: *App) Allocator.Error!void {
+        if (app.closing) if (app.launcher.unfinished()) |unfinished| {
+            const answer = closing.draw(app.launcher, unfinished) orelse return;
+            app.closing = false;
+            if (answer == .close) app.window.close_asked = true;
+            return;
+        };
+        if (app.screen == .install) try app.launcher.proposeDestination();
         const dropped = app.window.takeDrop();
         var view: views.View = .{
             .launcher = app.launcher,
@@ -74,6 +94,7 @@ pub const App = struct {
         if (view.go) |screen| {
             // The file may have changed since the launcher read it.
             if (screen == .settings) try app.launcher.readGameSettings();
+            if (screen == .install) try app.launcher.refreshDestination();
             app.screen = screen;
         }
         if (view.set) |change| try app.launcher.setGame(change.setting.*, change.value);
@@ -86,6 +107,8 @@ pub const App = struct {
             for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
         };
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
+        if (view.install) try app.launcher.install();
+        if (view.add_from_destination) try app.launcher.addFromDestination();
         if (view.cancel_copy) app.launcher.cancelCopy();
         // An open dialog may be for the installation shown, so that one stays.
         if (!app.dialog.isOpen()) {

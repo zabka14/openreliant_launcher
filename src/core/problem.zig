@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 
 const engines = @import("engines.zig");
 const Game = @import("game.zig").Game;
+const Failure = @import("install.zig").Failure;
 const releases = @import("releases.zig");
 const stand_in = @import("stand_in.zig");
 const store = @import("store.zig");
@@ -37,6 +38,9 @@ pub const Problem = union(enum) {
     copy_failed: struct { path: []const u8, err: anyerror },
     /// The folder of a copy that stopped couldn't be removed.
     copy_left: []const u8,
+    install_failed: Failure,
+    /// Nothing was installed, since the settings can't tell that it started.
+    install_unkept: anyerror,
     /// The system opened no program for this file or page, for this reason of its own.
     not_opened: struct { what: []const u8, why: []const u8 },
     /// The system's dialog didn't open, for this reason of its own.
@@ -83,6 +87,8 @@ pub const Problem = union(enum) {
             }),
             .copy_failed => |what| strings.fill(arena, texts.copy_failed, .{ .game = game.name, .path = what.path, .reason = strings.reason(what.err) }),
             .copy_left => |folder| strings.fill(arena, texts.copy_left, .{ .game = game.name, .folder = folder }),
+            .install_failed => |failure| installWords(arena, game, failure.why),
+            .install_unkept => |err| strings.fill(arena, texts.install_unkept, .{ .reason = strings.reason(err) }),
             .not_opened => |what| strings.fill(arena, texts.not_opened, .{ .what = what.what, .reason = what.why }),
             .no_dialog => |why| strings.fill(arena, texts.no_dialog, .{ .reason = why }),
             .no_thread => |err| strings.fill(arena, texts.no_thread, .{ .reason = strings.reason(err) }),
@@ -102,6 +108,34 @@ pub const Problem = union(enum) {
                 .too_old => |version| tooOld(arena, texts.engine_too_old, engine, version),
                 .unstartable => |err| strings.fill(arena, texts.engine_unstartable, .{ .file = engine.name, .reason = strings.reason(err) }),
             },
+        };
+    }
+
+    fn installWords(arena: Allocator, game: *const Game, why: Failure.Why) Allocator.Error![]const u8 {
+        const texts = strings.install_problems;
+        return switch (why) {
+            .gone => |path| strings.fill(arena, texts.gone, .{ .path = path }),
+            .not_image => |path| strings.fill(arena, texts.not_image, .{ .path = path }),
+            .other_disc => |path| strings.fill(arena, texts.other_disc, .{ .path = path, .game = game.name }),
+            .twice => |medium| strings.fill(arena, texts.twice, .{ .medium = game.media[medium].name }),
+            .needs => |medium| strings.fill(arena, texts.needs, .{ .medium = game.media[medium].name, .game = game.name }),
+            .unknown_release => strings.fill(arena, texts.unknown_release, .{ .engine = game.engine.name }),
+            .damaged => |what| {
+                const medium = if (what.medium) |index| game.media[index].name else texts.a_disc;
+                return if (what.after) |file|
+                    strings.fill(arena, texts.damaged_after, .{ .medium = medium, .file = file })
+                else
+                    strings.fill(arena, texts.damaged, .{ .medium = medium });
+            },
+            .lacks => |what| strings.fill(arena, texts.lacks, .{
+                .medium = if (what.medium) |index| game.media[index].name else texts.a_disc,
+                .file = what.file,
+            }),
+            .unwritable => |err| strings.fill(arena, texts.unwritable, .{ .game = game.name, .reason = strings.reason(err) }),
+            .busy => texts.busy,
+            .full => texts.full,
+            .unstartable => |err| strings.fill(arena, texts.unstartable, .{ .engine = game.engine.name, .reason = strings.reason(err) }),
+            .other => strings.fill(arena, texts.other, .{ .engine = game.engine.name }),
         };
     }
 
@@ -137,6 +171,11 @@ test "a problem says what happened, why, and what to do" {
     try std.testing.expectEqualStrings(
         "Stand-in Engine can't be downloaded: there is no connection to the server. Try again, or choose a copy of Stand-in Engine already on this computer.",
         try offline.words(arena, &stand_in.game),
+    );
+    const cut: Problem = .{ .install_failed = .{ .why = .{ .damaged = .{ .medium = 1, .after = "game.dat" } }, .said = "EndOfImage" } };
+    try std.testing.expectEqualStrings(
+        "Disc 2 can't be read to its end: the install stopped after game.dat. Its image is damaged or incomplete. Copy it or make it again.",
+        try cut.words(arena, &stand_in.game),
     );
     const other: Problem = .{ .archive_refused = .{
         .file = "engine-v1.1.0-linux-aarch64.tar.gz",

@@ -46,7 +46,7 @@ pub const State = union(enum) {
     pub fn actions(state: State) []const Action {
         return switch (state) {
             .ready => &.{ .play, .change_settings, .open_folder },
-            // Installing again and deleting come with issues #6 and #7.
+            // Installing again and deleting come with issue #7.
             .incomplete => &.{ .open_folder, .remove },
             .not_found => |found| switch (found) {
                 .no_folder, .nothing => &.{ .locate, .remove },

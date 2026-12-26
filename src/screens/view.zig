@@ -31,6 +31,10 @@ pub const View = struct {
     drop_disc: ?usize = null,
     /// Set to add the installed game that was given for this medium.
     add_from_disc: ?usize = null,
+    /// Set to install the game from the discs given.
+    install: bool = false,
+    /// Set to add the game that the folder to install in holds already.
+    add_from_destination: bool = false,
     /// Set to the id of another installation, to show that one.
     select: ?[]const u8 = null,
     /// Set to give the installation shown another name.
@@ -70,6 +74,8 @@ pub const Pick = struct {
         moved_folder,
         /// The folder to copy the installation shown in.
         copy_folder,
+        /// The folder to install the game in.
+        install_folder,
         /// The place of the medium that it is for, in the game's `media`.
         disc: usize,
         /// The path one of the game's settings holds.

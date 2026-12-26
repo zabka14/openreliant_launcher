@@ -8,12 +8,14 @@ const widgets = @import("../ui/widgets.zig");
 const View = @import("view.zig").View;
 
 pub const Add = enum {
-    // Installing from discs comes with issue #6.
+    /// Installing the game from its discs.
+    discs,
     /// A folder that holds the game already.
     folder,
 
     fn words(add: Add) []const u8 {
         return switch (add) {
+            .discs => strings.install.from_discs,
             .folder => strings.library.add_folder,
         };
     }
@@ -21,6 +23,7 @@ pub const Add = enum {
     /// Starts adding an installation this way.
     pub fn ask(add: Add, view: *View) void {
         switch (add) {
+            .discs => view.go = .install,
             .folder => view.pick = .{
                 .what = .game_folder,
                 .kind = .folder,

@@ -49,7 +49,7 @@ pub fn look(arena: Allocator, io: Io, game: *const Game, path: []const u8) contr
 
 /// Makes a file in the folder `path` and removes it. Permissions don't tell enough: the disk may be
 /// read-only, and on Windows several lists of rights count.
-fn tryWriting(io: Io, path: []const u8) !void {
+pub fn tryWriting(io: Io, path: []const u8) !void {
     try io.checkCancel();
     // Cancelled halfway, the file would stay in the player's folder.
     const protection = io.swapCancelProtection(.blocked);

@@ -56,6 +56,26 @@ pub fn progress(fraction: f32, words: []const u8) void {
     note(words);
 }
 
+/// A step of a long operation: what it does, and a word on where it is, in `color`.
+pub fn step(words: []const u8, state: []const u8, color: theme.Color) void {
+    label(color, words);
+    c.ImGui_SameLineEx(gui.px(320), 0);
+    label(color, state);
+}
+
+/// Lines of a log, which stays at its end for as long as the player doesn't scroll back.
+pub fn lines(all: []const []const u8) void {
+    const at_end = c.ImGui_GetScrollY() >= c.ImGui_GetScrollMaxY();
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_ItemSpacing, .{ .x = 0, .y = gui.px(2) });
+    defer c.ImGui_PopStyleVar();
+    c.ImGui_PushTextWrapPos(0);
+    defer c.ImGui_PopTextWrapPos();
+    fonts.push(.regular, fonts.size.small);
+    defer fonts.pop();
+    for (all) |line| label(theme.text_muted, line);
+    if (at_end) c.ImGui_SetScrollHereY(1);
+}
+
 pub const Choice = struct {
     label: []const u8,
     /// What is chosen, or null.
