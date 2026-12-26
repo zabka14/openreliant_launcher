@@ -2247,12 +2247,15 @@ test "a removal that is stopped leaves a version whole or gone, and never one to
     try launcher.pickFolder(try fixture.makeGame("game"));
     try fixture.settle();
     try fixture.updateThrough(&network, &.{ "1.1.0", "1.2.0" });
-    // The launcher closes in the middle: the list and the store still agree.
+    // The launcher closes once the folder has left the store, before it could take that in.
     try launcher.removeEngine(try fixture.idOf("1.1.0"), true);
+    for (0..2000) |_| {
+        dir.access(testing.io, "data/engines/stand-in-engine/1.1.0", .{}) catch break;
+        try testing.io.sleep(.fromMilliseconds(1), .awake);
+    } else return error.TestTimedOut;
     try testing.expect(launcher.removing != null);
     try fixture.restart();
-    const gone = if (fixture.idOf("1.1.0")) |_| false else |_| true;
-    try fixture.expectManaged(if (gone) &.{"1.2.0"} else &.{ "1.1.0", "1.2.0" });
+    try fixture.expectManaged(&.{"1.2.0"});
     try testing.expect(launcher.canPlay());
 
     // The launcher was killed: the folder is out of the store, with a part of it left, and the list wasn't
@@ -2273,10 +2276,9 @@ test "a removal that is stopped leaves a version whole or gone, and never one to
     try testing.expectError(error.TestExpectedEngine, fixture.idOf("1.2.0"));
     try testing.expectError(error.FileNotFound, dir.access(testing.io, "data/downloads/engine-00000001-0", .{}));
     launcher.network = network.network();
-    try launcher.updateEngine();
     try launcher.download();
     try fixture.settle();
-    try fixture.expectEngine(if (gone) "1.2.0" else "1.1.0");
+    try fixture.expectEngine("1.2.0");
     try testing.expect(launcher.canPlay());
 }
 
