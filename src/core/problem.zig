@@ -106,7 +106,7 @@ test "a problem says what happened, why, and what to do" {
     );
     const none: Problem = .{ .release_too_old = try .parse("1.0.2") };
     try std.testing.expectEqualStrings(
-        "No release of Stand-in Engine recent enough for this launcher is out yet: the latest is 1.0.2, and it needs 1.1.0-rc.3 or later.",
+        "No release of Stand-in Engine recent enough is out yet: the latest is 1.0.2, and this launcher needs 1.1.0-rc.3 or later.",
         try none.words(arena, &stand_in.game),
     );
     const offline: Problem = .{ .download_failed = error.NoNetwork };

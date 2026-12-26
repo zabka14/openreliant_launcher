@@ -80,6 +80,7 @@ fn get(job: *Download, order: Order) !Event {
     const checksums = try release.checksums(arena, engine) orelse return .{ .failed = .{ .release_unready = release.version } };
 
     try job.send(.{ .step = .{ .downloading = release.version } });
+    try job.send(.{ .progress = .{ .received = 0, .total = archive.size } });
     const list = try order.network.read(arena, .{ .url = checksums.url, .limit = longest_checksums });
     const expected = releases.digestIn(list, archive.name) orelse return .{ .failed = .{ .release_unready = release.version } };
 
@@ -164,7 +165,11 @@ const Fixture = struct {
         for (0..4000) |_| {
             while (fixture.job.next()) |event| switch (event) {
                 .step => |step| try fixture.steps.append(fixture.network.arena(), step),
-                .progress => |progress| fixture.progress = progress,
+                .progress => |progress| {
+                    // The size is known from the start.
+                    try testing.expect(progress.total > 0);
+                    fixture.progress = progress;
+                },
                 .added, .failed => last = event,
             };
             if (fixture.job.isOver()) return last;
