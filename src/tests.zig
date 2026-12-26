@@ -7,7 +7,10 @@ test {
     _ = @import("architecture.zig");
     _ = @import("cli.zig");
     _ = @import("main.zig");
+    _ = @import("core/condition.zig");
+    _ = @import("core/copy.zig");
     _ = @import("core/data_folder.zig");
+    _ = @import("core/disk.zig");
     _ = @import("core/engines.zig");
     _ = @import("core/game.zig");
     _ = @import("core/ini.zig");
@@ -20,12 +23,14 @@ test {
     _ = @import("core/paths.zig");
     _ = @import("core/process.zig");
     _ = @import("core/stand_in.zig");
+    _ = @import("core/state.zig");
     _ = @import("core/stand_in_program.zig");
     _ = @import("core/strings.zig");
     _ = @import("games/openreliant.zig");
     _ = @import("games/registry.zig");
     _ = @import("games/starlancer.zig");
     _ = @import("platform/dialog.zig");
+    _ = @import("platform/open.zig");
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
     _ = @import("screens/home.zig");

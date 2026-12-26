@@ -1,5 +1,6 @@
 //! The controls the screens are made of. Each takes its words from the screen.
 
+const std = @import("std");
 const c = @import("c");
 
 const fonts = @import("fonts.zig");
@@ -38,6 +39,13 @@ fn label(color: theme.Color, words: []const u8) void {
     c.ImGui_PushStyleColor(c.ImGuiCol_Text, color);
     defer c.ImGui_PopStyleColor();
     c.ImGui_TextUnformattedEx(words.ptr, words.ptr + words.len);
+}
+
+/// How far a long operation is: a bar across the slot, filled to `fraction` (from 0 to 1), over a
+/// discreet line.
+pub fn progress(fraction: f32, words: []const u8) void {
+    c.ImGui_ProgressBar(fraction, .{ .x = -std.math.floatMin(f32), .y = gui.px(8) }, "");
+    note(words);
 }
 
 pub const Choice = struct {

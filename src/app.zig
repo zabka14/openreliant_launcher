@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 
 const Launcher = @import("core/launcher.zig").Launcher;
 const dialogs = @import("platform/dialog.zig");
+const open = @import("platform/open.zig");
 const Window = @import("platform/window.zig").Window;
 const screens = @import("screens/screens.zig");
 const Screen = screens.Screen;
@@ -38,6 +39,8 @@ pub const App = struct {
         switch (app.picking) {
             .game_folder => try app.launcher.pickFolder(path),
             .engine_program => try app.launcher.pickEngine(path),
+            .moved_folder => try app.launcher.locate(path),
+            .copy_folder => try app.launcher.copyTo(path),
         }
     }
 
@@ -48,6 +51,13 @@ pub const App = struct {
         if (view.go) |screen| app.screen = screen;
         if (view.play) try app.launcher.play();
         if (view.pick) |pick| try app.openDialog(pick);
+        if (view.cancel_copy) app.launcher.cancelCopy();
+        if (app.launcher.installation()) |installation| {
+            if (view.open_folder) if (try open.folder(gui.frameArena(), installation.folder)) |why| {
+                try app.launcher.report(.{ .folder_not_opened = .{ .folder = installation.folder, .reason = why } });
+            };
+            if (view.remove) try app.launcher.remove(installation.id);
+        }
     }
 
     fn openDialog(app: *App, pick: views.Pick) Allocator.Error!void {

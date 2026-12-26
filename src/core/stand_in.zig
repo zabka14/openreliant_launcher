@@ -82,6 +82,22 @@ pub const Program = struct {
     }
 };
 
+/// Takes away the right to add files to the folder `path`, or gives it back. False when the user
+/// writes everywhere anyway, as root does.
+pub fn setWritable(io: Io, path: []const u8, writable: bool) !bool {
+    if (builtin.os.tag == .windows) {
+        // S-1-1-0 is everyone, in any language.
+        const change: []const []const u8 = if (writable) &.{ "/remove:d", "*S-1-1-0" } else &.{ "/deny", "*S-1-1-0:(WD,AD)" };
+        const result = try std.process.run(testing.allocator, io, .{ .argv = &.{ "icacls", path, change[0], change[1] } });
+        testing.allocator.free(result.stdout);
+        testing.allocator.free(result.stderr);
+        if (!result.term.success()) return error.TestUnexpectedResult;
+        return true;
+    }
+    try Io.Dir.cwd().setFilePermissions(io, path, .fromMode(if (writable) 0o755 else 0o555), .{});
+    return writable or std.c.geteuid() != 0;
+}
+
 pub const engine: Engine = .{
     .id = "stand-in-engine",
     .name = "Stand-in Engine",
@@ -102,7 +118,7 @@ fn inspect(arena: Allocator, io: Io, path: []const u8) contract.InspectError!con
     const file = try std.fs.path.join(arena, &.{ path, "game.dat" });
     Io.Dir.cwd().access(io, file, .{}) catch |err| return switch (err) {
         error.Canceled => |canceled| canceled,
-        error.FileNotFound => .{ .missing = "game.dat" },
+        error.FileNotFound => if (Io.Dir.cwd().access(io, path, .{})) |_| .{ .missing = "game.dat" } else |_| .no_folder,
         else => .{ .unreadable = err },
     };
     return .{ .installed = try arena.dupe(u8, path) };

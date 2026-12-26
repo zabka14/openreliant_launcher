@@ -97,6 +97,54 @@ pub const Document = struct {
         }
     }
 
+    /// Takes `section` out, every time the file gives it: its heading, its keys, and what is between
+    /// them. The comments after its last key stay, since they may be about the section that follows.
+    pub fn removeSection(document: *Document, section: []const u8) Allocator.Error!void {
+        std.debug.assert(section.len > 0);
+        while (document.findSection(section)) |found| {
+            const start = found.start;
+            const end = found.end;
+            try document.bytes.replaceRange(document.gpa, start, end - start, "");
+            // At the end of the file, the blank lines were between the section and the one before.
+            if (start < document.bytes.items.len) continue;
+            const kept = std.mem.trimEnd(u8, document.bytes.items, " \t\r\n").len;
+            const line_end = std.mem.findScalarPos(u8, document.bytes.items, kept, '\n') orelse continue;
+            document.bytes.shrinkRetainingCapacity(if (kept == 0) 0 else line_end + 1);
+        }
+    }
+
+    /// Where the first part of the file with the heading `section` starts and ends: after the blank
+    /// lines that follow its last key.
+    fn findSection(document: *const Document, section: []const u8) ?struct { start: usize, end: usize } {
+        const bytes = document.bytes.items;
+        var found: ?usize = null;
+        var end: usize = 0;
+        // Whether only blank lines came since the last key.
+        var blank = true;
+        var start: usize = bytes.len - withoutMark(bytes).len;
+        while (start < bytes.len) {
+            const next = if (std.mem.findScalarPos(u8, bytes, start, '\n')) |at| at + 1 else bytes.len;
+            const line = std.mem.trim(u8, bytes[start..next], " \t\r\n");
+            defer start = next;
+            const name = if (line.len > 0 and line[0] == '[') heading(line) else null;
+            if (name) |given| {
+                if (found != null) break;
+                if (!std.ascii.eqlIgnoreCase(given, section)) continue;
+                found = start;
+                end = next;
+                blank = true;
+            } else if (line.len == 0) {
+                if (blank) end = next;
+            } else if (line[0] == ';' or line[0] == '#') {
+                blank = false;
+            } else {
+                blank = true;
+                end = next;
+            }
+        }
+        return .{ .start = found orelse return null, .end = end };
+    }
+
     const Entry = struct {
         key: []const u8,
         value: []const u8,
@@ -280,6 +328,28 @@ test "a key can be removed" {
     try testing.expectEqual(null, document.get("Launcher", "Color"));
     try testing.expectEqualStrings("kept", document.get("Launcher", "Later").?);
     try testing.expectEqualStrings("red", document.get("Unknown", "Color").?);
+}
+
+test "a section can be removed, and the rest stays as it was" {
+    var document: Document = try .parse(testing.allocator, "\xEF\xBB\xBF[A]\r\nx=1\r\n\r\n; a's\r\n[D]\r\n\r\n[B]\r\n; b's\r\ny=2\r\n\r\n; c's\r\n[C]\r\nz=3\r\n\r\n[b]\r\ny=4");
+    defer document.deinit();
+    try document.removeSection("B");
+    try testing.expectEqualStrings("\xEF\xBB\xBF[A]\r\nx=1\r\n\r\n; a's\r\n[D]\r\n\r\n; c's\r\n[C]\r\nz=3\r\n", document.text());
+    try document.removeSection("missing");
+    try document.removeSection("D");
+    try document.removeSection("A");
+    try testing.expectEqualStrings("\xEF\xBB\xBF; a's\r\n; c's\r\n[C]\r\nz=3\r\n", document.text());
+}
+
+test "removing a section that was added gives the file back" {
+    for ([_][]const u8{ "", sample }) |text| {
+        var document: Document = try .parse(testing.allocator, text);
+        defer document.deinit();
+        try document.set("New", "x", "1");
+        try document.set("New", "y", "2");
+        try document.removeSection("New");
+        try testing.expectEqualStrings(text, document.text());
+    }
 }
 
 test "what wouldn't read back the same is refused" {

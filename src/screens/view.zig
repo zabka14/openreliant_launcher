@@ -16,6 +16,12 @@ pub const View = struct {
     play: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
+    /// Set to open the folder of the installation shown.
+    open_folder: bool = false,
+    /// Set to take the installation shown off the list.
+    remove: bool = false,
+    /// Set to stop the copy that runs.
+    cancel_copy: bool = false,
 };
 
 /// A folder or a file to ask the player for, with the system's dialog.
@@ -28,7 +34,14 @@ pub const Pick = struct {
     /// The folder the dialog opens on.
     start: ?[]const u8 = null,
 
-    pub const What = enum { game_folder, engine_program };
+    pub const What = enum {
+        game_folder,
+        engine_program,
+        /// Where the installation shown is now.
+        moved_folder,
+        /// The folder to copy the installation shown in.
+        copy_folder,
+    };
 
     pub const Filter = struct {
         /// A name from the table of strings.

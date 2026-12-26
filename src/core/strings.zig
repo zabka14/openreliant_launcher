@@ -36,18 +36,42 @@ pub const common = struct {
     pub const play = "Play";
     pub const choose = "Choose";
     pub const change = "Change";
+    pub const cancel = "Cancel";
     pub const version = "Version {version}";
 };
 
 /// The home screen, `src/screens/home.zig`.
 pub const home = struct {
     pub const no_game = "Choose the folder {game} is installed in.";
-    pub const no_engine = "Choose the {engine} program that plays {game}.";
-    pub const ready = "Ready to play.";
     pub const checking = "Checking...";
     pub const playing = "{game} is running.";
     pub const folder = "Game folder";
     pub const none = "None yet";
+    pub const copying = "Copying {game} to {folder}.";
+    pub const stopping = "Stopping the copy...";
+    pub const progress = "{done} of {total}";
+};
+
+/// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
+pub const states = struct {
+    pub const ready = "Ready to play.";
+    pub const incomplete = "The install of {game} didn't finish, so the game can't be played.";
+    pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
+    pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
+    pub const moved = "{game} is in {folder} now. Find it there, or remove it from the list.";
+    pub const unreadable = "The folder of {game} can't be read: {reason}. Find where the game is now, or remove it from the list.";
+    pub const not_writable = "{game} can't keep its settings and your progress in its folder: {reason}. Copy it to a folder of yours.";
+    pub const no_engine = "Choose the {engine} program that plays {game}.";
+    pub const engine_unstartable = "{file} can't be started: {reason}. Choose {engine} again.";
+};
+
+/// What the player can do with an installation, on buttons.
+pub const actions = struct {
+    pub const locate = "Find it";
+    pub const copy = "Copy elsewhere";
+    pub const choose_engine = "Choose {engine}";
+    pub const open_folder = "Open folder";
+    pub const remove = "Remove from list";
 };
 
 /// The filters of the system's file dialog.
@@ -67,6 +91,11 @@ pub const problems = struct {
     pub const game_unstartable = "{game} didn't start, because {file} can't be run: {reason}. Choose {engine} again.";
     pub const game_failed = "{game} stopped with an error.";
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
+    pub const already_listed = "{folder} is another installation in the list. Choose the folder this one is in now, or remove it from the list.";
+    pub const no_room = "The disk of {folder} doesn't have enough room: the copy needs {needed}, and {free} is free. Choose a folder on another disk.";
+    pub const copy_failed = "{game} wasn't copied, because of {path}: {reason}.";
+    pub const copy_left = "What was copied of {game} couldn't be removed. Delete {folder} yourself.";
+    pub const folder_not_opened = "{folder} can't be opened: {reason}.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
 };
@@ -80,12 +109,37 @@ pub fn reason(err: anyerror) []const u8 {
         error.InvalidExe => "it isn't a program for this system",
         error.NoSpaceLeft => "the disk is full",
         error.ReadOnlyFileSystem => "the disk is read-only",
+        error.PathAlreadyExists => "something is there already",
+        error.InsideItself => "it is inside the folder to copy",
+        error.LinkToFolder => "it is a link to another folder",
         error.NotKept => "the launcher's settings file can't be read",
         error.Unwritable => "the path has characters the settings file can't hold",
         error.OutOfMemory, error.SystemResources, error.ConcurrencyUnavailable => "the system is out of resources",
         // Rare, and its name is what a report needs.
         else => @errorName(err),
     };
+}
+
+/// How large `bytes` is, for the player: in millions of bytes, and from a billion in billions.
+pub fn size(arena: Allocator, bytes: u64) Allocator.Error![]const u8 {
+    const million = 1_000_000;
+    // Below, the rounding would give 1000 MB.
+    if (bytes >= 999 * million + million / 2) {
+        return std.fmt.allocPrint(arena, "{d:.1} GB", .{@as(f64, @floatFromInt(bytes)) / (1000 * million)});
+    }
+    return std.fmt.allocPrint(arena, "{d} MB", .{(bytes + million / 2) / million});
+}
+
+test size {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]struct { u64, []const u8 }{
+        .{ 0, "0 MB" },
+        .{ 12_345_678, "12 MB" },
+        .{ 999_400_000, "999 MB" },
+        .{ 999_600_000, "1.0 GB" },
+        .{ 1_234_567_890, "1.2 GB" },
+    }) |example| try std.testing.expectEqualStrings(example[1], try size(arena.allocator(), example[0]));
 }
 
 /// `template` with each `{name}` in it replaced by the field of `values` of that name, a string.

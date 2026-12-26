@@ -1,0 +1,169 @@
+//! What an installation needs before it can be played, and what the player can do with it. The state
+//! isn't kept: it follows from what the folder and the engine were found to be like since the
+//! launcher started.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const engines = @import("engines.zig");
+const contract = @import("game.zig");
+const Installation = @import("library.zig").Installation;
+const Problem = @import("problem.zig").Problem;
+const stand_in = @import("stand_in.zig");
+const strings = @import("strings.zig");
+
+pub const State = union(enum) {
+    ready,
+    /// An install into the folder didn't end.
+    incomplete,
+    /// The game isn't in the folder any more.
+    not_found: contract.Inspection,
+    /// The game can't write in its folder, for this reason. It runs, but keeps nothing.
+    not_writable: anyerror,
+    /// No engine was chosen, or the one that was gave this answer.
+    no_engine: ?engines.Answer,
+
+    /// The state of `installation`, played by `engine`. Null until the launcher has looked at what
+    /// decides it.
+    pub fn of(installation: Installation, engine: ?engines.Installed) ?State {
+        switch (installation.condition orelse return null) {
+            .absent => |found| {
+                // An install that stopped may have left any part of the game.
+                if (!installation.incomplete or found == .no_folder) return .{ .not_found = found };
+                return .incomplete;
+            },
+            .read_only => |why| return if (installation.incomplete) .incomplete else .{ .not_writable = why },
+            .writable => if (installation.incomplete) return .incomplete,
+        }
+        const installed = engine orelse return .{ .no_engine = null };
+        return switch (installed.answer orelse return null) {
+            .version => .ready,
+            else => |answer| .{ .no_engine = answer },
+        };
+    }
+
+    /// What the player can do, the first being what the state asks for.
+    pub fn actions(state: State) []const Action {
+        return switch (state) {
+            .ready => &.{ .play, .open_folder },
+            // Installing again and deleting come with issues #6 and #7.
+            .incomplete => &.{ .open_folder, .remove },
+            .not_found => |found| switch (found) {
+                .no_folder => &.{ .locate, .remove },
+                .installed, .missing, .unreadable => &.{ .locate, .remove, .open_folder },
+            },
+            .not_writable => &.{ .copy, .play, .open_folder },
+            // Downloading one comes with issue #3.
+            .no_engine => &.{ .choose_engine, .open_folder },
+        };
+    }
+
+    pub fn allows(state: State, action: Action) bool {
+        return std.mem.findScalar(Action, state.actions(), action) != null;
+    }
+
+    /// The state in words, for the player: why the installation is in it, and what to do.
+    pub fn words(state: State, arena: Allocator, installation: Installation, engine: ?engines.Installed) Allocator.Error![]const u8 {
+        const texts = strings.states;
+        const game = installation.game;
+        return switch (state) {
+            .ready => texts.ready,
+            .incomplete => strings.fill(arena, texts.incomplete, .{ .game = game.name }),
+            .not_found => |found| switch (found) {
+                .no_folder => strings.fill(arena, texts.gone, .{ .game = game.name }),
+                .missing => |file| strings.fill(arena, texts.missing, .{ .game = game.name, .file = file }),
+                .installed => |inside| strings.fill(arena, texts.moved, .{ .game = game.name, .folder = inside }),
+                .unreadable => |err| strings.fill(arena, texts.unreadable, .{ .game = game.name, .reason = strings.reason(err) }),
+            },
+            .not_writable => |err| strings.fill(arena, texts.not_writable, .{ .game = game.name, .reason = strings.reason(err) }),
+            .no_engine => |answer| {
+                const none = strings.fill(arena, texts.no_engine, .{ .engine = game.engine.name, .game = game.name });
+                const program = (engine orelse return none).program;
+                return switch (answer orelse return none) {
+                    .version => none,
+                    .too_old => |version| (Problem{ .engine_too_old = version }).words(arena, game),
+                    .stranger => (Problem{ .not_engine = program }).words(arena, game),
+                    .unstartable => |err| strings.fill(arena, texts.engine_unstartable, .{ .file = program, .reason = strings.reason(err), .engine = game.engine.name }),
+                };
+            },
+        };
+    }
+};
+
+/// What the player can do with an installation.
+pub const Action = enum {
+    play,
+    /// Say which folder the game is in now.
+    locate,
+    /// Copy the game into a folder that can be written to.
+    copy,
+    choose_engine,
+    /// Take the installation off the list. Its files stay.
+    remove,
+    open_folder,
+};
+
+const testing = std.testing;
+
+const test_installation: Installation = .{ .id = "one", .game = &stand_in.game, .folder = "/games/one", .name = "One", .made = false, .engine = null };
+const test_engine: engines.Installed = .{
+    .id = "engine",
+    .engine = &stand_in.engine,
+    .kind = .external,
+    .program = "/engine",
+    .version = .{ .major = 1, .minor = 1, .patch = 0 },
+};
+
+fn expectState(expected: ?std.meta.Tag(State), condition: ?@FieldType(Installation, "condition"), incomplete: bool, engine: ?engines.Installed) !void {
+    var installation = test_installation;
+    installation.condition = condition orelse null;
+    installation.incomplete = incomplete;
+    const state = State.of(installation, engine);
+    try testing.expectEqual(expected, if (state) |known| std.meta.activeTag(known) else null);
+}
+
+test "the state follows from the folder, the mark and the engine" {
+    var usable = test_engine;
+    usable.answer = .{ .version = usable.version };
+    var gone = test_engine;
+    gone.answer = .{ .unstartable = error.FileNotFound };
+
+    try expectState(.ready, .writable, false, usable);
+    try expectState(.no_engine, .writable, false, null);
+    try expectState(.no_engine, .writable, false, gone);
+    try expectState(.not_writable, .{ .read_only = error.AccessDenied }, false, usable);
+    try expectState(.not_found, .{ .absent = .no_folder }, false, usable);
+    try expectState(.not_found, .{ .absent = .{ .missing = "game.dat" } }, false, usable);
+    // An install that stopped may have left a folder that looks whole, or one that doesn't.
+    try expectState(.incomplete, .writable, true, usable);
+    try expectState(.incomplete, .{ .absent = .{ .missing = "game.dat" } }, true, null);
+    try expectState(.not_found, .{ .absent = .no_folder }, true, usable);
+    // What wasn't looked at yet, unless what was is enough.
+    try expectState(null, null, false, usable);
+    try expectState(null, null, true, usable);
+    try expectState(null, .writable, false, test_engine);
+    try expectState(.not_found, .{ .absent = .no_folder }, false, test_engine);
+}
+
+test "each state offers what fits it" {
+    for ([_]struct { State, []const Action }{
+        .{ .ready, &.{ .play, .open_folder } },
+        .{ .incomplete, &.{ .open_folder, .remove } },
+        .{ .{ .not_found = .no_folder }, &.{ .locate, .remove } },
+        .{ .{ .not_writable = error.AccessDenied }, &.{ .copy, .play, .open_folder } },
+        .{ .{ .no_engine = null }, &.{ .choose_engine, .open_folder } },
+    }) |example| try testing.expectEqualSlices(Action, example[1], example[0].actions());
+}
+
+test "a state says why, and what to do" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    for ([_]struct { State, []const u8 }{
+        .{ .{ .not_found = .{ .missing = "game.dat" } }, "The folder doesn't hold Stand-in Game any more: game.dat is missing. Find where the game is now, or remove it from the list." },
+        .{ .{ .not_writable = error.ReadOnlyFileSystem }, "Stand-in Game can't keep its settings and your progress in its folder: the disk is read-only. Copy it to a folder of yours." },
+        .{ .{ .no_engine = null }, "Choose the Stand-in Engine program that plays Stand-in Game." },
+        .{ .{ .no_engine = .{ .unstartable = error.FileNotFound } }, "/engine can't be started: it isn't there. Choose Stand-in Engine again." },
+        .{ .{ .no_engine = .{ .too_old = .{ .major = 1, .minor = 0, .patch = 2 } } }, "Stand-in Engine 1.0.2 is too old for this launcher. Get version 1.1.0-rc.3 or later." },
+    }) |example| try testing.expectEqualStrings(example[1], try example[0].words(arena, test_installation, test_engine));
+}

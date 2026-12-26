@@ -52,6 +52,10 @@ holds it, and what the engine is given to play it. `src/games/` answers for each
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
+| `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
+| `src/core/state.zig` | The states of an installation, what each offers, and its words |
+| `src/core/copy.zig` | Copying a game's folder into a new one |
+| `src/core/disk.zig` | The room left on a disk |
 | `src/core/launch.zig` | Starting the game, and how it ended |
 | `src/core/process.zig` | Running another program with no console window and nothing on its standard input |
 
@@ -60,11 +64,55 @@ picked its program: the launcher runs it where it is, and never changes or delet
 run to ask for its version only when its name starts with the engine's, and is refused when it
 answers anything else, or a version older than the oldest the launcher drives.
 
-The folder the player picks is only read. When it doesn't hold the game and a folder directly in it
+Nothing is changed in the folder the player picks. When it doesn't hold the game and a folder directly in it
 does, the launcher takes that one.
 
 The game goes on when the launcher closes. What the engine writes to its standard error goes to a
 file, since the reason a game stopped isn't always in the engine's log.
+
+## The states of an installation
+
+Nothing keeps an installation's state. `Launcher.init` starts a job that looks at every folder of the
+list and asks every engine again, and `State.of` works the state out from what it found, the first
+line that fits:
+
+| State | When | What it offers |
+|---|---|---|
+| Not found | The folder is gone, or the game isn't directly in it any more | Find it, remove from the list, and open the folder where there is one |
+| Incomplete | An install into the folder didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
+| Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
+| No engine | None was chosen, or its program is gone, too old, or something else now | Choose the engine, open the folder |
+| Ready | | Play, open the folder |
+
+`Launcher.state` is null until the job has looked at what decides it, and Play waits for that. When the
+folder of an install that stopped lacks files, the installation is incomplete, not lost.
+
+- **Writing** is tried by making a file with a random name in the folder and removing it at once, which
+  a cancel can't interrupt. The game runs from a folder it can't write to, but keeps no settings, saves
+  or mods, so Play stays there after the copy.
+- **An external engine** is asked for its version again, since the player may have replaced its program.
+  A new version is kept in the settings. A managed engine only has to be there.
+- **`Incomplete`** is for the install to set before it starts (`Library.New.incomplete` or
+  `Library.setIncomplete`), and to take off once it has succeeded.
+- **Finding it** gives the installation another folder and keeps the rest. It then counts as a folder
+  the launcher didn't make.
+- **Removing** takes the entry out of the settings and leaves the files alone.
+
+## Copying a game
+
+`src/core/copy.zig` is a job that copies a folder into a new one, which it makes:
+
+- It counts the files, then checks that the disk has room for them and a margin, before it writes
+  anything.
+- The copy never goes over a folder that is there: it takes the next free name, such as `Game 2`.
+- The files go two folders down in `<name>.partial`, where looking for a game doesn't find them. The
+  copy gets its own name in one step, once it is whole. When it fails or is cancelled, the job removes
+  what it made. A launcher that is killed leaves the `.partial` folder, which the player can delete.
+- The copies get the rights of new files, so that a game copied from a disc can be written to.
+- A link to a file is copied as the file. A link to a folder stops the copy, since it may lead
+  anywhere.
+
+After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was.
 
 ## Slots
 
@@ -115,7 +163,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown. `Engine`: the id of the engine chosen last, which a new installation gets |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), and `Made`: `yes` when the launcher made the folder, otherwise `no` |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (an engine's id), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 
 An entry that this version doesn't understand stays in the file, and its id isn't given again.
