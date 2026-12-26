@@ -34,7 +34,8 @@ the network through the `std.Io` it is given.
   it asks for. Every screen that offers the ways has its button then.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
 - **A setting of a game** is a line in the list its description gives, with the section and the key the
-  game's file has it under. The settings screen draws it as it is.
+  game's file has it under. The settings screen draws it as it is. For StarLancer the list is in
+  `src/games/starlancer_settings.zig`, to be read again at each release of OpenReliant.
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
@@ -59,6 +60,7 @@ player can change. `src/games/` answers for each game.
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
+| `src/core/sheet.zig` | What the settings are, from that file and the game's description, and what each choice of the player changes in it |
 | `src/core/field.zig` | Something the player can set, as data |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
@@ -232,12 +234,13 @@ holds, and writes each change there as the player makes it.
   opens the settings screen, when the game ends, and before each change, so that a change made
   elsewhere in the meantime stays.
 - A change writes the lines of the keys that changed, and nothing at all when the setting has that
-  value already. The rest of the file stays byte for byte.
+  value already. Some choices change several lines, as below. The rest of the file stays byte for byte.
 - It is written whole to a temporary file beside it, which then takes its place. A file that isn't
   there is made at the first change. A file that is there but can't be read is never written.
 - Settings are offered for an installation that is ready to play, so that no file is made in a folder
   that doesn't hold the game any more.
-- Nothing is written while the game runs, since the game writes the whole file as it ends. The screen
+- Nothing is written while the game is installed, copied or deleted, nor while it runs, since the
+  game writes the whole file as it ends. The screen
   then shows the settings without letting the player change them. The launcher doesn't know of a game
   started without it, as said above, and a change made during that game is lost when it ends.
 
@@ -247,9 +250,61 @@ only the first section of a name and the first line of a key count, a value can 
 and a new file has Windows' line endings. A key the launcher writes looks as if the game had written
 it.
 
-A setting is a `Field` (`src/core/field.zig`) with its place in the file. A field has an id, a group, a
-label, an explanation, and a kind: a switch, a choice, a range, a text or a path. `Form`
-(`src/ui/form.zig`) draws any list of fields and tells what the player did. A slider or a text counts as
+### What a setting is
+
+A `Setting` (`src/core/game_settings.zig`) is a `Field` with its place in the file, the page of the
+screen it is on, how the game reads its value, the first version of the engine that knows it, and what
+the looks do to it. `Sheet` (`src/core/sheet.zig`) answers for all of them on a file:
+
+- A value that the setting doesn't offer is shown in the colour of problems, with what the game does
+  with it: most are left out, and a few of the game's own count all the same. It stays in the file
+  until the player changes that setting.
+- A setting that the engine of the installation is too old for isn't offered, and its line is left
+  alone. The last page names those settings.
+- What a setting needs, such as shadows needing per-pixel lighting, is said under it, and its control
+  is off until then.
+- The keys of the engine's section that the description doesn't have are on the last page, as text. The
+  ones that the game writes for itself aren't.
+
+What the machine can do comes from the platform as a plain value, `Machine`: the sizes that the display
+offers, whether it is in HDR, and the system. The sizes are among the choices for the resolution. HDR on
+a display that isn't in HDR stays offered, with a line that says it does nothing there, since it is on
+by default and the display can change. The brightnesses in HDR aren't offered on macOS, where they do
+nothing.
+
+### The looks
+
+OpenReliant has two looks, original and modern. The original one is a line of its own, `Original=1`,
+under which most settings are something else as long as they have no line. The launcher follows what the
+game's own screen does (`src/openreliant/settings.zig` and `options.zig` in OpenReliant):
+
+- Choosing the original look writes `Original=1`, and takes out the lines of the settings that the look
+  sets. Choosing the modern one takes `Original` out as well: it is the file without them.
+- The interface's size, the brightnesses in HDR and the effects of mods go with the graphics, but a
+  look leaves them as they are.
+- The texture detail, the graphic detail and the light maps are the original game's settings. A look
+  writes them at their highest, where they aren't.
+- A setting changed afterwards has a line only while it differs from the look under it. When all are
+  as the look has them again, the file is that look alone, as if it had been chosen.
+- The original look has the original's mixer, with neither 3D sound nor reverb. A valid line of either
+  brings OpenReliant's own back, even one that says off. Choosing the original look writes what the
+  sound is, so that it doesn't change with the picture. Under that look, a reset of one of the two
+  takes out both lines, which gives the original's mixer.
+- The settings that no look sets are written when they change, even to their default. The frame rate
+  limit and the field of view lose their line then, as in the game.
+
+A reset takes a setting's line out, which gives what the look under it has. "Reset all" does it for each
+setting the launcher offers, and for the look. Keys the launcher doesn't know stay, and so do the
+controls and the mods.
+
+The launcher differs from the game's screen in one thing: that screen also takes out a line it leaves
+out when another change makes the settings a look, and the launcher keeps it. The game plays the same.
+
+### Fields
+
+A `Field` (`src/core/field.zig`) has an id, a group, a label, an explanation, and a kind: a switch, a
+choice, a range, a text or a path. `Form` (`src/ui/form.zig`) draws any list of fields and tells what
+the player did. It marks a field that can be put back, and gives it a button. A slider or a text counts as
 one change, once the player lets go of it. The form knows nothing of a file or a game, so that other
 options can use it.
 
