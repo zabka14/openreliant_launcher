@@ -39,6 +39,10 @@ pub fn draw(view: *View, notice: Launcher.Notice) void {
     var is_back_main = false;
     switch (notice.kind) {
         .install_failed, .install_unkept => if (widgets.button(strings.installing.again, .{ .kind = .main, .enter = true, .enabled = launcher.canPick() })) {
+            // What it was given may be what is wrong, so the player sees it first.
+            if (launcher.installing) |installing| if (launcher.canResume(installing.id)) {
+                view.resume_install = .{ .id = installing.id, .starts = false };
+            };
             view.go = .install;
             view.dismiss = true;
         },

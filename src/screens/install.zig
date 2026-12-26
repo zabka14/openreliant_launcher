@@ -73,7 +73,10 @@ pub const Install = struct {
         }
         // The engine's line tells a long check already.
         const busy = if (launcher.isCheckLong()) null else home.busy(launcher);
-        return busy orelse switch (screen.source) {
+        if (launcher.resuming != null) return texts.resuming;
+        if (busy) |words| return words;
+        if (launcher.destination) |place| if (place.found == .unfinished) return texts.discs_needed;
+        return switch (screen.source) {
             .any => texts.about,
             .images => texts.about_images,
             .drive => texts.about_drive,
@@ -177,6 +180,7 @@ pub const Install = struct {
             .unfinished => gui.fill(texts.unfinished, .{ .game = game }),
             .filled => gui.fill(texts.filled, .{ .game = game }),
             .game => gui.fill(texts.holds_game, .{ .game = game }),
+            .reserved => texts.reserved,
             .unwritable => |err| gui.fill(texts.unwritable, .{ .reason = strings.reason(err) }),
             .no_room => |room| gui.fill(texts.no_room, .{ .game = game, .needed = gui.size(room.needed), .free = gui.size(room.free) }),
         } else null;
