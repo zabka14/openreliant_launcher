@@ -1,0 +1,107 @@
+//! The installations, for a player who has several: the one picked here is the one the other screens
+//! are about.
+
+const std = @import("std");
+const c = @import("c");
+
+const Installation = @import("../core/library.zig").Installation;
+const strings = @import("../core/strings.zig");
+const gui = @import("../ui/gui.zig");
+const list = @import("../ui/list.zig");
+const Page = @import("../ui/page.zig").Page;
+const widgets = @import("../ui/widgets.zig");
+const add = @import("add.zig");
+const home = @import("home.zig");
+const View = @import("view.zig").View;
+
+pub const Library = struct {
+    /// The name being changed, of the installation shown.
+    renaming: ?list.NameField = null,
+    /// The id of the installation shown at the last frame, in the list's memory. Null before the
+    /// screen is drawn.
+    shown: ?[]const u8 = null,
+
+    pub fn draw(screen: *Library, view: *View) void {
+        const launcher = view.launcher;
+        const page: Page = .begin(.initMany(&.{ .title, .text, .content, .buttons }));
+        defer page.end();
+        {
+            page.open(.title);
+            defer page.close();
+            widgets.title(strings.library.title);
+        }
+        {
+            page.open(.text);
+            defer page.close();
+            if (launcher.notice) |notice|
+                widgets.problem(notice.text)
+            else
+                widgets.text(home.busy(launcher) orelse
+                    if (launcher.installation() == null) gui.fill(strings.home.no_game, .{ .game = launcher.game.name }) else strings.library.about);
+        }
+        {
+            page.open(.content);
+            defer page.close();
+            screen.drawList(view);
+        }
+        {
+            page.open(.buttons);
+            defer page.close();
+            if (widgets.button(strings.common.back, .{})) view.go = .home;
+            add.buttons(view);
+        }
+        if (view.go != null) screen.* = .{};
+    }
+
+    fn drawList(screen: *Library, view: *View) void {
+        const launcher = view.launcher;
+        const shown = if (launcher.installation()) |installation| installation.id else null;
+        // An added one is at the end, which may be out of sight.
+        const changed = if (shown) |id| screen.shown == null or !std.mem.eql(u8, screen.shown.?, id) else true;
+        if (changed) screen.renaming = null;
+        screen.shown = shown;
+        for (launcher.library.items.items) |installation| {
+            c.ImGui_PushID(gui.z(installation.id));
+            defer c.ImGui_PopID();
+            const selected = std.mem.eql(u8, installation.id, shown orelse "");
+            const state = launcher.stateOf(installation);
+            const pressed = list.row(.{
+                .name = installation.name,
+                .detail = installation.folder,
+                .state = if (state) |known| known.label() else strings.home.checking,
+                .alert = if (state) |known| known != .ready else false,
+                .selected = selected,
+                .enabled = launcher.canPick(),
+            });
+            if (selected) {
+                screen.drawActions(view, installation);
+                if (changed) c.ImGui_SetScrollHereY(1);
+            } else if (pressed) view.select = installation.id;
+        }
+    }
+
+    /// What the player can do with the installation shown, under its row. What its state asks for is
+    /// on the home screen.
+    fn drawActions(screen: *Library, view: *View, installation: Installation) void {
+        const launcher = view.launcher;
+        c.ImGui_Dummy(.{ .x = 0, .y = 0 });
+        c.ImGui_IndentEx(gui.px(14));
+        defer c.ImGui_UnindentEx(gui.px(14));
+        // Ends the buttons' line.
+        defer c.ImGui_NewLine();
+        if (screen.renaming) |*field| {
+            const event = field.draw(strings.common.save, strings.common.cancel) orelse return;
+            if (event == .save) view.rename = gui.frameArena().dupe(u8, field.name()) catch @panic("out of memory");
+            screen.renaming = null;
+            return;
+        }
+        // Copying it and deleting it (issue #28) and its engine's version (issue #29) go here too.
+        if (widgets.button(strings.library.rename, .{})) screen.renaming = .init(installation.name);
+        // A folder that is gone can't be opened.
+        const state = launcher.stateOf(installation);
+        if (state == null or state.?.allows(.open_folder)) if (widgets.button(strings.actions.open_folder, .{})) {
+            view.open = .{ .folder = installation.folder };
+        };
+        if (widgets.button(strings.actions.remove, .{ .enabled = launcher.canPick() })) view.remove = true;
+    }
+};

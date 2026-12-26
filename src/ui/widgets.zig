@@ -95,7 +95,7 @@ pub fn choice(options: Choice) bool {
     return pressed;
 }
 
-const button_height = 44;
+pub const button_height = 44;
 
 pub const ButtonKind = enum {
     /// The one action the screen is for.

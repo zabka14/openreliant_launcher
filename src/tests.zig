@@ -50,7 +50,9 @@ test {
     _ = @import("platform/open.zig");
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
+    _ = @import("screens/add.zig");
     _ = @import("screens/home.zig");
+    _ = @import("screens/library.zig");
     _ = @import("screens/screens.zig");
     _ = @import("screens/settings.zig");
     _ = @import("screens/view.zig");
@@ -58,6 +60,7 @@ test {
     _ = @import("ui/form.zig");
     _ = @import("ui/gui.zig");
     _ = @import("ui/layout.zig");
+    _ = @import("ui/list.zig");
     _ = @import("ui/page.zig");
     _ = @import("ui/theme.zig");
     _ = @import("ui/widgets.zig");

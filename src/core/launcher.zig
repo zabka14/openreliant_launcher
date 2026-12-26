@@ -114,6 +114,8 @@ pub const Launcher = struct {
     /// The engine that is being downloaded.
     pub const Getting = struct {
         job: *downloads.Download,
+        /// The installation it is for, whichever is shown when it ends. Null when there was none.
+        id: ?[]const u8,
         /// Null until the job says.
         step: ?downloads.Step = null,
         progress: ?downloads.Progress = null,
@@ -168,7 +170,7 @@ pub const Launcher = struct {
         if (launcher.engine() == null) try launcher.download();
     }
 
-    /// The installation that Play starts.
+    /// The installation the player selected: Play starts it, and every screen is about it.
     pub fn installation(launcher: *const Launcher) ?library.Installation {
         return launcher.library.current();
     }
@@ -236,15 +238,6 @@ pub const Launcher = struct {
         launcher.game_settings = read;
     }
 
-    /// Reads the settings of the installation shown when it isn't the one, or isn't where it was, at
-    /// the last reading.
-    fn followInstallation(launcher: *Launcher) Allocator.Error!void {
-        const read = if (launcher.game_settings) |file| file.folder else null;
-        const shown = if (launcher.installation()) |installed| if (installed.game.settings != null) installed.folder else null else null;
-        if (read == null and shown == null) return;
-        if (read == null or shown == null or !std.mem.eql(u8, read.?, shown.?)) try launcher.readGameSettings();
-    }
-
     /// Whether the player can change the game's settings: the installation's state offers it, their
     /// file could be read, and the game, which writes the whole file as it ends, doesn't run.
     pub fn canSetGame(launcher: *const Launcher) bool {
@@ -289,7 +282,7 @@ pub const Launcher = struct {
             try launcher.report(.{ .no_thread = err });
             return job.destroy();
         };
-        launcher.getting = .{ .job = job };
+        launcher.getting = .{ .job = job, .id = if (launcher.installation()) |shown| shown.id else null };
     }
 
     /// Stops the download. It is over a moment later.
@@ -353,12 +346,36 @@ pub const Launcher = struct {
         try launcher.startCheck(checkFolder, path, .{ .locate = installed.id });
     }
 
+    /// Makes the installation `id` the one the launcher shows. An operation that runs, and the game,
+    /// are about the one that is shown, so it stays until they are over.
+    pub fn select(launcher: *Launcher, id: []const u8) Allocator.Error!void {
+        if (!launcher.canPick()) return;
+        launcher.notice = null;
+        launcher.library.select(id) catch |err| return launcher.report(.{ .not_kept = err });
+        try launcher.shownChanged();
+        try launcher.keep();
+    }
+
+    /// Gives the installation `id` another name.
+    pub fn rename(launcher: *Launcher, id: []const u8, name: []const u8) Allocator.Error!void {
+        launcher.notice = null;
+        launcher.library.rename(id, name) catch |err| return launcher.report(.{ .not_kept = err });
+        try launcher.keep();
+    }
+
+    /// Follows the installation shown, once it is another one or in another folder: the one place for
+    /// what the launcher keeps about it.
+    fn shownChanged(launcher: *Launcher) Allocator.Error!void {
+        if (launcher.installation()) |shown| launcher.game = shown.game;
+        try launcher.readGameSettings();
+    }
+
     /// Takes the installation `id` off the list, and leaves its files alone.
     pub fn remove(launcher: *Launcher, id: []const u8) Allocator.Error!void {
         if (!launcher.canPick()) return;
         launcher.notice = null;
         launcher.library.remove(id) catch |err| return launcher.report(.{ .not_kept = err });
-        try launcher.followInstallation();
+        try launcher.shownChanged();
         try launcher.keep();
     }
 
@@ -504,7 +521,8 @@ pub const Launcher = struct {
                 .step => |step| getting.step = step,
                 .progress => |progress| getting.progress = progress,
                 .added => |added| if (!getting.job.isCanceled()) {
-                    if (launcher.useEngine(.managed, added.program, added.version)) |_| try launcher.keep() else |err| try launcher.report(.{ .not_kept = err });
+                    const shown = if (launcher.installation()) |installed| installed.id else null;
+                    if (launcher.useEngine(.managed, added.program, added.version, getting.id orelse shown)) |_| try launcher.keep() else |err| try launcher.report(.{ .not_kept = err });
                 },
                 .failed => |problem| if (!getting.job.isCanceled()) try launcher.report(problem),
             };
@@ -528,7 +546,10 @@ pub const Launcher = struct {
         }
         if (launcher.playing) |playing| {
             while (playing.next()) |event| switch (event) {
-                .started => launcher.turn = .started,
+                .started => {
+                    launcher.turn = .started;
+                    try launcher.notePlayed();
+                },
                 .ended => |ended| {
                     launcher.turn = .ended;
                     if (!ended.success()) try launcher.gameFailed(ended);
@@ -546,7 +567,12 @@ pub const Launcher = struct {
             launcher.turn = .ended;
             try launcher.readGameSettings();
         };
-        try launcher.followInstallation();
+    }
+
+    /// Keeps which installation was played last. The one shown can't change while its game starts.
+    fn notePlayed(launcher: *Launcher) Allocator.Error!void {
+        const another = launcher.library.setPlayed(launcher.installation().?.id) catch |err| return launcher.report(.{ .not_kept = err });
+        if (another) try launcher.keep();
     }
 
     fn gameFailed(launcher: *Launcher, ended: launch.Ended) Allocator.Error!void {
@@ -578,6 +604,7 @@ pub const Launcher = struct {
                         break :id launcher.installation().?.id;
                     },
                 };
+                try launcher.shownChanged();
                 if (looked.condition) |found| try launcher.library.setCondition(id, found);
                 try launcher.keep();
             },
@@ -590,6 +617,7 @@ pub const Launcher = struct {
     /// The installation `id` was copied to `folder`, which the launcher made.
     fn tookCopy(launcher: *Launcher, id: []const u8, folder: []const u8) Allocator.Error!void {
         launcher.library.relocate(id, folder, true) catch |err| return launcher.report(.{ .not_kept = err });
+        try launcher.shownChanged();
         try launcher.library.setCondition(id, .writable);
         try launcher.keep();
     }
@@ -597,7 +625,7 @@ pub const Launcher = struct {
     fn tookEngine(launcher: *Launcher, path: []const u8, answer: engines.Answer) Allocator.Error!void {
         switch (answer) {
             .version => |version| {
-                launcher.useEngine(.external, path, version) catch |err| return launcher.report(.{ .not_kept = err });
+                launcher.useEngine(.external, path, version, if (launcher.installation()) |shown| shown.id else null) catch |err| return launcher.report(.{ .not_kept = err });
                 // The player has chosen: the one on its way would take its place.
                 launcher.cancelDownload();
                 try launcher.keep();
@@ -608,11 +636,11 @@ pub const Launcher = struct {
         }
     }
 
-    /// Adds the engine at `path` to the list, for the installation shown and for new ones.
-    fn useEngine(launcher: *Launcher, kind: engines.Kind, path: []const u8, version: engines.Version) !void {
+    /// Adds the engine at `path` to the list, for the installation `id` and for new ones.
+    fn useEngine(launcher: *Launcher, kind: engines.Kind, path: []const u8, version: engines.Version, id: ?[]const u8) !void {
         const installed = try launcher.engines.add(launcher.game.engine, kind, path, version);
         try launcher.engines.choose(installed.id);
-        try launcher.library.setEngine(installed.id);
+        if (id) |given| try launcher.library.setEngine(given, installed.id);
     }
 
     /// Writes the settings. What can't be written still holds until the launcher closes.
@@ -818,6 +846,42 @@ test "without an engine the launcher downloads it by itself, and Play uses it" {
     try testing.expectEqual(1, launcher.engines.items.items.len);
 }
 
+test "a download is for the installation shown when it started" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    _ = try network.publish(.{});
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    // The first installation has an engine of its own, which goes away.
+    var gone: stand_in.Program = try .create("engine");
+    defer gone.destroy();
+    try gone.reply("version", .{ .stdout = "engine 1.1.0-rc.9\n" });
+    try launcher.pickFolder(try fixture.makeGame("first"));
+    try fixture.settle();
+    try launcher.pickEngine(gone.path);
+    try fixture.settle();
+    const first = try arena.dupe(u8, launcher.installation().?.id);
+    try fixture.pickBoth("second");
+    const second = try arena.dupe(u8, launcher.installation().?.id);
+    try Io.Dir.cwd().deleteFile(testing.io, gone.path);
+    try fixture.restart();
+    launcher.network = network.network();
+
+    try launcher.select(first);
+    try fixture.expectState(.no_engine);
+    try launcher.download();
+    try testing.expect(launcher.getting != null);
+    try launcher.select(second);
+    try fixture.settle();
+    try testing.expectEqualStrings(second, launcher.installation().?.id);
+    try testing.expectEqualStrings(fixture.program.path, launcher.engine().?.program);
+    try launcher.select(first);
+    try testing.expectEqual(engines.Kind.managed, launcher.engine().?.kind);
+    try fixture.expectState(.ready);
+}
+
 test "a download that fails says why, and can be tried again" {
     const fixture: *Fixture = try .create();
     defer fixture.destroy();
@@ -967,6 +1031,58 @@ test "an installation whose folder is gone is located again, or removed from the
     try testing.expect(!launcher.canPlay());
     // The files are the player's.
     try fixture.program.tmp.dir.access(testing.io, "moved/game.dat", .{});
+}
+
+test "the installation the player selects is the one that is played, and shown at the next start" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const arena = fixture.program.arena();
+    try fixture.pickBoth("first");
+    const first = try arena.dupe(u8, launcher.installation().?.id);
+    try fixture.pickBoth("second");
+    const second = try arena.dupe(u8, launcher.installation().?.id);
+    try launcher.select(first);
+    try fixture.expectState(.ready);
+
+    try fixture.program.hold();
+    try launcher.play();
+    try testing.expectEqualStrings(try std.fmt.allocPrint(arena, "--play\n{s}\n", .{launcher.installation().?.folder}), try fixture.program.arguments());
+    try testing.expect(std.mem.endsWith(u8, launcher.installation().?.folder, "first"));
+    try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
+    // The one that is played stays the one shown while the game runs.
+    try launcher.select(second);
+    try testing.expectEqualStrings(first, launcher.installation().?.id);
+    try fixture.program.release();
+    try fixture.settle();
+
+    try launcher.select(second);
+    try testing.expectEqualStrings(second, launcher.installation().?.id);
+    try fixture.restart();
+    try testing.expectEqualStrings(first, launcher.installation().?.id);
+}
+
+test "a game that didn't start isn't the one played last" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try Io.Dir.cwd().deleteFile(testing.io, fixture.program.path);
+    try launcher.play();
+    try fixture.settle();
+    try fixture.expectNotice(.game_unstartable);
+    try testing.expectEqual(null, launcher.settings.file.get("Launcher", "Played"));
+}
+
+test "a new name is found again at the next start" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try launcher.rename(launcher.installation().?.id, "With mods");
+    try testing.expectEqual(null, launcher.notice);
+    try fixture.restart();
+    try testing.expectEqualStrings("With mods", launcher.installation().?.name);
 }
 
 test "a folder that is back where it was is found again" {
@@ -1160,6 +1276,12 @@ test "the game's settings are changed in the folder of the installation shown" {
     try testing.expectEqual(0, stand_in.music.read(&launcher.game_settings.?.document).range);
     try fixture.settle();
     try testing.expect(launcher.canSetGame());
+    // Another one picked in the list.
+    const second = launcher.installation().?.id;
+    try launcher.select(launcher.library.items.items[0].id);
+    try testing.expectEqual(64, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try launcher.select(second);
+    try testing.expectEqual(0, stand_in.music.read(&launcher.game_settings.?.document).range);
     // Off the list, it leaves the other one shown, then none.
     try launcher.remove(launcher.installation().?.id);
     try testing.expectEqual(64, stand_in.music.read(&launcher.game_settings.?.document).range);
