@@ -1,5 +1,5 @@
-//! What the standard library doesn't do with a disk: tell how much room it has, and wait on the
-//! programs that keep a folder from being moved.
+//! What the standard library doesn't do with a disk: tell how much room it has, tell where another
+//! disk starts, and wait on the programs that keep a folder from being moved.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -23,6 +23,34 @@ pub fn free(gpa: Allocator, path: []const u8) Allocator.Error!?u64 {
     var status: Status = undefined;
     if (statvfs(narrow, &status) != 0) return null;
     return @as(u64, status.available) *| status.unit;
+}
+
+/// Whether `folder`, which is in `parent`, is where another disk starts. Both are open. On Windows such
+/// a folder is a link, or has no folder above it, so this is always false.
+pub fn isMount(parent: Io.Dir, folder: Io.Dir) !bool {
+    switch (builtin.os.tag) {
+        .windows => return false,
+        .linux => {
+            const above = try statx(parent);
+            const inside = try statx(folder);
+            // Linux tells since its version 5.8, and a disk that is there twice only this way.
+            if (inside.attributes_mask.MOUNT_ROOT) return inside.attributes.MOUNT_ROOT;
+            return inside.dev_major != above.dev_major or inside.dev_minor != above.dev_minor;
+        },
+        else => {
+            var above: std.c.Stat = undefined;
+            var inside: std.c.Stat = undefined;
+            if (std.c.fstat(parent.handle, &above) != 0 or std.c.fstat(folder.handle, &inside) != 0) return error.Unexpected;
+            return above.dev != inside.dev;
+        },
+    }
+}
+
+fn statx(folder: Io.Dir) !std.os.linux.Statx {
+    const linux = std.os.linux;
+    var stat: linux.Statx = undefined;
+    if (linux.errno(linux.statx(folder.handle, "", linux.AT.EMPTY_PATH, .{ .TYPE = true }, &stat)) != .SUCCESS) return error.Unexpected;
+    return stat;
 }
 
 /// How long `move` waits, at most.
@@ -64,6 +92,22 @@ const Status = extern struct {
 
     const Count = if (builtin.os.tag.isDarwin()) c_uint else c_ulong;
 };
+
+test isMount {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "inside", .default_dir);
+    const inside = try tmp.dir.openDir(io, "inside", .{});
+    defer inside.close(io);
+    try std.testing.expect(!try isMount(tmp.dir, inside));
+    if (builtin.os.tag != .linux) return;
+    const root = try Io.Dir.cwd().openDir(io, "/", .{});
+    defer root.close(io);
+    const mounted = try root.openDir(io, "proc", .{});
+    defer mounted.close(io);
+    try std.testing.expect(try isMount(root, mounted));
+}
 
 test free {
     const gpa = std.testing.allocator;

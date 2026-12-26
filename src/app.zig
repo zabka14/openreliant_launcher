@@ -58,6 +58,7 @@ pub const App = struct {
             .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
+            .duplicate_folder => try app.launcher.duplicate(path),
             .disc => |index| try app.launcher.pickDisc(index, path),
         }
     }
@@ -88,10 +89,12 @@ pub const App = struct {
         };
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
         if (view.cancel_copy) app.launcher.cancelCopy();
+        if (view.cancel_delete) app.launcher.cancelDelete();
         // An open dialog may be for the installation shown, so that one stays.
         if (!app.dialog.isOpen()) {
             if (view.select) |id| try app.launcher.select(id);
             if (view.remove) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
+            if (view.delete) if (app.launcher.installation()) |installation| try app.launcher.delete(installation.id);
         }
         if (view.rename) |name| if (app.launcher.installation()) |installation| try app.launcher.rename(installation.id, name);
         if (view.open) |what| {
