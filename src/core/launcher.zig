@@ -15,7 +15,6 @@ const deletion = @import("delete.zig");
 const destinations = @import("destination.zig");
 const engines = @import("engines.zig");
 const fetch = @import("fetch.zig");
-const Value = @import("field.zig").Value;
 const game_settings = @import("game_settings.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
