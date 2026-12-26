@@ -14,6 +14,8 @@ const strings = @import("strings.zig");
 
 pub const State = union(enum) {
     ready,
+    /// It can be played, without what these media hold.
+    partial: contract.MediaSet,
     /// An install into the folder didn't end.
     incomplete,
     /// The game isn't in the folder any more.
@@ -39,7 +41,7 @@ pub const State = union(enum) {
         }
         const installed = engine orelse return if (installation.pinned) |version| .{ .no_version = version } else .{ .no_engine = null };
         return switch (installed.answer orelse return null) {
-            .version => .ready,
+            .version => if (installation.missing.eql(.empty)) .ready else .{ .partial = installation.missing },
             .unstartable => |err| if (installation.pinned) |version| .{ .no_version = version } else .{ .no_engine = .{ .unstartable = err } },
             else => |answer| .{ .no_engine = answer },
         };
@@ -49,6 +51,7 @@ pub const State = union(enum) {
     pub fn actions(state: State) []const Action {
         return switch (state) {
             .ready => &.{ .play, .change_settings, .change_mods, .open_folder },
+            .partial => &.{ .play, .complete, .change_settings, .change_mods, .open_folder },
             .incomplete => &.{ .resume_install, .delete, .open_folder, .remove },
             .not_found => |found| switch (found) {
                 .no_folder, .nothing => &.{ .locate, .remove },
@@ -64,9 +67,20 @@ pub const State = union(enum) {
         return std.mem.findScalar(Action, state.actions(), action) != null;
     }
 
-    /// The state in a word or two, for a list.
-    pub fn label(state: State) []const u8 {
+    /// Whether something can be added to the game: the discs' part that it lacks, or another text.
+    pub fn allowsCompletion(state: State) bool {
+        return state == .ready or state == .partial;
+    }
+
+    /// Whether the player has something to do before the game can be played well.
+    pub fn needsCare(state: State) bool {
+        return state != .ready and state != .partial;
+    }
+
+    /// The state of an installation of `game` in a few words, for a list.
+    pub fn label(state: State, arena: Allocator, game: *const contract.Game) Allocator.Error![]const u8 {
         return switch (state) {
+            .partial => strings.fill(arena, strings.state_labels.partial, .{ .lacks = game.completion.?.lacks }),
             inline else => |_, which| @field(strings.state_labels, @tagName(which)),
         };
     }
@@ -77,6 +91,12 @@ pub const State = union(enum) {
         const game = installation.game;
         return switch (state) {
             .ready => texts.ready,
+            .partial => |media| {
+                var names: std.ArrayList([]const u8) = .empty;
+                var places = media.iterator(.{});
+                while (places.next()) |place| try names.append(arena, game.media[place].name);
+                return strings.fill(arena, texts.partial, .{ .lacks = game.completion.?.lacks, .media = try std.mem.join(arena, ", ", names.items) });
+            },
             .incomplete => strings.fill(arena, if (installation.made) texts.incomplete else texts.incomplete_there, .{ .game = game.name }),
             .not_found => |found| switch (found) {
                 .medium => strings.fill(arena, texts.disc_files, .{ .game = game.name }),
@@ -108,6 +128,8 @@ pub const State = union(enum) {
 /// What the player can do with an installation.
 pub const Action = enum {
     play,
+    /// Add what it lacks.
+    complete,
     /// Change the game's own settings.
     change_settings,
     /// Install again over what is there.
@@ -172,6 +194,27 @@ test "the state follows from the folder, the mark and the engine" {
     try expectState(.not_found, .{ .absent = .no_folder }, false, test_engine);
 }
 
+test "a game that lacks what a disc holds can be played" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    var usable = test_engine;
+    usable.answer = .{ .version = usable.version };
+    var installation = test_installation;
+    installation.condition = .writable;
+    installation.missing.set(1);
+    const state = State.of(installation, usable).?;
+    try testing.expect(state.allows(.play) and state.allows(.complete) and state.allows(.change_settings));
+    try testing.expectEqualStrings("Without the films", try state.label(arena, installation.game));
+    try testing.expectEqualStrings("Ready to play, without the films of Disc 2. You can add them.", try state.words(arena, installation, usable));
+    // What stops the game comes first.
+    try testing.expect(State.of(installation, null).? == .no_engine);
+    installation.condition = .{ .read_only = error.AccessDenied };
+    try testing.expect(State.of(installation, usable).? == .not_writable);
+    installation.incomplete = true;
+    try testing.expect(State.of(installation, usable).? == .incomplete);
+}
+
 test "an installation whose version is gone has no engine" {
     var installation = test_installation;
     installation.condition = .writable;
@@ -181,7 +224,7 @@ test "an installation whose version is gone has no engine" {
     for ([_]?engines.Installed{ null, installed }) |engine| {
         const state = State.of(installation, engine).?;
         try testing.expectFmt("1.1.0", "{f}", .{state.no_version});
-        try testing.expectEqualStrings((State{ .no_engine = null }).label(), state.label());
+        try testing.expectEqualStrings(try (State{ .no_engine = null }).label(testing.allocator, &stand_in.game), try state.label(testing.allocator, &stand_in.game));
     }
     installed.answer = .{ .version = installed.version };
     try testing.expectEqual(State.ready, State.of(installation, installed).?);

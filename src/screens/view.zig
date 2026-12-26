@@ -4,6 +4,7 @@
 
 const std = @import("std");
 
+const Completion = @import("../core/completion.zig").Completion;
 const Version = @import("../core/engines.zig").Version;
 const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
@@ -72,6 +73,14 @@ pub const View = struct {
     /// Set to the place of the medium whose field took the drop. What is dropped with a first file is
     /// for the fields that follow.
     drop_disc: ?usize = null,
+    /// The same, for the discs to add to the installation shown.
+    drop_added: ?usize = null,
+    /// Set to say what becomes of the text of the installation shown, when something is added to it.
+    set_text: ?Completion.Text = null,
+    /// Set to forget the translation given to add.
+    clear_translation: bool = false,
+    /// Set to add what the player gave to the installation shown.
+    complete: bool = false,
     /// Set to the place of the medium whose field to empty.
     clear_disc: ?usize = null,
     /// Set to the place, among what the drives hold, of the disc to install from.
@@ -201,6 +210,10 @@ pub const Pick = struct {
         install_folder,
         /// The place of the medium that it is for, in the game's `media`.
         disc: usize,
+        /// The same, to add to the installation shown.
+        added_disc: usize,
+        /// The translation to add to it.
+        added_translation,
         /// A mod to add: its archive or its folder.
         mod,
         /// The path of the option at this place in the game's install options.

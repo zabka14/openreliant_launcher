@@ -15,6 +15,7 @@ test {
     _ = @import("core/stand_in_archive.zig");
     _ = @import("core/beside.zig");
     _ = @import("core/condition.zig");
+    _ = @import("core/completion.zig");
     _ = @import("core/copy.zig");
     _ = @import("core/delete.zig");
     _ = @import("core/leftovers.zig");
@@ -83,6 +84,7 @@ test {
     _ = @import("core/process.zig");
     _ = @import("core/profile.zig");
     _ = @import("core/stand_in.zig");
+    _ = @import("core/stage.zig");
     _ = @import("core/state.zig");
     _ = @import("core/stand_in_program.zig");
     _ = @import("core/strings.zig");
@@ -98,6 +100,7 @@ test {
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
     _ = @import("screens/add.zig");
+    _ = @import("screens/complete.zig");
     _ = @import("screens/beside.zig");
     _ = @import("screens/chosen_options.zig");
     _ = @import("screens/confirm.zig");

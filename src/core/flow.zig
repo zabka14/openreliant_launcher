@@ -23,6 +23,8 @@ pub const Flow = struct {
     /// How many of `lines` came before the step that runs, or before it went on after waiting.
     lines_before: usize = 0,
     warnings: std.ArrayList(install.Warning) = .empty,
+    /// The place in `steps` of one that failed without stopping the install.
+    refused: ?usize = null,
     /// The media that are copied whole, by their places in the game's `media`.
     whole: std.ArrayList(usize) = .empty,
     /// The file that keeps the lines.
@@ -73,9 +75,14 @@ pub const Flow = struct {
             .progress => |progress| flow.progress = .{ .done = @min(progress.done, progress.total), .total = progress.total },
             .line => |line| try flow.lines.append(flow.gpa, line),
             .medium => |medium| flow.phase = .{ .waiting = medium },
-            .warning => |warning| try flow.warnings.append(flow.gpa, warning),
+            .warning => |warning| {
+                if (warning == .without_translation) flow.refused = flow.step;
+                try flow.warnings.append(flow.gpa, warning);
+            },
             .whole => |medium| try flow.whole.append(flow.gpa, medium),
             .log => |path| flow.log = path,
+            // These are for the launcher.
+            .making, .left, .missing => {},
             .ended => |outcome| flow.phase = switch (outcome) {
                 .done => .done,
                 .failed => |failure| .{ .failed = failure },
@@ -103,6 +110,7 @@ pub const Flow = struct {
 
     pub fn markOf(flow: *const Flow, index: usize) Mark {
         if (std.mem.findScalar(usize, flow.passed.items, index) != null) return .passed;
+        if (index == flow.refused) return .stopped;
         if (flow.phase == .done or index < flow.step) return .over;
         if (index > flow.step) return .ahead;
         return if (flow.phase.isEnd()) .stopped else .runs;
@@ -128,6 +136,12 @@ fn play(events: []const Event) !Flow {
 
 fn expectMarks(expected: [test_steps.len]Flow.Mark, flow: *const Flow) !void {
     for (expected, 0..) |mark, index| try testing.expectEqual(mark, flow.markOf(index));
+}
+
+test "a translation that is refused stops its step alone" {
+    var flow = try play(&.{ .{ .steps = &test_steps }, .{ .step = 2 }, .{ .warning = .{ .without_translation = .{ .why = .busy } } }, .{ .ended = .done } });
+    defer flow.deinit();
+    try expectMarks(.{ .over, .over, .stopped }, &flow);
 }
 
 test "the steps follow one another to the end" {
