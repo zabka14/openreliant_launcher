@@ -36,6 +36,10 @@ the network through the `std.Io` it is given.
 - **A setting of a game** is a line in the list its description gives, with the section and the key the
   game's file has it under. The settings screen draws it as it is. For StarLancer the list is in
   `src/games/starlancer_settings.zig`, to be read again at each release of OpenReliant.
+- **A launch option of a game** is a `launch_options.Option` in the list its description gives, and a line in the
+  game's `arguments`, which makes the engine's command line.
+- **Something the engine can list**, such as the controllers it sees, is a line in the description's
+  `listings`: its button is then on the launch options' screen.
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **An option of an install** is a line in the list the game's description gives, with what it asks for
   (`Option.What` in `src/core/options.zig`). The options' screen draws it as it is.
@@ -53,8 +57,9 @@ game while it runs, and the last problem. The screens show it. `App.update` lets
 jobs sent at each frame, and while the window is minimised.
 
 `src/core/game.zig` says what the launcher asks of a game: its name, its engine, the media it is
-installed from, what a file or a folder is, what the engine is given to play it, the settings the
-player can change, and how it keeps its mods. `src/games/` answers for each game.
+installed from, what a file or a folder is, what the engine is given to play it, the options the player
+can start it with, the settings the player can change, and how it keeps its mods. `src/games/` answers
+for each game.
 
 | File | Holds |
 |---|---|
@@ -65,6 +70,9 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
 | `src/core/sheet.zig` | What the settings are, from that file and the game's description, and what each choice of the player changes in it |
 | `src/core/field.zig` | Something the player can set, as data |
+| `src/core/launch_options.zig` | What an installation is started with: the options, which are chosen, and how long they last |
+| `src/core/words.zig` | Splitting what the player types into arguments, or into names |
+| `src/core/listing.zig` | Asking the engine to list something, and its answer as text |
 | `src/core/mods.zig` | The mods in a game's folder: finding them, reading them, comparing an archive with its checksum file; the job that does it, and the one that reads a picture |
 | `src/core/mod_manifest.zig` | What a mod says of itself, and the version of the engine it needs |
 | `src/core/mod_order.zig` | Which mods are on, their order, why one won't load, which replace files of others, and the lines to write |
@@ -125,7 +133,7 @@ Before any was played, or once that one is off the list, it shows the one shown 
 
 The home screen shows the installation and its Play button. "Change" opens the list
 (`src/screens/library.zig`), which gives each installation's name, folder and state. Under the one
-selected are its buttons: rename it, duplicate it, open its folder, take it off the list, and delete its
+selected are the choice of its engine's version and its buttons: rename it, duplicate it, open its folder, take it off the list, and delete its
 files where the launcher made the folder. What its state asks for,
 such as finding a folder again, is on the home screen.
 
@@ -220,15 +228,56 @@ sets up isn't used.
 ### Which engine plays
 
 `Launcher.engineOf` is the one place that says which engine plays an installation. The player may
-have chosen an external engine for it, whose id is then in its entry. Otherwise the entry names none,
-and the installation follows the version in use: one managed version for each engine, which
-`Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
-installation that follows. A version that is only added to the list doesn't become the one in use.
+have chosen an external engine for it, whose id is then in its entry, or had it stay on a version.
+Otherwise the entry names none, and the installation follows the version in use: one managed version for
+each engine, which `Engines.use` sets and `[Versions <engine>]` keeps. That is the latest one installed,
+unless the player went back. So an update, or going back, is for every installation that follows. A version that is only added to the list doesn't become the one in use.
 
 The home screen shows the engine of the installation, and under it a link to each engine that it can
 be switched to at once, from `Launcher.otherEngines`: the version in use, for an installation with an
 external engine, and the external engines that can be used. When the launcher keeps no version, the
 link of the first is `Launcher.manageEngine`, which downloads the latest.
+
+### Staying on a version
+
+An installation can stay on one version, for instance a total conversion that needs it. Its entry then
+has the version (`Installation.pinned`), and not the id of an engine, so that the version is still known
+once it is gone. The list of installations has the choice under the one selected, and the advanced
+options have it for the next install (`src/screens/pin.zig`). It is among the managed versions on this
+computer.
+
+Going back and staying are two things, and the screens keep their words apart:
+
+| | Going back | Staying on a version |
+|---|---|---|
+| Whom it is for | Every installation that follows updates | One installation |
+| Where | The versions screen, "Go back to" | The list of installations or the options of an install, "Stay on" |
+| It ends | With the next version the player asks for | With "Follow updates again" |
+| In the code | `Launcher.goBack` | `Launcher.stayOn`, and `Launcher.manageEngine` to end it |
+
+What happens to an installation that stays on a version:
+
+- **An update, going back, or "Use" on the versions screen** changes the version in use for the others,
+  even when it is asked for while this one is shown. The home screen says that a newer version is out,
+  without a button.
+- **Tidying** old versions leaves its version alone, and the one chosen for the next install.
+- **Removing its version** is confirmed first, with the names of the installations that stay on it. No
+  other version takes its place.
+- **Duplicating** it gives a copy that stays on the same version. Moving it or finding it again changes
+  nothing.
+- **An engine picked for it** by hand, a program or an archive of another version, ends the stay. An
+  archive of the same version only puts that version back.
+- **The settings and the mods** go by the version it stays on, as `Launcher.sheet` and the list of mods ask
+  `engineOf`.
+
+When its version isn't there, the installation is without an engine (`State.no_version`). Nothing is
+downloaded by itself. The player can get that version back, which `Launcher.download` asks GitHub for by
+its tag and leaves the version in use alone, or follow updates again.
+
+`Launcher.installer` gives the engine that installs: the version chosen in the options, or else the one
+that will play the new installation, which doesn't take a stay from the installation shown. An install
+that is started again in the same folder keeps the version its installation stays on. The choice is
+forgotten once an install has succeeded, as the other options are.
 
 ### An engine that comes with a game
 
@@ -298,7 +347,8 @@ for a player who went back, whatever comes out, and it tries once a start.
 ### Going back and removing
 
 After an update the launcher keeps the version in use and `OlderVersions` older ones, first of all the
-one that was in use before. It removes the others, except one that plays an installation.
+one that was in use before. It removes the others, except one that plays an installation, whether that
+one follows the version in use or stays on its own.
 
 The versions screen lists the engines on this computer. A button goes back to the version before.
 `Engines.use` then notes the version that was left, until the player has one as recent again.
@@ -344,7 +394,8 @@ engine that comes with a game, or a disc that an install asks for. Otherwise the
 and says what is missing.
 
 The start waits 3 seconds. A screen of its own (`src/screens/starting.zig`) shows them, with a button to
-start at once and one to stay in the launcher. The player who wants to turn this off stays there and opens
+start at once and one to stay in the launcher, and names the options kept for every start, which the game
+gets as with Play. The player who wants to turn this off stays there and opens
 the settings. The launcher starts the game by itself once for each time it opens, so a game that crashes
 isn't started again. It never does so when a game runs already, even once that one has ended.
 
@@ -464,6 +515,55 @@ the player did. It marks a field that can be put back, and gives it a button. A 
 folder or either, and can be cleared. A slider or a text counts as one change, once the player lets go
 of it. The form knows nothing of a file or a game, so that the options of an install use it too.
 
+## Launch options
+
+A game's description lists its launch options (`Game.launch_options`, `src/core/launch_options.zig`). Each
+is a `Field`, which the same form draws as it draws a setting, and says how long it lasts:
+
+| Heading on screen | Lasts | Where it is |
+|---|---|---|
+| Every start | Until the player changes it | The installation's section of `launcher.ini`, as `Option <id>` |
+| Next start only | Until the game has started, or the launcher closes | In memory, with the installation |
+
+Only the options that differ from a plain start are kept. An option for the next start stays when the
+engine can't be started at all, so that the player can try again. A duplicate of an installation gets the
+options for every start. The home screen has the link to the options, and names there the ones Play starts
+with. A value that the option refuses isn't used: the screen says why, and shows it until the player
+corrects it or leaves.
+
+StarLancer's options are in `src/games/starlancer.zig`. What needs the player's attention is for one start:
+the original look, no mods, only some mods, and a mission. The installation's folder comes first on the
+command line, since OpenReliant takes some first words for a command, and `--original` follows it, since it
+undoes the options before it. After other arguments the folder is given again, because OpenReliant takes
+any word that isn't an option for a folder and plays the last one.
+
+The mods to start with are typed as text, with commas between their names: the name of a folder or of an
+archive in `mods`, with the archive's `.hog`. OpenReliant leaves out a name it doesn't find, and says so only
+in its log. The option has `names_mods`: the launcher then reads the mods in the folder, and names the ones
+that aren't there on the options' screen and above Play (`Launcher.missingMods`). It doesn't check a path,
+which OpenReliant takes too. A list of the installed mods can fill the option later.
+
+### Other arguments
+
+The text for other arguments never goes through a shell. `words.split` cuts it, with these rules:
+
+- spaces and tabs come between arguments;
+- what stands between double quotes keeps its spaces, also in the middle of an argument, and `""` alone is
+  an empty argument;
+- inside double quotes, two double quotes give one;
+- every other character is itself. So is a backslash: `"C:\My Mods\"` is the path `C:\My Mods\`.
+
+A double quote that isn't closed is refused.
+
+### What the engine lists
+
+The launch options' screen has a button for each of the game's `listings`: the controllers the game sees,
+and its missions with whether each loads. The launcher runs the engine in a job, and shows what it wrote as
+text that can be selected and copied. The engine is stopped after 60 seconds or 256 KiB, or when the player
+leaves the screen. Its program and the folder can't be changed meanwhile, and Play waits.
+
+**Unverified:** the lists of a real game and of a real controller. The checks used a made-up folder.
+
 ## The mods
 
 A game that has mods describes how it keeps them (`Description` in `src/core/mods.zig`): the name of the
@@ -530,6 +630,7 @@ line that fits:
 | Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
+| No engine, for one that stays on a version | That version isn't on the computer | Get the version back, follow updates again, choose an engine, open the folder |
 | Without the movies | The folder lacks the part of a medium, which the game can do without. The words are the game's own | Play, add them, change the settings, change the mods, open the folder |
 | Ready | | Play, change the settings, change the mods, open the folder |
 
@@ -810,7 +911,7 @@ aren't applied are asked about after that ("The mods").
   to the same files, and copying what it leads to could copy anything.
 
 After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was. After
-"Duplicate", the copy is an installation of its own, with the same engine, and is the one shown. An
+"Duplicate", the copy is an installation of its own, with the same engine or staying on the same version, and with the launch options for every start. It is the one shown. An
 incomplete installation can't be duplicated.
 
 ## Deleting an installation's files
@@ -909,7 +1010,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Made`: `yes` when the launcher made the folder, otherwise `no`, and `Incomplete`: `yes` from before an install starts until it has succeeded |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Version` (the version it stays on, which it has in place of `Engine`), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Incomplete`: `yes` from before an install starts until it has succeeded, and `Option <id>` for each launch option that is kept |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet, or the stage of a completion |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |

@@ -63,6 +63,12 @@ pub const home = struct {
     pub const use_kept = "Use the launcher's version {version}";
     pub const use_own = "Use your copy in {folder}, version {version}";
     pub const manage_engine = "Let the launcher look after {engine}";
+    /// An installation that stays on a version (`Launcher.stayOn`).
+    pub const stays = "This installation stays on this version. Updates don't change it.";
+    pub const stays_gone = "This installation stays on this version, which isn't on this computer.";
+    pub const follow = pin.again;
+    pub const follow_version = pin.again ++ ", with version {version}";
+    pub const looking_for = "Looking for {engine} {version}...";
     pub const looking = "Looking for the latest {engine}...";
     pub const downloading = "Downloading {engine} {version}: {done} of {total}";
     pub const unpacking = "Checking and unpacking {engine} {version}...";
@@ -83,9 +89,23 @@ pub const update = struct {
     pub const available = "{engine} {version} is available";
     pub const left = "You went back to {engine} {current}. {version} is still available.";
     pub const external = "{engine} {version} is available. The launcher doesn't update the copy you chose.";
+    pub const stays = "{engine} {version} is available. This installation stays on {pinned}.";
     pub const install = "Update to {version}";
     pub const install_left = "Use {version} again";
     pub const page = "Release page";
+};
+
+/// Whether an installation follows updates or stays on a version (`src/screens/pin.zig`). Going back is
+/// something else: it changes the version of every installation that follows.
+pub const pin = struct {
+    pub const label = "{engine} version";
+    pub const explanation = "Following updates, the installation is played with the version in use. Staying on a version, it keeps that one, whatever comes out.";
+    pub const follow = "Follow updates";
+    pub const follow_now = "Follow updates (now {version})";
+    pub const again = "Follow updates again";
+    pub const own = "Your copy, version {version}";
+    pub const stay = "Stay on {version}";
+    pub const stay_gone = "Stay on {version} (not on this computer)";
 };
 
 /// The screen of the engine's versions, `src/screens/versions.zig`.
@@ -95,6 +115,10 @@ pub const versions = struct {
     pub const about = "The versions on this computer. Games are played with the one in use.";
     pub const none = "No version is on this computer yet.";
     pub const in_use = "In use";
+    /// The version in use when no installation follows it.
+    pub const followed = "For installations that follow updates";
+    pub const stays = "{installations}: stays on this version";
+    pub const others = "{installation} stays on {engine} {version}. Updating, going back and Use are for the installations that follow updates.";
     pub const external = "Your own copy: {file}";
     pub const too_old = "Too old for this launcher";
     pub const unusable = "Can't be started: {reason}";
@@ -110,6 +134,7 @@ pub const versions = struct {
     pub const removing = "Removing...";
     pub const confirm = "{engine} {version} is in use. Without it, {game} is played with version {next}.";
     pub const confirm_last = "{engine} {version} is in use. Without it, {game} can't be played until you get another version.";
+    pub const confirm_stays = "Without {engine} {version}, these installations can't be played until you get it back or have them follow updates: {installations}.";
     pub const remove_anyway = "Remove anyway";
     pub const keep = "Keep it";
 };
@@ -333,6 +358,38 @@ pub const about = struct {
     pub const release_page = "Release page";
 };
 
+/// The options an installation is started with: their screen, `src/screens/launch_options.zig`, and how the
+/// home screen recalls them.
+pub const launch_options = struct {
+    pub const title = "Launch options";
+    pub const about = "For {name}. The ones under \"" ++ every_start ++ "\" are saved. The others are forgotten once the game has started, or when the launcher closes.";
+    pub const no_game = "Choose the folder {game} is installed in first.";
+    /// The headings: how long the options under them last.
+    pub const every_start = "Every start";
+    pub const next_start = "Next start only";
+    pub const refused = "{option} can't be used like this: {reason}";
+    /// About the mods that the options name.
+    pub const missing_mods = "Not in the {folder} folder, so {engine} would skip: {names}.";
+    /// On the home screen, before the options.
+    pub const every_start_with = "Every start with: {options}";
+    pub const next_start_with = "Next start only, with: {options}";
+    pub const between = ", ";
+    pub const set = "{option}: {value}";
+    pub const off = "{option}: off";
+    pub const more = "...";
+};
+
+/// The screen of what the engine lists, `src/screens/listing.zig`.
+pub const listing = struct {
+    pub const title = "Checks";
+    pub const running = "Asking {engine}...";
+    pub const failed = "{engine} can't answer: {reason}.";
+    pub const partial = "{engine} stopped before the end, so this may not be all.";
+    pub const nothing = "{engine} answered nothing.";
+    pub const copy = "Copy";
+    pub const again = "Check again";
+};
+
 /// The screen of the installations, `src/screens/library.zig`.
 pub const library = struct {
     pub const title = "Installations";
@@ -405,6 +462,7 @@ pub const state_labels = struct {
     pub const not_found = "Not found";
     pub const not_writable = "Not writable";
     pub const no_engine = "No engine";
+    pub const no_version = no_engine;
 };
 
 /// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
@@ -419,6 +477,7 @@ pub const states = struct {
     pub const unreadable = "The folder of {game} can't be read: {reason}. Find where the game is now, or remove it from the list.";
     pub const not_writable = "{game} can't keep its settings and your progress in its folder: {reason}. Copy it to a folder of yours.";
     pub const no_engine = "Download {engine}, or choose a copy or an archive of it already on this computer, to play {game}.";
+    pub const no_version = "This installation stays on {engine} {version}, which isn't on this computer. Get it back, or follow updates again.";
     pub const engine_unstartable = "{file} can't be started: {reason}. Choose {engine} again.";
 };
 
@@ -430,6 +489,8 @@ pub const actions = struct {
     pub const locate = "Find it";
     pub const copy = "Copy elsewhere";
     pub const download_engine = "Download {engine}";
+    pub const get_version = "Get version {version} back";
+    pub const follow_updates = pin.again;
     pub const choose_engine = "Choose {engine}";
     pub const open_folder = "Open folder";
     pub const remove = "Remove from list";
@@ -473,6 +534,7 @@ pub const problems = struct {
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
     pub const download_failed = "{engine} can't be downloaded: {reason}. Try again, or choose a copy of {engine} already on this computer.";
     pub const no_release = "No release of {engine} is out yet. Choose a copy already on this computer.";
+    pub const release_gone = "{engine} {version} isn't among the releases any more. Follow updates again, or choose an archive of that version.";
     pub const release_too_old = "No release of {engine} recent enough is out yet: the latest is {version}, and this launcher needs {minimum} or later.";
     pub const release_unready = "{engine} {version} is out, but its files for this computer aren't there yet. Try again later.";
     pub const digest_wrong = "{file} doesn't match its checksum, and was deleted. Download it again.";
@@ -579,6 +641,7 @@ pub fn reason(err: anyerror) []const u8 {
         error.ReadOnlyFileSystem => "the disk is read-only",
         error.PathAlreadyExists => "something is there already",
         error.TookTooLong => "it takes too long",
+        error.StreamTooLong => "it writes too much",
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
         error.OtherDisk => "it is on another disk",

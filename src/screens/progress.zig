@@ -10,7 +10,10 @@ const widgets = @import("../ui/widgets.zig");
 pub fn drawDownload(engine: []const u8, getting: Launcher.Getting) void {
     if (getting.job.isCanceled()) return widgets.progress(0, strings.home.canceling);
     switch (getting.step orelse .looking) {
-        .looking => widgets.progress(0, gui.fill(strings.home.looking, .{ .engine = engine })),
+        .looking => widgets.progress(0, if (getting.version) |version|
+            gui.fill(strings.home.looking_for, .{ .engine = engine, .version = gui.print("{f}", .{version}) })
+        else
+            gui.fill(strings.home.looking, .{ .engine = engine })),
         .downloading => |version| {
             const progress = getting.progress orelse downloads.Progress{ .received = 0, .total = 0 };
             const total: f32 = @floatFromInt(@max(1, progress.total));
