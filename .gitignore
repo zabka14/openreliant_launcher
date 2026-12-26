@@ -3,6 +3,10 @@
 /.zig-cache/
 /zig-pkg/
 
+# The archives and the bytecode of scripts/package.py.
+/dist/
+__pycache__/
+
 # The game's files and what's made from them: never commit these. `scripts/check-files.sh`, run by
 # the pre-commit hook, refuses them too.
 /game/

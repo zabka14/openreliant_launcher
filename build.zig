@@ -25,6 +25,8 @@ pub fn build(b: *std.Build) void {
         .library_path = b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/lib" })),
     }) else b.dependency("sdl", .{ .target = target, .optimize = optimize });
     const sdl_library = sdl_dependency.artifact("SDL3");
+    // It gives the licences of all the code in SDL.
+    installNotice(b, sdl_dependency.path("LICENSE.txt"), "LICENSE-sdl.txt");
 
     // Dear ImGui draws the whole interface.
     const interface = interfaceLibrary(b, target, sdl_library);

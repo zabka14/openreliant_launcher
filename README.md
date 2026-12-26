@@ -34,3 +34,9 @@ program:
 
 [CONTRIBUTING.md](CONTRIBUTING.md) describes how to work on the launcher, and
 [docs/architecture.md](docs/architecture.md) how it is put together.
+[docs/releases.md](docs/releases.md) describes the builds and the releases.
+
+## Licence
+
+[Mozilla Public License 2.0](LICENSE), as OpenReliant. The libraries and fonts in the program keep their
+own licences, which each archive holds as `LICENSE-*.txt`.
