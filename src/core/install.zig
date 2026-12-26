@@ -38,6 +38,8 @@ pub const Event = union(enum) {
     making: []const u8,
     /// This folder, which the job had made, couldn't be removed.
     left: []const u8,
+    /// This folder, which the job had made, holds files of the game that couldn't be put back.
+    held: []const u8,
     /// The media whose part isn't in the game's folder, once the game is installed or completed.
     missing: contract.MediaSet,
     /// What the game's folder is like, once the game is installed.

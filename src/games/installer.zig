@@ -743,7 +743,7 @@ const Fixture = struct {
                 try testing.expectError(error.FileNotFound, Io.Dir.cwd().access(testing.io, path, .{}));
                 job.answer(.noted);
             },
-            .left => return error.TestLeftAFolder,
+            .left, .held => return error.TestLeftAFolder,
             // Its strings are the job's.
             .ended => |outcome| return .{ text.items, switch (outcome) {
                 .done => .done,

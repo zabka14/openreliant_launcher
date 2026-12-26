@@ -19,6 +19,7 @@ const Job = @import("job.zig").Job;
 const Installation = @import("library.zig").Installation;
 const mark = @import("mark.zig");
 const paths = @import("paths.zig");
+const stage = @import("stage.zig");
 const stand_in = @import("stand_in.zig");
 
 pub const What = union(enum) {
@@ -72,6 +73,8 @@ pub const Refusal = union(enum) {
     gone,
     /// It holds something else than what the launcher put there.
     other,
+    /// It holds files of the game that couldn't be put back in its folder, for this reason.
+    holds_game: anyerror,
     unreadable: anyerror,
 };
 
@@ -120,7 +123,13 @@ const Work = struct {
         if (!try job.ask(.ready)) return;
         switch (order.what) {
             .installation => |installation| try work.deleteGame(place, installation.folder),
-            .copy => |path| try work.deleteFolder(place.parent, place.name, path, null),
+            .copy => |path| {
+                if (try stage.isStage(job.io, place.parent, place.name)) stage.putBack(work.arena, job.io, path) catch |err| switch (err) {
+                    error.Canceled => return err,
+                    else => return job.send(.{ .refused = .{ .holds_game = err } }),
+                };
+                try work.deleteFolder(place.parent, place.name, path, null);
+            },
         }
         job.sendLast(.done);
     }

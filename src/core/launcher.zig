@@ -1823,6 +1823,7 @@ pub const Launcher = struct {
                 .gone => try launcher.forgetLeftover(cleaning.left.id),
                 // Its disk may be away: the next start tries again.
                 .unreadable => {},
+                .holds_game => try launcher.report(.{ .files_held = cleaning.left.folder }),
                 // It isn't only what the copy left any more, so it is the player's.
                 .not_made, .another, .root, .link, .keeps, .other => {
                     try launcher.forgetLeftover(cleaning.left.id);
@@ -2909,6 +2910,10 @@ pub const Launcher = struct {
                     };
                     try launcher.keep();
                     installing.job.answer(.noted);
+                },
+                .held => |folder| {
+                    installing.left = true;
+                    try launcher.report(.{ .files_held = folder });
                 },
                 .left => |folder| {
                     installing.left = true;
@@ -5374,6 +5379,29 @@ test "what a copy left when the launcher was stopped is deleted at the next star
     const left = try leftovers.all(launcher.settings, arena);
     try testing.expectEqual(1, left.len);
     try testing.expectEqualStrings(try fixture.path("away/three.partial"), left[0].folder);
+}
+
+test "a launcher that stopped while it changed a game's files puts the game's own back at the next start" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const dir = fixture.program.tmp.dir;
+    const arena = fixture.program.arena();
+    try fixture.pickBoth("game");
+    // One of two files was replaced, and one was new.
+    const stage = "game/launcher.partial/unfinished/";
+    for ([_][]const u8{ stage ++ "text", stage ++ "before" }) |name| try dir.createDirPath(testing.io, name);
+    for ([_][2][]const u8{
+        .{ "game/words", "new" },         .{ stage ++ "before/words", "old" }, .{ "game/more", "new" },
+        .{ stage ++ "text/last", "new" }, .{ "game/last", "old" },             .{ stage ++ "placing.txt", "replaces\tunfinished/text/words\twords\nadds\tunfinished/text/more\tmore\nreplaces\tunfinished/text/last\tlast\nend\n" },
+    }) |file| try dir.writeFile(testing.io, .{ .sub_path = file[0], .data = file[1] });
+    _ = try leftovers.note(fixture.launcher.settings, arena, try fixture.path("game/launcher.partial"));
+    try fixture.launcher.settings.save(testing.io);
+    try fixture.restart();
+    try fixture.launcher.begin();
+    try fixture.settle();
+    for ([_][]const u8{ "game/words", "game/last" }) |name| try testing.expectEqualStrings("old", try dir.readFileAlloc(testing.io, name, arena, .unlimited));
+    for ([_][]const u8{ "game/more", "game/launcher.partial" }) |name| try testing.expectError(error.FileNotFound, dir.access(testing.io, name, .{}));
+    try testing.expectEqual(0, (try leftovers.all(fixture.launcher.settings, arena)).len);
 }
 
 /// Makes the installation shown one whose folder the launcher made.

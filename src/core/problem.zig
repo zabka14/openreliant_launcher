@@ -40,6 +40,8 @@ pub const Problem = union(enum) {
     copy_failed: struct { path: []const u8, err: anyerror },
     /// The folder of a copy that stopped couldn't be removed.
     copy_left: []const u8,
+    /// This folder holds files of the game that couldn't be put back in the game's folder.
+    files_held: []const u8,
     /// The folder wasn't deleted, since it isn't one to delete.
     delete_refused: struct { folder: []const u8, why: Refusal },
     /// The folder wasn't deleted, or not whole when `touched`, because of this file or folder in it.
@@ -126,6 +128,7 @@ pub const Problem = union(enum) {
                 .free = try strings.size(arena, what.free),
             }),
             .copy_failed => |what| strings.fill(arena, texts.copy_failed, .{ .game = game.name, .path = what.path, .reason = strings.reason(what.err) }),
+            .files_held => |folder| strings.fill(arena, texts.files_held, .{ .game = game.name, .folder = folder }),
             .copy_left => |folder| strings.fill(arena, texts.copy_left, .{ .game = game.name, .folder = folder }),
             .delete_refused => |what| strings.fill(arena, texts.delete_refused, .{ .folder = what.folder, .reason = try refusal(arena, game, what.why) }),
             .delete_failed => |what| strings.fill(arena, if (what.touched) texts.delete_stopped else texts.delete_failed, .{ .folder = what.folder, .path = what.path, .reason = strings.reason(what.err) }),
@@ -208,6 +211,7 @@ pub const Problem = union(enum) {
             .game_settings_not_kept,
             .already_listed,
             .copy_left,
+            .files_held,
             .delete_refused,
             .delete_unkept,
             .not_opened,
@@ -243,7 +247,7 @@ pub const Problem = union(enum) {
             .keeps => |place| strings.fill(arena, texts.keeps, .{ .place = place }),
             .gone => texts.gone,
             .other => strings.fill(arena, texts.other, .{ .game = game.name }),
-            .unreadable => |err| strings.fill(arena, texts.unreadable, .{ .reason = strings.reason(err) }),
+            .unreadable, .holds_game => |err| strings.fill(arena, texts.unreadable, .{ .reason = strings.reason(err) }),
         };
     }
 
