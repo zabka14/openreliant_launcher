@@ -81,6 +81,7 @@ pub const App = struct {
             .duplicate_folder => try app.launcher.duplicate(path),
             .install_folder => try app.launcher.pickDestination(path),
             .disc => |index| try app.launcher.pickDisc(index, path),
+            .install_option => |index| try app.launcher.setOption(index, .{ .path = path }),
         }
     }
 
@@ -135,6 +136,7 @@ pub const App = struct {
             for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
         };
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
+        if (view.set_option) |change| try app.launcher.setOption(change.index, change.value);
         if (view.install) try app.launcher.install();
         if (view.add_from_destination) try app.launcher.addFromDestination();
         if (view.cancel_copy) app.launcher.cancelCopy();

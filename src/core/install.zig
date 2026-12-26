@@ -61,9 +61,9 @@ pub const Failure = struct {
     said: ?[]const u8 = null,
 
     pub const Why = union(enum) {
-        /// The file or folder given for a medium: isn't there any more, isn't a disc image, or is of
-        /// another disc.
+        /// The file or folder given isn't there any more: a medium, or the translation.
         gone: []const u8,
+        /// The one given for a medium isn't a disc image, or is of another disc.
         not_image: []const u8,
         other_disc: []const u8,
         /// Both files are the medium at this place in the game's `media`.
@@ -71,6 +71,11 @@ pub const Failure = struct {
         /// The medium at this place is needed.
         needs: usize,
         unknown_release,
+        /// The file at this path isn't a translation, or this one is damaged.
+        not_translation: []const u8,
+        translation_damaged: []const u8,
+        translation_lacks: struct { path: []const u8, file: []const u8 },
+        translation_unreadable: struct { path: []const u8, err: anyerror },
         damaged: Damaged,
         lacks: struct { medium: ?usize, file: []const u8 },
         /// The game's folder can't be written.
@@ -195,6 +200,8 @@ fn heading(arena: Allocator, command: Command, started: Io.Timestamp) Allocator.
         .medium = command.game.media[source.medium].name,
         .path = source.path,
     }));
+    if (command.order.request.sources.len > 0 and command.order.request.release == null) try text.appendSlice(arena, texts.unknown_release);
+    if (command.order.request.translation) |path| try text.appendSlice(arena, try strings.fill(arena, texts.translation, .{ .path = path }));
     try text.append(arena, '\n');
     return text.items;
 }
@@ -220,7 +227,7 @@ test "the log is kept in a file, with what was installed and how it ended" {
     stand_in.script = .{ .acts = &.{ .{ .say = "  one" }, .{ .say = "  two" } } };
     try job.start(run, .{Command{
         .game = &stand_in.game,
-        .order = .{ .request = .{ .sources = &.{.{ .medium = 0, .path = "/discs/one" }}, .release = &stand_in.releases[1] }, .engine = "engine", .folder = folder },
+        .order = .{ .request = .{ .sources = &.{.{ .medium = 0, .path = "/discs/one" }}, .release = null, .translation = "/texts/es" }, .engine = "engine", .folder = folder },
         .engine = "Stand-in Engine 1.1.0",
         .logs = folder,
     }});
@@ -231,6 +238,8 @@ test "the log is kept in a file, with what was installed and how it ended" {
     } else return error.TestExpectedLog;
     try testing.expect(std.mem.find(u8, text, "Stand-in Engine 1.1.0\n") != null);
     try testing.expect(std.mem.find(u8, text, "Disc 1:  /discs/one\n") != null);
+    try testing.expect(std.mem.find(u8, text, "Release: unknown\n") != null);
+    try testing.expect(std.mem.find(u8, text, "/texts/es\n") != null);
     try testing.expect(std.mem.find(u8, text, "\n  one\n  two\n") != null);
     try testing.expect(std.mem.endsWith(u8, text, strings.install_log.done));
 }

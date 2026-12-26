@@ -151,6 +151,10 @@ pub const Problem = union(enum) {
             .other_disc => |path| strings.fill(arena, texts.other_disc, .{ .path = path, .game = game.name }),
             .twice => |medium| strings.fill(arena, texts.twice, .{ .medium = game.media[medium].name }),
             .needs => |medium| strings.fill(arena, texts.needs, .{ .medium = game.media[medium].name, .game = game.name }),
+            .not_translation => |path| strings.fill(arena, texts.not_translation, .{ .path = path, .engine = game.engine.name }),
+            .translation_lacks => |what| strings.fill(arena, texts.translation_lacks, .{ .path = what.path, .file = what.file }),
+            .translation_damaged => |path| strings.fill(arena, texts.translation_damaged, .{ .path = path }),
+            .translation_unreadable => |what| strings.fill(arena, texts.translation_unreadable, .{ .path = what.path, .reason = strings.reason(what.err) }),
             .unknown_release => strings.fill(arena, texts.unknown_release, .{ .engine = game.engine.name }),
             .damaged => |what| {
                 const medium = if (what.medium) |index| game.media[index].name else texts.a_disc;

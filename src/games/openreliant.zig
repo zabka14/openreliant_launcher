@@ -15,6 +15,7 @@ pub const engine: engines.Engine = .{
     .minimum = std.SemanticVersion.parse("1.1.0-rc.3") catch unreachable,
     .log = "openreliant.log",
     .report = "https://github.com/OpenReliant/openreliant/issues/new/choose",
+    .issues = "https://github.com/OpenReliant/openreliant/issues",
 };
 
 /// How OpenReliant keeps the mods of a game it plays.

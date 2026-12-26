@@ -37,6 +37,8 @@ the network through the `std.Io` it is given.
   game's file has it under. The settings screen draws it as it is. For StarLancer the list is in
   `src/games/starlancer_settings.zig`, to be read again at each release of OpenReliant.
 - **A file** of any kind is also a line in `src/tests.zig`.
+- **An option of an install** is a line in the list the game's description gives, with what it asks for
+  (`Option.What` in `src/core/options.zig`). The options' screen draws it as it is.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
 - **Something that can go wrong** is a field in `Problem` (`src/core/problem.zig`), with its text in
@@ -71,6 +73,7 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
+| `src/core/options.zig` | The options of an install, as data, and what the player set them to |
 | `src/core/destination.zig` | The folder to install a game in: what is there, whether it can be written to, the room on its disk |
 | `src/core/install.zig` | An install as a job: what a game's description tells of it, and its log |
 | `src/core/flow.zig` | The course of an install, made from those events alone |
@@ -415,9 +418,9 @@ out when another change makes the settings a look, and the launcher keeps it. Th
 
 A `Field` (`src/core/field.zig`) has an id, a group, a label, an explanation, and a kind: a switch, a
 choice, a range, a text or a path. `Form` (`src/ui/form.zig`) draws any list of fields and tells what
-the player did. It marks a field that can be put back, and gives it a button. A slider or a text counts as
-one change, once the player lets go of it. The form knows nothing of a file or a game, so that other
-options can use it.
+the player did. It marks a field that can be put back, and gives it a button. A path takes a file, a
+folder or either, and can be cleared. A slider or a text counts as one change, once the player lets go
+of it. The form knows nothing of a file or a game, so that the options of an install use it too.
 
 ## The mods
 
@@ -549,8 +552,8 @@ holds the image, and shows its path. When the image isn't there, the field says 
 - An installed game is offered as one to add to the list.
 
 `Discs.request` gives what an install needs: the path of each medium, and the release. It is null
-while a medium is missing or being read, or when the release isn't known. A release on one disc
-needs no second.
+while a medium is missing or being read, or when the release isn't known and the player didn't accept
+that. A release on one disc needs no second, and a medium the player leaves out isn't in it.
 
 **Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
 that was cut short is recognised, since the tool reads only the disc's folders.
@@ -594,12 +597,38 @@ it does, and returns how it ended.
 `Flow` (`src/core/flow.zig`) takes these in and holds what a screen shows. It does no work of its own, so
 its tests play lists of events.
 
-A new thing to install with, such as a translation, is a field of `Request`, a step of the game's
-`install`, and a reason in `Failure.Why` where it can be refused.
+A new thing to install with is a field of `Request`, a step of the game's `install`, and a reason in
+`Failure.Why` where it can be refused. The translation is one.
+
+### The options of an install
+
+A game's description lists its options (`Game.options`), each a `Field` with what it asks for. None asks
+for anything at its default. They are behind "Advanced options", under the folder to install in, where
+the ones that are on are named. `Discs` holds what they are set to, since they change what an install
+needs, and forgets them once an install has succeeded. The settings don't keep them.
+
+| `Option.What` | What it does |
+|---|---|
+| `without` | Leaves a medium out. Its field goes away, and what it held isn't used |
+| `unknown_release` | Accepts a medium whose release the launcher doesn't know: `Request.release` is then null |
+| `folders` | Adds a button to each field that chooses a folder. A folder dropped on a field works without it |
+| `translation` | `Request.translation`: the folder that holds a translation's files, or the program that installs it |
+
+`Discs.needs` says which fields to show. A release on one disc needs no other, so the second field goes
+away once the first is recognised.
+
+For a release the launcher doesn't know, the field shows the size it found, with a link that opens the
+list of issues of the engine (`Engine.issues`).
+
+OpenReliant reads the program of a translation and never runs it, and the launcher only passes its path
+on. OpenReliant adds the translation last, so the launcher looks at a translation's folder before the
+install starts: one that lacks a file is refused then. A program that OpenReliant can't read is refused
+only at the end, after the discs were copied.
 
 ### OpenReliant's installer
 
-`src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes:
+`src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes.
+It adds `--force` for an unknown release, and `--translation <path>` for a translation.
 
 - It writes a line for each file, once the file is whole. The line that announces disc 2's archive comes
   only when that archive is copied, so the line `CD1.HOG` starts that step.
