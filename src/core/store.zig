@@ -22,6 +22,9 @@ const stand_in_archive = @import("stand_in_archive.zig");
 /// Far more than an engine takes on the disk.
 const limits: archives.Limits = .{ .bytes = 1024 * 1024 * 1024 };
 
+/// Held for the short moments when two jobs that use the store would be in each other's way.
+var lock: Io.Mutex = .init;
+
 pub const Store = struct {
     /// The folder of the engines.
     engines: []const u8,
@@ -166,6 +169,8 @@ fn onlyFolder(arena: Allocator, io: Io, dir: Io.Dir) !?[]const u8 {
 /// Moves the folder `from` to `place`. One that is there goes to `aside`, and comes back when `from`
 /// can't take its place.
 fn replace(io: Io, from: []const u8, place: []const u8, aside: []const u8) !void {
+    try lock.lock(io);
+    defer lock.unlock(io);
     const had = if (disk.move(io, place, aside)) |_| true else |err| switch (err) {
         error.FileNotFound => false,
         else => return err,
@@ -178,8 +183,8 @@ fn replace(io: Io, from: []const u8, place: []const u8, aside: []const u8) !void
     };
 }
 
-/// A folder for work that isn't finished, in the store's folder of downloads. What the launcher left
-/// there when it was stopped is deleted by `clear`.
+/// A folder for work that isn't finished, in the store's folder of downloads. Several can be there at
+/// once. What a launcher left there when it was stopped is deleted by `clear`.
 pub const Workspace = struct {
     path: []const u8,
     dir: Io.Dir,
@@ -188,10 +193,26 @@ pub const Workspace = struct {
     /// The start of the names of these folders. The folder of downloads may hold others.
     const prefix = "engine-";
 
+    /// What follows in the names of the ones this run of the launcher makes: a random number, made
+    /// with the first of them.
+    var run: std.atomic.Value(u32) = .init(0);
+
+    fn runNumber(io: Io) u32 {
+        var made: [4]u8 = undefined;
+        io.random(&made);
+        // Zero stands for none yet.
+        const number = @max(1, std.mem.readInt(u32, &made, .little));
+        return run.cmpxchgStrong(0, number, .monotonic, .monotonic) orelse number;
+    }
+
     pub fn open(arena: Allocator, io: Io, store: Store) !Workspace {
         var random: [8]u8 = undefined;
         io.random(&random);
-        const path = try std.fs.path.join(arena, &.{ store.downloads, try std.fmt.allocPrint(arena, "{s}{x}", .{ prefix, &random }) });
+        const name = try std.fmt.allocPrint(arena, "{s}{x:0>8}-{x}", .{ prefix, runNumber(io), &random });
+        const path = try std.fs.path.join(arena, &.{ store.downloads, name });
+        // Another job may be deleting the folder of downloads, which it left empty.
+        try lock.lock(io);
+        defer lock.unlock(io);
         return .{ .path = path, .dir = try Io.Dir.cwd().createDirPathOpen(io, path, .{}), .parent = store.downloads };
     }
 
@@ -203,22 +224,26 @@ pub const Workspace = struct {
         // What stays, such as a file an antivirus holds, goes with the next `clear`.
         Io.Dir.cwd().deleteTree(io, work.path) catch {};
         // The folder of downloads too, when nothing else is in it.
+        lock.lockUncancelable(io);
+        defer lock.unlock(io);
         Io.Dir.cwd().deleteDir(io, work.parent) catch {};
     }
 
-    /// Deletes the folders left by work that was stopped. Nothing may use the store meanwhile.
+    /// Deletes the folders left by an earlier launcher, and leaves alone those of work that goes on.
     pub fn clear(io: Io, store: Store) Io.Cancelable!void {
         var downloads = Io.Dir.cwd().openDir(io, store.downloads, .{ .iterate = true }) catch |err| return switch (err) {
             error.Canceled => |canceled| canceled,
             else => {},
         };
         defer downloads.close(io);
+        var buffer: [prefix.len + 8]u8 = undefined;
+        const own = std.fmt.bufPrint(&buffer, "{s}{x:0>8}", .{ prefix, runNumber(io) }) catch unreachable;
         var entries = downloads.iterate();
         while (entries.next(io) catch |err| return switch (err) {
             error.Canceled => |canceled| canceled,
             else => {},
         }) |entry| {
-            if (!std.mem.startsWith(u8, entry.name, prefix)) continue;
+            if (!std.mem.startsWith(u8, entry.name, prefix) or std.mem.startsWith(u8, entry.name, own)) continue;
             downloads.deleteTree(io, entry.name) catch |err| switch (err) {
                 error.Canceled => |canceled| return canceled,
                 else => {},
@@ -397,7 +422,11 @@ test "what stopped work left is deleted, and nothing else" {
     var fixture: Fixture = try .create();
     defer fixture.destroy();
     for ([_][]const u8{ "data/downloads/engine-01/unpacked", "data/downloads/mod-01" }) |path| try fixture.tmp.dir.createDirPath(testing.io, path);
+    const arena = fixture.memory.allocator();
+    var working: Workspace = try .open(arena, testing.io, fixture.store);
+    defer working.delete(testing.io);
     try Workspace.clear(testing.io, fixture.store);
+    try Io.Dir.cwd().access(testing.io, working.path, .{});
     try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "data/downloads/engine-01", .{}));
     try fixture.tmp.dir.access(testing.io, "data/downloads/mod-01", .{});
 }

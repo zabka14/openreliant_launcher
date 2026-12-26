@@ -72,6 +72,7 @@ player can change. `src/games/` answers for each game.
 | `src/core/preferences.zig` | What the player chose for the launcher itself |
 | `src/core/store.zig` | The engines the launcher keeps: adding one from its archive, wherever the archive comes from, and removing one |
 | `src/core/archive.zig` | Unpacking a `.zip` or a `.tar.gz` |
+| `src/core/tar.zig` | Reading the entries of a tar |
 | `src/core/fetch.zig` | Fetching a file over HTTPS |
 | `src/core/held.zig` | Files that a running program holds, which tell that it still runs |
 | `src/core/crash.zig` | What is kept when the game stops with an error |
@@ -111,8 +112,8 @@ two installations the same name: the folder tells them apart.
 ## Downloading the engine
 
 When it opens without an engine, and the player lets it go on the network, the launcher downloads the
-latest release for its system and architecture. The player can go on meanwhile, cancel it, or pick a
-program that is already on the machine, which stops the download. Without a network the launcher says
+latest release for its system and architecture. The player can go on meanwhile, cancel it, or pick an
+engine that is already on the machine, which stops the download. Without a network the launcher says
 so, and that choice stays.
 
 An engine's description names its repository on GitHub, and the launcher takes no file from
@@ -133,6 +134,21 @@ unchecked.
 The digests come from the same place as the archive. They tell a damaged download, and not a
 repository that someone else took over: the releases aren't signed.
 
+### An archive the player has
+
+The dialog that picks the engine takes its program or an archive of a release. `Launcher.pickEngine`
+tells them apart: a file is an archive when its first bytes say so, or when its name ends with `.zip`,
+`.tar.gz` or `.tgz`, so that a damaged archive is called damaged. The player can rename the archive,
+since the version and the target are read from the name of the folder in it. Its engine is then
+`managed`, like one that was downloaded, and the player can delete the archive.
+
+A download goes on while an archive is checked, and stops only once the engine is added: an archive
+that is refused costs nothing. A download that was cancelled holds back neither the archive nor Play,
+even when it takes long to end.
+
+An archive that the player picked isn't compared with the release's checksums. What the launcher
+checks is that it is whole and that its program answers as the engine.
+
 ### The store
 
 `store.add` takes the archive from an open file, so a download and a file of the player's go the same
@@ -142,15 +158,23 @@ a version the launcher drives, asks the program for its version, and only then m
 is there already is replaced. The folder keeps all that the archive holds, such as the engine's tools
 beside its program.
 
-Only one job may use the store at a time. A launcher that is stopped during a download leaves a
-folder in `downloads/`, which the next download deletes.
+Several jobs can use the store at once: each works in a folder of its own in `downloads/`, and only
+moving an engine to its place waits for the others. A launcher that is stopped meanwhile leaves its
+folders there, and the next download of another launcher deletes them. Their names have a number for
+each run of the launcher, which tells them from the ones in use.
 
 ### Unpacking
 
 An archive isn't trusted. It is refused as a whole when one of its entries has a path that leaves the
 folder, a name that Windows takes for something else (a drive, a device, a name that ends with a dot
 or a space), or is a link. It is refused too when it holds more than the caller allows, or when a
-checksum in it is wrong. The programs can be run once unpacked, which matters on macOS and Linux.
+checksum in it is wrong. A zip with records of 64 bits, for more than 65534 entries or 4 GB, counts as
+too large. The programs can be run once unpacked, which matters on macOS and Linux.
+
+The standard library of Zig 0.17.1 crashes the program on numbers that no real archive has: the
+largest sizes in a tar, places past the highest signed number in a zip, and headers of a zip whose
+lengths go over 65535 together. `src/core/tar.zig` reads the tar in its place, and
+`src/core/archive.zig` checks the zip's numbers before the library uses them.
 
 **Unverified:** that macOS doesn't put the program in quarantine. It does so for what a browser
 downloads, and the launcher doesn't ask for it.
@@ -165,7 +189,8 @@ machine.
 
 Two limits come from Zig's standard library. On Windows a search for a server's address can't be
 stopped, so a cancelled download ends once the system has given up on it, and so does the launcher if
-it is closed meanwhile. The proxy that a system sets up isn't used.
+it is closed meanwhile. The player can pick an engine and play before that. The proxy that a system
+sets up isn't used.
 
 ## Updating the engine
 
@@ -335,7 +360,8 @@ says what the file is, in a job of its own (`src/core/game.zig`):
 `src/games/starlancer.zig` knows a disc by the files on it and the release by the size of one of them,
 as OpenReliant's installer does. `src/games/disc.zig` gets the files from `sltool cd ls`, the tool in
 OpenReliant's archive, which knows an image by what it holds: neither the name nor the extension of the
-file counts. Without an engine an image can't be read. It waits, and is read once there is one.
+file counts. Without an engine an image can't be read. It waits, and is read once there is one. It
+waits as well while an archive of the engine is added, since that may replace the tool.
 
 A folder that holds a disc's files is recognised as well, by the launcher itself.
 

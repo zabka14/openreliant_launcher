@@ -40,6 +40,39 @@ fn tarGz(arena: Allocator, entries: []const Entry) ![]u8 {
     return compress(arena, .gzip, tarred.written());
 }
 
+/// A header of a tar as its bytes say it, for what no writer would write.
+pub const TarHeader = struct {
+    name: []const u8 = "",
+    kind: u8 = '0',
+    /// The field of the size: digits in base 8, or 0x80 and a binary number.
+    size: [12]u8 = @splat('0'),
+    data: []const u8 = "",
+};
+
+/// A `.tar.gz` of these headers, each followed by its data.
+pub fn tarOf(arena: Allocator, headers: []const TarHeader) ![]u8 {
+    const block_size = 512;
+    var tarred: std.ArrayList(u8) = .empty;
+    for (headers) |header| {
+        var block: [block_size]u8 = @splat(0);
+        @memcpy(block[0..header.name.len], header.name);
+        @memcpy(block[100..107], "0000644");
+        @memcpy(block[124..136], &header.size);
+        // The checksum counts its own field as spaces.
+        @memset(block[148..156], ' ');
+        block[156] = header.kind;
+        @memcpy(block[257..263], "ustar\x00");
+        var sum: u32 = 0;
+        for (block) |byte| sum += byte;
+        _ = try std.fmt.bufPrint(block[148..154], "{o:0>6}", .{sum});
+        try tarred.appendSlice(arena, &block);
+        try tarred.appendSlice(arena, header.data);
+        try tarred.appendNTimes(arena, 0, std.mem.alignForward(usize, tarred.items.len, block_size) - tarred.items.len);
+    }
+    try tarred.appendNTimes(arena, 0, 2 * block_size);
+    return compress(arena, .gzip, tarred.items);
+}
+
 fn zip(arena: Allocator, entries: []const Entry) ![]u8 {
     const local_header_size = 30;
     var out: std.Io.Writer.Allocating = .init(arena);
@@ -103,16 +136,21 @@ pub const EngineArchive = struct {
     kind: ?archive.Kind = null,
     /// What the program answers when asked for its version, when it isn't the archive's version.
     answer: ?[]const u8 = null,
+    /// Whether the program stays when it is asked, until it is stopped.
+    holds: bool = false,
 };
 
 pub fn makeEngine(arena: Allocator, engine: EngineArchive) ![]u8 {
     const program = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, @import("stand_in_program").path, arena, .unlimited);
     const top = try std.fmt.allocPrint(arena, "engine-v{s}-{f}/", .{ engine.version, engine.target });
     const answer = engine.answer orelse try std.fmt.allocPrint(arena, "engine {s}\n", .{engine.version});
-    return make(arena, engine.kind orelse if (engine.target.os == .windows) .zip else .tar_gz, &.{
+    const entries = [_]Entry{
         .{ .name = top },
         .{ .name = try std.mem.concat(arena, u8, &.{ top, try engine.target.programFile(arena, "engine") }), .data = program, .executable = true },
         .{ .name = try std.mem.concat(arena, u8, &.{ top, "version.stdout.txt" }), .data = answer },
         .{ .name = try std.mem.concat(arena, u8, &.{ top, "tool.txt" }), .data = "tool" },
-    });
+        .{ .name = try std.mem.concat(arena, u8, &.{ top, "hold" }) },
+    };
+    const kind: archive.Kind = engine.kind orelse if (engine.target.os == .windows) .zip else .tar_gz;
+    return make(arena, kind, if (engine.holds) &entries else entries[0 .. entries.len - 1]);
 }

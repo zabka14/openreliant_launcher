@@ -24,6 +24,9 @@ pub const Network = struct {
         fails: fetch.Error,
         /// Gives these first bytes, then nothing until it is cancelled.
         stays: []const u8,
+        /// Doesn't end until this is set, even when it is cancelled, as a search for a server's
+        /// address on Windows.
+        deaf: *Io.Event,
     };
 
     pub fn init() Network {
@@ -54,6 +57,12 @@ pub const Network = struct {
         const bytes = switch (answer) {
             .bytes, .stays => |bytes| bytes,
             .fails => |err| return err,
+            .deaf => |end| {
+                self.waiting.set(testing.io);
+                end.waitUncancelable(testing.io);
+                try testing.io.checkCancel();
+                return error.NoNetwork;
+            },
         };
         if (bytes.len > request.limit) return error.TooLarge;
         try out.writeAll(bytes);

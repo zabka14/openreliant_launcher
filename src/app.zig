@@ -54,7 +54,7 @@ pub const App = struct {
     fn picked(app: *App, path: []const u8) Allocator.Error!void {
         switch (app.picking) {
             .game_folder => try app.launcher.pickFolder(path),
-            .engine_program => try app.launcher.pickEngine(path),
+            .engine_file => try app.launcher.pickEngine(path),
             .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
@@ -85,6 +85,7 @@ pub const App = struct {
         if (view.go_back) try app.launcher.goBack();
         if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();
+        if (view.cancel_import) app.launcher.cancelImport();
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.drop_disc) |first| if (dropped) |drop| {
             const count = app.launcher.discs.game.media.len;

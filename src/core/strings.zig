@@ -47,6 +47,7 @@ pub const common = struct {
 pub const home = struct {
     pub const no_game = "Choose the folder {game} is installed in.";
     pub const checking = "Checking...";
+    pub const importing = "Checking and unpacking {file}...";
     pub const playing = "{game} is running.";
     pub const folder = "Game folder";
     pub const installation = "Installation";
@@ -161,7 +162,7 @@ pub const states = struct {
     pub const moved = "{game} is in {folder} now. Find it there, or remove it from the list.";
     pub const unreadable = "The folder of {game} can't be read: {reason}. Find where the game is now, or remove it from the list.";
     pub const not_writable = "{game} can't keep its settings and your progress in its folder: {reason}. Copy it to a folder of yours.";
-    pub const no_engine = "Download {engine}, or choose a copy already on this computer, to play {game}.";
+    pub const no_engine = "Download {engine}, or choose a copy or an archive of it already on this computer, to play {game}.";
     pub const engine_unstartable = "{file} can't be started: {reason}. Choose {engine} again.";
 };
 
@@ -178,7 +179,7 @@ pub const actions = struct {
 
 /// The filters of the system's file dialog.
 pub const files = struct {
-    pub const programs = "Programs";
+    pub const programs = "Programs and archives";
     pub const all = "All files";
 };
 
@@ -188,7 +189,7 @@ pub const problems = struct {
     pub const no_folder = "{folder} isn't there. Choose the folder {game} is installed in.";
     pub const disc_files = "{folder} holds the files of {medium}, not the installed {game}. Choose the folder the game is installed in.";
     pub const folder_unreadable = "{folder} can't be read: {reason}.";
-    pub const not_engine = "{file} isn't {engine}. Choose the {program} program of one of its releases.";
+    pub const not_engine = "{file} isn't {engine}. Choose the archive of one of its releases, or the {program} program in it.";
     pub const engine_too_old = "{engine} {version} is too old for this launcher. Get version {minimum} or later.";
     pub const engine_unstartable = "{file} can't be started: {reason}.";
     pub const game_unstartable = "{game} didn't start, because {file} can't be run: {reason}. Choose {engine} again.";
@@ -211,6 +212,7 @@ pub const problems = struct {
     pub const digest_wrong = "{file} doesn't match its checksum, and was deleted. Download it again.";
     pub const version_not_removed = "{engine} {version} can't be removed: {reason}. Try again.";
     pub const version_elsewhere = "{file} isn't in the launcher's folder. It was taken off the list, and its files were left alone.";
+    pub const import_failed = "{file} can't be added: {reason}.";
     pub const archive_not_engine = "{file} isn't an archive of {engine}.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
