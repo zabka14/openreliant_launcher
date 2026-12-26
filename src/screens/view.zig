@@ -27,6 +27,10 @@ pub const View = struct {
     drop_disc: ?usize = null,
     /// Set to add the installed game that was given for this medium.
     add_from_disc: ?usize = null,
+    /// Set to the id of another installation, to show that one.
+    select: ?[]const u8 = null,
+    /// Set to give the installation shown another name.
+    rename: ?[]const u8 = null,
     /// Set to take the installation shown off the list.
     remove: bool = false,
     /// Set to stop the copy that runs.

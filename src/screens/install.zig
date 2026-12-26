@@ -28,7 +28,7 @@ pub const Install = struct {
         {
             page.open(.content);
             defer page.close();
-            for (0..launcher.game.media.len) |index| drawField(view, index);
+            for (0..launcher.discs.game.media.len) |index| drawField(view, index);
         }
         {
             page.open(.buttons);
@@ -44,7 +44,7 @@ pub const Install = struct {
         const path = discs.pathOf(index);
         const area: widgets.Area = .begin();
         if (widgets.choice(.{
-            .label = launcher.game.media[index].name,
+            .label = launcher.discs.game.media[index].name,
             .value = discs.words(gui.frameArena(), index) catch @panic("out of memory"),
             .wrong = discs.isWrong(index),
             .none = strings.install.none,
@@ -53,12 +53,12 @@ pub const Install = struct {
         })) view.pick = .{
             .what = .{ .disc = index },
             .kind = .file,
-            .filters = filters(launcher.game.images),
+            .filters = filters(launcher.discs.game.images),
             .start = folderFor(view, index),
         };
         switch (discs.status(index)) {
             .found => |found| if (found == .installed) {
-                if (widgets.button(strings.install.add_installed, .{ .enabled = launcher.canPick(), .id = index })) {
+                if (widgets.button(strings.library.add_folder, .{ .enabled = launcher.canPick(), .id = index })) {
                     view.add_from_disc = index;
                     view.go = .home;
                 }
@@ -82,7 +82,7 @@ pub const Install = struct {
     fn folderFor(view: *const View, index: usize) ?[]const u8 {
         const discs = &view.launcher.discs;
         if (discs.pathOf(index)) |path| return std.fs.path.dirname(path);
-        for (0..view.launcher.game.media.len) |other| {
+        for (0..view.launcher.discs.game.media.len) |other| {
             if (discs.pathOf(other)) |path| return std.fs.path.dirname(path);
         }
         return null;

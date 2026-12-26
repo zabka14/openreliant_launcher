@@ -183,7 +183,9 @@ const Fixture = struct {
         errdefer memory.deinit();
         var tmp = testing.tmpDir(.{ .iterate = true });
         errdefer tmp.cleanup();
-        const folder: DataFolder = .{ .path = try std.fs.path.join(memory.allocator(), &.{ ".zig-cache", "tmp", &tmp.sub_path, "data" }) };
+        // A full path, as the program gives: an engine is started from its own folder.
+        const root = try tmp.dir.realPathFileAlloc(testing.io, ".", memory.allocator());
+        const folder: DataFolder = .{ .path = try std.fs.path.join(memory.allocator(), &.{ root, "data" }) };
         const store: Store = try .in(folder, memory.allocator());
         return .{ .memory = memory, .tmp = tmp, .store = store };
     }
