@@ -27,6 +27,8 @@ pub const Event = union(enum) {
     line: []const u8,
     /// The install needs the medium at this place in the game's `media`, and waits for an `Answer`.
     medium: usize,
+    /// All that the medium at this place in the game's `media` holds is in the folder.
+    whole: usize,
     warning: Warning,
     /// The file that keeps the log.
     log: []const u8,
@@ -137,6 +139,10 @@ pub const Run = struct {
         const own = try std.fmt.allocPrint(run_.job.arena(), "{s}\n", .{text});
         try run_.write(own);
         try run_.job.send(.{ .line = own[0..text.len] });
+    }
+
+    pub fn whole(run_: *Run, medium_: usize) Io.Cancelable!void {
+        try run_.job.send(.{ .whole = medium_ });
     }
 
     pub fn warn(run_: *Run, warning: Warning) Io.Cancelable!void {

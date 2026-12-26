@@ -163,11 +163,14 @@ pub const install = struct {
     pub const none = "None yet";
     pub const start = "Install";
     pub const getting = "You can install as soon as the download is over.";
+    pub const resuming = "Reading the discs again to resume the install...";
+    pub const discs_needed = "To resume the install, choose any disc that is missing and start it again.";
 
     pub const destination = "Install in";
     pub const unfinished = "An install of {game} here didn't finish. It starts again, over what is there.";
     pub const filled = "This folder holds other files, and {game} would go among them. An empty folder is better.";
     pub const holds_game = "This folder holds {game} already. Add it as an installed game, or choose another folder.";
+    pub const reserved = "The launcher keeps its own files here, and may replace or delete them. Choose another folder.";
     pub const unwritable = "This folder can't be written to: {reason}. Choose another one.";
     pub const no_room = "The disk doesn't have enough room: {game} needs {needed}, and {free} is free. Choose a folder on another disk.";
 
@@ -215,7 +218,7 @@ pub const installing = struct {
     pub const done = "{game} is installed in {folder}.";
     pub const without = "{medium} isn't installed. The game works without it, but lacks what is on it.";
     pub const said = "{engine} said: {text}";
-    pub const canceled = "The install was stopped, so {game} can't be played yet.";
+    pub const canceled = "The install was stopped, so {game} can't be played yet. You can resume it now or later.";
     pub const runs = "In progress";
     pub const waits = "Waiting for the disc";
     pub const over = "Done";
@@ -223,6 +226,7 @@ pub const installing = struct {
     pub const stopped = "Stopped here";
     pub const file = "{step}: {file}";
     pub const progress = "{step}: {done} of {total}";
+    pub const cancel = "Cancel install";
     pub const again = "Try again";
     pub const show_log = "Show log";
     pub const show_steps = "Show steps";
@@ -231,7 +235,7 @@ pub const installing = struct {
 /// The question before the launcher closes, in `src/screens/confirm.zig`.
 pub const closing = struct {
     pub const title = "Close the launcher?";
-    pub const install = "{game} is being installed. Closing stops the install, and the game can't be played until it is installed again.";
+    pub const install = "{game} is being installed. Closing stops the install, which you can resume later.";
     pub const copy = "{game} is being copied. Closing stops the copy, and removes what was copied.";
     pub const delete = "The files of {game} are being deleted. Closing stops that halfway: the files already deleted are gone, and the game can't be played.";
     pub const archive = "{engine} is being added. Closing stops that, and the archive has to be chosen again.";
@@ -447,7 +451,9 @@ pub const state_labels = struct {
 /// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
 pub const states = struct {
     pub const ready = "Ready to play.";
-    pub const incomplete = "{game} can't be played: its install, or its deletion, didn't finish.";
+    pub const incomplete = "{game} can't be played: its install, or its deletion, didn't finish. Resume the install, or delete what is there.";
+    /// In a folder that the launcher didn't make.
+    pub const incomplete_there = "{game} can't be played: its install didn't finish. Resume the install, or remove it from the list. The folder was there before, so the launcher doesn't delete it.";
     pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
     pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
     pub const disc_files = "The folder holds the files of a disc now, not {game}. Find where the game is now, or remove it from the list.";
@@ -462,6 +468,7 @@ pub const states = struct {
 /// What the player can do with an installation, on buttons.
 pub const actions = struct {
     pub const change_settings = "Settings";
+    pub const resume_install = "Resume install";
     pub const change_mods = "Mods";
     pub const locate = "Find it";
     pub const copy = "Copy elsewhere";
@@ -513,9 +520,11 @@ pub const problems = struct {
     pub const release_unready = "{engine} {version} is out, but its files for this computer aren't there yet. Try again later.";
     pub const digest_wrong = "{file} doesn't match its checksum, and was deleted. Download it again.";
     pub const version_not_removed = "{engine} {version} can't be removed: {reason}. Try again.";
+    pub const version_holds = "{engine} {version} wasn't removed: its folder holds {path}, which isn't part of it. Move that to another folder first.";
     pub const version_elsewhere = "{file} isn't in the launcher's folder. It was taken off the list, and its files were left alone.";
     pub const import_failed = "{file} can't be added: {reason}.";
     pub const archive_not_engine = "{file} isn't an archive of {engine}.";
+    pub const archive_holds = "{engine} wasn't added: the folder of this version holds {path}, which isn't part of it. Move that to another folder, and add {engine} again.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
 };
@@ -605,6 +614,7 @@ pub fn reason(err: anyerror) []const u8 {
         error.PathAlreadyExists => "something is there already",
         error.TookTooLong => "it takes too long",
         error.StreamTooLong => "it writes too much",
+        error.Reserved => "the launcher keeps its own files there",
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
         error.OtherDisk => "it is on another disk",

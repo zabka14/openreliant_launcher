@@ -15,6 +15,7 @@ const Engine = engines.Engine;
 const releases = @import("releases.zig");
 const Target = releases.Target;
 const jobs = @import("job.zig");
+const isIn = @import("place.zig").isIn;
 const paths = @import("paths.zig");
 const stand_in = @import("stand_in.zig");
 const stand_in_archive = @import("stand_in_archive.zig");
@@ -53,6 +54,9 @@ pub const Refusal = union(enum) {
     too_old: engines.Version,
     /// Its program can't be run here.
     unstartable: anyerror,
+    /// The folder of this version is there already, with this file or folder in it that isn't the
+    /// engine's.
+    holds: []const u8,
 };
 
 pub const Outcome = union(enum) {
@@ -62,7 +66,7 @@ pub const Outcome = union(enum) {
 
 /// Unpacks the archive in `file` apart, checks that it is `engine` for `target`, asks its program
 /// for its version, and only then moves it to the store. A folder that is there for that version is
-/// replaced. What it returns is in `arena`.
+/// replaced, unless it holds something that isn't the engine's. What it returns is in `arena`.
 pub fn add(arena: Allocator, io: Io, store: Store, engine: *const Engine, target: Target, file: Io.File) !Outcome {
     var work: Workspace = try .open(arena, io, store);
     defer work.delete(io);
@@ -94,28 +98,34 @@ pub fn add(arena: Allocator, io: Io, store: Store, engine: *const Engine, target
         .unstartable => |err| return .{ .refused = if (err == error.FileNotFound) .not_engine else .{ .unstartable = err } },
     }
 
+    try writeList(arena, io, folder);
+
     const version = try std.fmt.allocPrint(arena, "{f}", .{name.version});
     const shelf = try std.fs.path.join(arena, &.{ store.engines, engine.id });
     try Io.Dir.cwd().createDirPath(io, shelf);
     const place = try std.fs.path.join(arena, &.{ shelf, version });
-    try replace(io, folder, place, try std.fs.path.join(arena, &.{ work.path, "replaced" }));
+    if (try replace(arena, io, folder, place, try std.fs.path.join(arena, &.{ work.path, "replaced" }))) |other| return .{ .refused = .{ .holds = other } };
     const real = try Io.Dir.cwd().realPathFileAlloc(io, place, arena);
     return .{ .added = .{ .program = try std.fs.path.join(arena, &.{ real, program_file }), .version = name.version } };
 }
 
 /// What became of the files of a version that is removed.
-pub const Removed = enum {
+pub const Removed = union(enum) {
     deleted,
     /// There were none any more.
     gone,
     /// They aren't in the store, so they were left alone.
     elsewhere,
+    /// They were left alone, since the folder holds this file or folder, which isn't the engine's, or is
+    /// this installation's.
+    holds: []const u8,
 };
 
 /// Deletes the folder of the version `installed`, which must be managed. It is moved out of the store
 /// first, so that a version there is always whole. A folder that isn't the one `add` makes for that
-/// version, or that is a link to another, is left alone.
-pub fn remove(arena: Allocator, io: Io, store: Store, installed: engines.Installed) !Removed {
+/// version, or that is a link to another, is left alone. So is one that holds anything but the engine,
+/// or one of the folders `installations`, whatever is in it.
+pub fn remove(arena: Allocator, io: Io, store: Store, installed: engines.Installed, installations: []const []const u8) !Removed {
     std.debug.assert(installed.kind == .managed);
     const folder = std.fs.path.dirname(installed.program) orelse return .elsewhere;
     const real = Io.Dir.cwd().realPathFileAlloc(io, folder, arena) catch |err| return switch (err) {
@@ -128,6 +138,15 @@ pub fn remove(arena: Allocator, io: Io, store: Store, installed: engines.Install
     };
     const place = try std.fs.path.join(arena, &.{ shelves, installed.engine.id, try std.fmt.allocPrint(arena, "{f}", .{installed.version}) });
     if (!try paths.same(arena, real, place)) return .elsewhere;
+    for (installations) |other| {
+        const inside = isIn(arena, io, other, place) catch |err| switch (err) {
+            // It is on a disk that is away, so it can't be in this folder.
+            error.NoDevice, error.NetworkNotFound, error.BadPathName => false,
+            else => return err,
+        };
+        if (inside) return .{ .holds = other };
+    }
+    if (try firstOther(arena, io, null, place)) |other| return .{ .holds = other };
     var work: Workspace = try .open(arena, io, store);
     defer work.delete(io);
     disk.move(io, place, try std.fs.path.join(arena, &.{ work.path, "removed" })) catch |err| return switch (err) {
@@ -139,18 +158,22 @@ pub fn remove(arena: Allocator, io: Io, store: Store, installed: engines.Install
 
 /// Removing versions, apart from the interface: an antivirus may hold their files for a while. Only
 /// one job may use the store at a time.
-pub const Removal = jobs.Job(union(enum) {
-    /// The engine with this id has no files in the store any more.
+pub const Removal = jobs.Job(RemovalEvent, void);
+
+pub const RemovalEvent = union(enum) {
+    /// The engine with this id has no files in the store any more, unless `how` is `holds`.
     removed: struct { id: []const u8, how: Removed },
     /// It stays, for this reason.
     failed: struct { id: []const u8, err: anyerror },
-}, void);
+};
 
-/// The work of a `Removal`.
-pub fn removeAll(job: *Removal, store: Store, versions: []const engines.Installed) Io.Cancelable!void {
+/// The work of a `Removal`. A version is whole or gone at every moment, since its folder leaves the store
+/// in one step. What is left of one when the launcher is stopped is in the folder of downloads.
+pub fn removeAll(job: *Removal, store: Store, versions: []const engines.Installed, installations: []const []const u8) Io.Cancelable!void {
+    try Workspace.clear(job.io, store);
     for (versions) |installed| {
         // Noted even when the job is cancelled, since the files are gone.
-        if (remove(job.arena(), job.io, store, installed)) |how| job.sendLast(.{ .removed = .{ .id = installed.id, .how = how } }) else |err| switch (err) {
+        if (remove(job.arena(), job.io, store, installed, installations)) |how| job.sendLast(.{ .removed = .{ .id = installed.id, .how = how } }) else |err| switch (err) {
             error.Canceled => return error.Canceled,
             else => |other| try job.send(.{ .failed = .{ .id = installed.id, .err = other } }),
         }
@@ -167,10 +190,12 @@ fn onlyFolder(arena: Allocator, io: Io, dir: Io.Dir) !?[]const u8 {
 }
 
 /// Moves the folder `from` to `place`. One that is there goes to `aside`, and comes back when `from`
-/// can't take its place.
-fn replace(io: Io, from: []const u8, place: []const u8, aside: []const u8) !void {
+/// can't take its place. When it holds something that isn't the engine's, nothing is moved, and the path of
+/// that is returned: what is moved aside is deleted later.
+fn replace(arena: Allocator, io: Io, from: []const u8, place: []const u8, aside: []const u8) !?[]const u8 {
     try lock.lock(io);
     defer lock.unlock(io);
+    if (try firstOther(arena, io, from, place)) |other| return other;
     const had = if (disk.move(io, place, aside)) |_| true else |err| switch (err) {
         error.FileNotFound => false,
         else => return err,
@@ -181,6 +206,70 @@ fn replace(io: Io, from: []const u8, place: []const u8, aside: []const u8) !void
         if (had) disk.move(io, aside, place) catch {};
         return err;
     };
+    return null;
+}
+
+/// The file in a version's folder that lists what is the engine's there, itself left out. Each line is a
+/// path, and a folder's ends with a slash.
+const list_name = ".launcher-files";
+
+/// Lists all that `folder` holds, which is the engine's: what came in its archive, and what its program
+/// wrote when it was asked for its version.
+fn writeList(arena: Allocator, io: Io, folder: []const u8) !void {
+    var dir = try Io.Dir.cwd().openDir(io, folder, .{ .iterate = true });
+    defer dir.close(io);
+    var walker = try dir.walk(arena);
+    defer walker.deinit();
+    var list: std.ArrayList(u8) = .empty;
+    while (try walker.next(io)) |entry| {
+        try list.appendSlice(arena, try lineOf(arena, entry.path, (try dir.statFile(io, entry.path, .{ .follow_symlinks = false })).kind) orelse continue);
+        try list.append(arena, '\n');
+    }
+    try dir.writeFile(io, .{ .sub_path = list_name, .data = list.items });
+}
+
+/// How the list has `path`. Null for what is never the engine's, such as a link.
+fn lineOf(arena: Allocator, path: []const u8, kind: Io.File.Kind) Allocator.Error!?[]const u8 {
+    const slash = switch (kind) {
+        .file => "",
+        .directory => "/",
+        else => return null,
+    };
+    return try std.mem.concat(arena, u8, &.{ path, slash });
+}
+
+/// The path of the first file or folder in `place`, the folder of a version, that isn't the engine's:
+/// neither on the list there nor in `from`, the same version from an archive. `place` itself when it
+/// isn't a folder. Null when there is none, or nothing at `place`.
+fn firstOther(arena: Allocator, io: Io, from: ?[]const u8, place: []const u8) !?[]const u8 {
+    const cwd = Io.Dir.cwd();
+    const stat = cwd.statFile(io, place, .{ .follow_symlinks = false }) catch |err| return switch (err) {
+        error.FileNotFound => null,
+        else => err,
+    };
+    if (stat.kind != .directory) return place;
+    var folder = try cwd.openDir(io, place, .{ .iterate = true, .follow_symlinks = false });
+    defer folder.close(io);
+    var known: std.StringHashMapUnmanaged(void) = .empty;
+    try known.put(arena, list_name, {});
+    for ([_]?[]const u8{ place, from }) |listed| {
+        const file = try std.fs.path.join(arena, &.{ listed orelse continue, list_name });
+        const text = cwd.readFileAlloc(io, file, arena, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
+            // Without a list, nothing says that a file is the engine's.
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        var lines = std.mem.tokenizeScalar(u8, text, '\n');
+        while (lines.next()) |line| try known.put(arena, line, {});
+    }
+    var walker = try folder.walk(arena);
+    defer walker.deinit();
+    while (try walker.next(io)) |entry| {
+        const kind = (try folder.statFile(io, entry.path, .{ .follow_symlinks = false })).kind;
+        if (try lineOf(arena, entry.path, kind)) |line| if (known.contains(line)) continue;
+        return try std.fs.path.join(arena, &.{ place, entry.path });
+    }
+    return null;
 }
 
 /// A folder for work that isn't finished, in the store's folder of downloads. Several can be there at
@@ -329,12 +418,73 @@ test "a version that is there already is replaced" {
     var fixture: Fixture = try .create();
     defer fixture.destroy();
     const first = (try fixture.addEngine(.{})).added;
-    const old = try std.fs.path.join(fixture.memory.allocator(), &.{ std.fs.path.dirname(first.program).?, "old.txt" });
-    try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = old, .data = "" });
+    // It lacks a file, and another one was changed.
+    const folder = std.fs.path.dirname(first.program).?;
+    const tool = try std.fs.path.join(fixture.memory.allocator(), &.{ folder, "tool.txt" });
+    try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = tool, .data = "changed" });
+    try Io.Dir.cwd().deleteFile(testing.io, first.program);
     const second = (try fixture.addEngine(.{})).added;
     try testing.expectEqualStrings(first.program, second.program);
-    try testing.expectError(error.FileNotFound, Io.Dir.cwd().access(testing.io, old, .{}));
+    try Io.Dir.cwd().access(testing.io, first.program, .{});
+    const text = try Io.Dir.cwd().readFileAlloc(testing.io, tool, fixture.memory.allocator(), .unlimited);
+    try testing.expect(!std.mem.eql(u8, "changed", text));
     try fixture.expectVersions(&.{"1.1.0"});
+}
+
+test "a version whose folder holds something else is left as it is" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const arena = fixture.memory.allocator();
+    const io = testing.io;
+    const dir = fixture.tmp.dir;
+    const shelf = "data/engines/stand-in-engine/";
+    try dir.createDirPath(io, "mine");
+    try dir.writeFile(io, .{ .sub_path = "mine/save", .data = "progress" });
+    const Other = enum { file, folder, deep, link, only, file_in_place, link_in_place };
+    for (std.enums.values(Other), 0..) |other, minor| {
+        const version = try std.fmt.allocPrint(arena, "1.{d}.0", .{minor + 1});
+        const place = try std.mem.concat(arena, u8, &.{ shelf, version });
+        switch (other) {
+            .file, .folder, .deep, .link => _ = (try fixture.addEngine(.{ .version = version })).added,
+            .only => try dir.createDirPath(io, place),
+            .file_in_place, .link_in_place => {},
+        }
+        const inside = switch (other) {
+            .file, .only => "save",
+            .folder => "saves",
+            // The engine has a file of that name.
+            .deep => "tool.txt",
+            .link => "mods",
+            .file_in_place, .link_in_place => "",
+        };
+        const path = if (inside.len > 0) try std.fs.path.join(arena, &.{ place, inside }) else place;
+        const root = try dir.realPathFileAlloc(io, ".", arena);
+        const full = try std.fs.path.resolve(arena, &.{ root, path });
+        const place_full = try std.fs.path.resolve(arena, &.{ root, place });
+        switch (other) {
+            .file, .only, .file_in_place => try dir.writeFile(io, .{ .sub_path = path, .data = "progress" }),
+            .folder => try dir.createDir(io, path, .default_dir),
+            .deep => {
+                try dir.deleteFile(io, path);
+                try dir.createDirPath(io, try std.mem.concat(arena, u8, &.{ path, "/deep" }));
+            },
+            .link, .link_in_place => try stand_in.linkFolder(io, try std.fs.path.join(arena, &.{ root, "mine" }), full),
+        }
+        // Neither adding the version again nor removing it touches the folder.
+        const program = try std.fs.path.join(arena, &.{ place_full, "engine" });
+        const installed: engines.Installed = .{ .id = "a", .engine = &stand_in.engine, .kind = .managed, .program = program, .version = try .parse(version) };
+        switch (try remove(arena, io, fixture.store, installed, &.{})) {
+            .holds => |held| try testing.expectEqualStrings(full, held),
+            .elsewhere => try testing.expect(other == .link_in_place),
+            // Its program can't be there.
+            .gone, .deleted => return error.TestUnexpectedResult,
+        }
+        const refused = (try fixture.addEngine(.{ .version = version })).refused;
+        try testing.expectEqualStrings(full, try std.fs.path.resolve(arena, &.{refused.holds}));
+        try dir.access(io, path, .{});
+    }
+    try dir.access(io, "mine/save", .{});
+    try testing.expectError(error.FileNotFound, dir.access(io, "data/downloads", .{}));
 }
 
 test "an archive that isn't the engine for this system is refused, and the store stays as it was" {
@@ -388,13 +538,32 @@ test "a version is removed from the store, and nothing outside it" {
         kept.program,
     }) |program| {
         installed.program = program;
-        try testing.expectEqual(Removed.elsewhere, try remove(arena, io, fixture.store, installed));
+        try testing.expectEqual(Removed.elsewhere, try remove(arena, io, fixture.store, installed, &.{}));
     }
     try fixture.tmp.dir.access(io, "mine/1.1.0", .{});
     installed.program = added.program;
-    try testing.expectEqual(Removed.deleted, try remove(arena, io, fixture.store, installed));
+    try testing.expectEqual(Removed.deleted, try remove(arena, io, fixture.store, installed, &.{}));
     try fixture.expectVersions(&.{"1.2.0"});
-    try testing.expectEqual(Removed.gone, try remove(arena, io, fixture.store, installed));
+    try testing.expectEqual(Removed.gone, try remove(arena, io, fixture.store, installed, &.{}));
+}
+
+test "a version isn't removed with an installation in its folder, even an empty one" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const arena = fixture.memory.allocator();
+    const io = testing.io;
+    const added = (try fixture.addEngine(.{})).added;
+    const installed: engines.Installed = .{ .id = "a", .engine = &stand_in.engine, .kind = .managed, .program = added.program, .version = added.version };
+    const folder = std.fs.path.dirname(added.program).?;
+    const root = try fixture.tmp.dir.realPathFileAlloc(io, ".", arena);
+    const link = try std.fs.path.join(arena, &.{ root, "link" });
+    try stand_in.linkFolder(io, folder, link);
+    const away = try std.fs.path.join(arena, &.{ root, "away" });
+    for ([_][]const u8{ folder, link, try std.fs.path.join(arena, &.{ link, "gone" }) }) |other|
+        try testing.expectEqualStrings(other, (try remove(arena, io, fixture.store, installed, &.{ away, other })).holds);
+    try fixture.expectVersions(&.{"1.1.0"});
+    try testing.expectEqual(Removed.deleted, try remove(arena, io, fixture.store, installed, &.{away}));
+    try fixture.expectVersions(&.{});
 }
 
 test "a link in the place of a version is left alone, with what it leads to" {
@@ -414,7 +583,7 @@ test "a link in the place of a version is left alone, with what it leads to" {
         try testing.expect(made.term.success());
     } else try Io.Dir.cwd().symLink(io, mine, place, .{ .is_directory = true });
     const program = try std.fs.path.join(arena, &.{ place, "engine" });
-    try testing.expectEqual(Removed.elsewhere, try remove(arena, io, fixture.store, .{ .id = "a", .engine = &stand_in.engine, .kind = .managed, .program = program, .version = try .parse("1.1.0") }));
+    try testing.expectEqual(Removed.elsewhere, try remove(arena, io, fixture.store, .{ .id = "a", .engine = &stand_in.engine, .kind = .managed, .program = program, .version = try .parse("1.1.0") }, &.{}));
     try fixture.tmp.dir.access(io, "mine/engine", .{});
 }
 

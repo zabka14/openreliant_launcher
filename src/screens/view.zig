@@ -81,6 +81,11 @@ pub const View = struct {
     set_option: ?struct { index: usize, value: Value } = null,
     /// Set to install the game from the discs given.
     install: bool = false,
+    /// Set to stop the install that runs.
+    cancel_install: bool = false,
+    /// Set to take up the install of the installation `id`. With `starts`, it starts by itself when
+    /// nothing is missing.
+    resume_install: ?struct { id: []const u8, starts: bool } = null,
     /// Set to add the game that the folder to install in holds already.
     add_from_destination: bool = false,
     /// Set to the id of another installation, to show that one.

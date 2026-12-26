@@ -23,6 +23,8 @@ pub const Flow = struct {
     /// How many of `lines` came before the step that runs, or before it went on after waiting.
     lines_before: usize = 0,
     warnings: std.ArrayList(install.Warning) = .empty,
+    /// The media that are copied whole, by their places in the game's `media`.
+    whole: std.ArrayList(usize) = .empty,
     /// The file that keeps the lines.
     log: ?[]const u8 = null,
 
@@ -49,6 +51,7 @@ pub const Flow = struct {
         flow.passed.deinit(flow.gpa);
         flow.lines.deinit(flow.gpa);
         flow.warnings.deinit(flow.gpa);
+        flow.whole.deinit(flow.gpa);
         flow.* = undefined;
     }
 
@@ -71,6 +74,7 @@ pub const Flow = struct {
             .line => |line| try flow.lines.append(flow.gpa, line),
             .medium => |medium| flow.phase = .{ .waiting = medium },
             .warning => |warning| try flow.warnings.append(flow.gpa, warning),
+            .whole => |medium| try flow.whole.append(flow.gpa, medium),
             .log => |path| flow.log = path,
             .ended => |outcome| flow.phase = switch (outcome) {
                 .done => .done,
