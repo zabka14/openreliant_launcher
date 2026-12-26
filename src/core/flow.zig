@@ -82,7 +82,7 @@ pub const Flow = struct {
             .whole => |medium| try flow.whole.append(flow.gpa, medium),
             .log => |path| flow.log = path,
             // These are for the launcher.
-            .making, .left, .missing => {},
+            .making, .left, .missing, .looked => {},
             .ended => |outcome| flow.phase = switch (outcome) {
                 .done => .done,
                 .failed => |failure| .{ .failed = failure },

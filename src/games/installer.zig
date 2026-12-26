@@ -141,7 +141,13 @@ pub fn install(run: *installs.Run, given: contract.Order) contract.InspectError!
 
     // The files of an install that stopped can look like the game, so the end above counts first.
     const found = try starlancer.game.inspect(run.job.arena(), io, order.folder, null);
-    if (found == .missing) return lacks(first_disc, found.missing);
+    switch (found) {
+        // OpenReliant looks for the game in the folder it is given, and not further down.
+        .installed => |folder| if (!std.mem.eql(u8, folder, order.folder)) return lacks(first_disc, starlancer.needed[0][0]),
+        .missing => |file| return lacks(first_disc, file),
+        // What it holds is told by the archives below, or by the launcher's own look.
+        .medium, .no_folder, .unreadable, .nothing => {},
+    }
     for (follower.parts.items) |state| if (follower.sourceOf(state.part) != null) if (state.part.archive()) |name| {
         if (try sizeIn(io, order.folder, name) == null) return lacks(state.part.medium(), name);
     };
@@ -743,7 +749,7 @@ const Fixture = struct {
                 .done => .done,
                 .failed => |failure| .{ .failed = try copyFailure(arena, failure) },
             } },
-            .progress, .line, .medium, .whole, .log, .missing, .passed => {},
+            .progress, .line, .medium, .whole, .log, .missing, .looked, .passed => {},
         };
     }
 
@@ -1060,7 +1066,8 @@ test "going on without disc 2 succeeds, and leaves no archive cut short by an in
         const next = try Fixture.waitNext(job);
         if (!unfinished) {
             // The player put it there.
-            try testing.expect(next == .missing);
+            try testing.expect(next == .looked);
+            try testing.expect(try Fixture.waitNext(job) == .missing);
             try testing.expect(try Fixture.waitOutcome(job) == .done);
             try dir.access(testing.io, "game/CD2.HOG", .{});
         } else {
@@ -1201,6 +1208,14 @@ test "an installer that ends well isn't enough" {
     const lacking = (try fixture.play(&fixture.sources))[1].failed.why.lacks;
     try testing.expectEqualStrings("CD2.HOG", lacking.file);
     try testing.expectEqual(1, lacking.medium.?);
+    // Nor is a game further down, where OpenReliant doesn't look for it.
+    var inner = try Io.Dir.cwd().createDirPathOpen(testing.io, try std.fs.path.join(fixture.engine.arena(), &.{ fixture.sources[0].path, "../deep/inner" }), .{});
+    defer inner.close(testing.io);
+    for (whole_game ++ .{"CD2.HOG"}) |name| try inner.writeFile(testing.io, .{ .sub_path = name, .data = "made up" });
+    const top = fixture.folder;
+    fixture.folder = try std.fs.path.resolve(fixture.engine.arena(), &.{ top, "../deep" });
+    try testing.expectEqual(0, (try fixture.play(&fixture.sources))[1].failed.why.lacks.medium.?);
+    fixture.folder = top;
     // And a folder that holds the game isn't, when the installer failed.
     try fixture.put(&.{"CD2.HOG"});
     try fixture.engine.reply("install", .{ .stdout = both_discs, .exit = 1 });

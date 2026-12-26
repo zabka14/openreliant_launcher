@@ -1,5 +1,5 @@
-//! What the standard library doesn't do with a disk: tell how much room it has, tell where another
-//! disk starts, tell a disc, and wait on the programs that keep a folder from being moved.
+//! What the standard library doesn't do with a disk: tell how much room it has, tell a folder from the
+//! others, tell where another disk starts, tell a disc, and wait on the programs that keep a folder from being moved.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -84,10 +84,69 @@ pub fn identify(folder: Io.Dir) !Identity {
     }
 }
 
+/// What tells a folder from every other one there has been, at its path too: its number on its disk,
+/// which a later folder can get, and when it was made. The disk isn't in it, since Linux can give a disk
+/// another number at each start.
+pub const Origin = struct {
+    folder: u64,
+    /// In the system's own count.
+    born: u64,
+
+    /// Null when the text isn't one that `format` writes.
+    pub fn parse(text: []const u8) ?Origin {
+        const cut = std.mem.cutScalar(u8, text, '-') orelse return null;
+        return .{
+            .folder = std.fmt.parseInt(u64, cut[0], 16) catch return null,
+            .born = std.fmt.parseInt(u64, cut[1], 16) catch return null,
+        };
+    }
+
+    pub fn format(origin: Origin, writer: *Io.Writer) Io.Writer.Error!void {
+        try writer.print("{x}-{x}", .{ origin.folder, origin.born });
+    }
+};
+
+/// Null when the disk doesn't say when the folder was made.
+pub fn originOf(folder: Io.Dir) ?Origin {
+    switch (builtin.os.tag) {
+        .windows => {
+            var about: FileInformation = undefined;
+            if (GetFileInformationByHandle(folder.handle, &about) == 0) return null;
+            return known(@as(u64, about.index_high) << 32 | about.index_low, @as(u64, about.created[1]) << 32 | about.created[0]);
+        },
+        .linux => {
+            const about = statx(folder) catch return null;
+            return if (about.mask.BTIME) known(about.ino, nanoseconds(about.btime.sec, about.btime.nsec)) else null;
+        },
+        else => {
+            var about: std.c.Stat = undefined;
+            if (std.c.fstat(folder.handle, &about) != 0) return null;
+            const born = about.birthtime();
+            return known(about.ino, nanoseconds(born.sec, born.nsec));
+        },
+    }
+}
+
+/// The origin of the folder at `path`, or null when there is none to tell.
+pub fn originAt(io: Io, path: []const u8) Io.Cancelable!?Origin {
+    const folder = Io.Dir.cwd().openDir(io, path, .{}) catch |err| return if (err == error.Canceled) error.Canceled else null;
+    defer folder.close(io);
+    return originOf(folder);
+}
+
+/// A disk that keeps neither gives zero.
+fn known(folder: u64, born: u64) ?Origin {
+    return if (folder == 0 or born == 0) null else .{ .folder = folder, .born = born };
+}
+
+fn nanoseconds(seconds: i64, rest: anytype) u64 {
+    return @as(u64, @bitCast(seconds)) *% std.time.ns_per_s +% @as(u64, @intCast(rest));
+}
+
 fn statx(folder: Io.Dir) !std.os.linux.Statx {
     const linux = std.os.linux;
     var stat: linux.Statx = undefined;
-    if (linux.errno(linux.statx(folder.handle, "", linux.AT.EMPTY_PATH, .{ .TYPE = true, .INO = true }, &stat)) != .SUCCESS) return error.Unexpected;
+    if (linux.errno(linux.statx(folder.handle, "", linux.AT.EMPTY_PATH, .{ .TYPE = true, .INO = true, .BTIME = true }, &stat)) != .SUCCESS) return error.Unexpected;
     return stat;
 }
 
@@ -255,6 +314,34 @@ test identify {
     defer two.close(io);
     try std.testing.expectEqual(try identify(one), try identify(again));
     try std.testing.expect(!std.meta.eql(try identify(one), try identify(two)));
+}
+
+test originOf {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var seen: [6]Origin = undefined;
+    // A folder made in the place of one that is gone can get its number.
+    for (&seen, 0..) |*origin, index| {
+        try tmp.dir.createDir(io, "one", .default_dir);
+        const folder = try tmp.dir.openDir(io, "one", .{});
+        defer folder.close(io);
+        origin.* = originOf(folder) orelse return error.SkipZigTest;
+        for (seen[0..index]) |before| try std.testing.expect(!std.meta.eql(before, origin.*));
+        // What is put in it changes nothing.
+        try folder.writeFile(io, .{ .sub_path = "file", .data = "" });
+        try std.testing.expectEqual(origin.*, originOf(folder).?);
+        try folder.deleteFile(io, "file");
+        var buffer: [40]u8 = undefined;
+        try std.testing.expectEqual(origin.*, Origin.parse(try std.fmt.bufPrint(&buffer, "{f}", .{origin.*})).?);
+        // The same once it has another name.
+        try tmp.dir.rename("one", tmp.dir, "moved", io);
+        const moved = try tmp.dir.openDir(io, "moved", .{});
+        defer moved.close(io);
+        try std.testing.expectEqual(origin.*, originOf(moved).?);
+        try tmp.dir.deleteDir(io, "moved");
+    }
+    for ([_][]const u8{ "", "yes", "12", "12-", "-12", "x-1" }) |text| try std.testing.expectEqual(null, Origin.parse(text));
 }
 
 test free {

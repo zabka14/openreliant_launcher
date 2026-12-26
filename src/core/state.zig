@@ -97,7 +97,7 @@ pub const State = union(enum) {
                 while (places.next()) |place| try names.append(arena, game.media[place].name);
                 return strings.fill(arena, texts.partial, .{ .lacks = game.completion.?.lacks, .media = try std.mem.join(arena, ", ", names.items) });
             },
-            .incomplete => strings.fill(arena, if (installation.made) texts.incomplete else texts.incomplete_there, .{ .game = game.name }),
+            .incomplete => strings.fill(arena, if (installation.isDeletable()) texts.incomplete else texts.incomplete_there, .{ .game = game.name }),
             .not_found => |found| switch (found) {
                 .medium => strings.fill(arena, texts.disc_files, .{ .game = game.name }),
                 // A file is there in place of the folder.
@@ -154,7 +154,7 @@ pub const Action = enum {
 
 const testing = std.testing;
 
-const test_installation: Installation = .{ .id = "one", .game = &stand_in.game, .folder = "/games/one", .name = "One", .made = false, .engine = null };
+const test_installation: Installation = .{ .id = "one", .game = &stand_in.game, .folder = "/games/one", .name = "One", .made = null, .engine = null };
 const test_engine: engines.Installed = .{
     .id = "engine",
     .engine = &stand_in.engine,

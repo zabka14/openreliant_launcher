@@ -9,6 +9,7 @@ const Io = std.Io;
 const DataFolder = @import("data_folder.zig").DataFolder;
 const disk = @import("disk.zig");
 const Job = @import("job.zig").Job;
+const mark = @import("mark.zig");
 const corner_name = @import("mod_place.zig").corner_name;
 const Mods = @import("mods.zig").Description;
 const paths = @import("paths.zig");
@@ -22,7 +23,7 @@ pub const Event = union(enum) {
     /// The files are counted, or some were copied.
     progress: Progress,
     /// The copy is whole, in this folder. Even a copy that was cancelled too late sends it.
-    done: []const u8,
+    done: struct { folder: []const u8, origin: ?disk.Origin },
     /// Nothing was written.
     no_room: struct { needed: u64, free: u64 },
     failed: Failure,
@@ -167,7 +168,7 @@ const Work = struct {
             work.at = to;
             try disk.move(job.io, files_folder, to);
         }
-        job.sendLast(.{ .done = to });
+        job.sendLast(.{ .done = .{ .folder = to, .origin = try disk.originAt(io, to) } });
         // Only two empty folders are left of it.
         work.remove(partial);
     }
@@ -192,6 +193,8 @@ const Work = struct {
                 continue;
             }
             work.at = try std.fs.path.join(arena, &.{ work.command.from, path });
+            // Its copy would pass for a whole game.
+            if (std.mem.eql(u8, path, mark.name)) return error.Unfinished;
             // The file a link points at is copied in the link's place.
             const stat = try from.statFile(io, path, .{});
             // A link to a folder may lead anywhere, even back here.
@@ -359,10 +362,12 @@ test "a copy has every file and folder, and says how far it is in bytes" {
         try testing.io.sleep(.fromMilliseconds(1), .awake);
     };
     try testing.expectEqual(13, total);
-    try testing.expect(try paths.same(testing.allocator, try fixture.path("other/place/game"), done));
+    try testing.expect(try paths.same(testing.allocator, try fixture.path("other/place/game"), done.folder));
     try testing.expectEqual(null, try fixture.wait());
 
     try fixture.expectEntries("other/place", &.{"game"});
+    // The settings keep which folder it made.
+    try testing.expectEqual(try disk.originAt(testing.io, done.folder), done.origin);
     try fixture.expectEntries("other/place/game", &.{ "game.dat", "mods", "nothing" });
     try fixture.expectEntries("other/place/game/mods", &.{ "one.txt", "empty" });
     try fixture.expectFile("other/place/game/game.dat", "the game");
@@ -393,7 +398,7 @@ test "a copy never goes over what is there" {
     defer fixture.destroy();
     try fixture.tmp.dir.createDir(testing.io, "game 2.partial", .default_dir);
     try fixture.start("", 0);
-    try testing.expect(std.mem.endsWith(u8, (try fixture.wait()).?.done, "game 3"));
+    try testing.expect(std.mem.endsWith(u8, (try fixture.wait()).?.done.folder, "game 3"));
     try testing.expectEqual(null, try fixture.wait());
     try fixture.expectEntries(".", &.{ "game", "game 2.partial", "game 3" });
 }
@@ -446,6 +451,15 @@ test "a copy that can't be made says what stopped it" {
     try testing.expectEqual(error.InsideItself, (try fixture.wait()).?.failed.err);
     try testing.expectEqual(null, try fixture.wait());
     try fixture.expectEntries("game", &.{ "game.dat", "mods", "nothing" });
+}
+
+test "what an install or a deletion left isn't copied" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "game/" ++ mark.name, .data = "" });
+    try fixture.start("other", 0);
+    try testing.expectEqual(error.Unfinished, (try fixture.wait()).?.failed.err);
+    try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "other", .{}));
 }
 
 test "a game with a link to a folder in it isn't copied, and the link is named" {

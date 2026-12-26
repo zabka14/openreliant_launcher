@@ -6,10 +6,12 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const testing = std.testing;
 
+const condition = @import("condition.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
 const Job = @import("job.zig").Job;
 const kept = @import("kept.zig");
+const mark = @import("mark.zig");
 const stand_in = @import("stand_in.zig");
 const strings = @import("strings.zig");
 
@@ -38,6 +40,8 @@ pub const Event = union(enum) {
     left: []const u8,
     /// The media whose part isn't in the game's folder, once the game is installed or completed.
     missing: contract.MediaSet,
+    /// What the game's folder is like, once the game is installed.
+    looked: condition.Condition,
     /// The last event, unless the install was cancelled.
     ended: Outcome,
 };
@@ -222,7 +226,34 @@ fn install(run_: *Run, command: Command) contract.InspectError!Outcome {
             else => {},
         }
     }
-    return if (command.completes) command.game.completion.?.run(run_, command.order) else command.game.install(run_, command.order);
+    if (command.completes) return command.game.completion.?.run(run_, command.order);
+    setMark(job.io, command.order.folder, true) catch |err| return notMarked(err);
+    const outcome = try command.game.install(run_, command.order);
+    if (outcome != .done) return outcome;
+    // Whatever the description made sure of, the launcher starts the game in this folder and no other.
+    const looked = try condition.look(job.arena(), job.io, command.game, command.order.folder);
+    if (looked == .absent) return .{ .failed = .{ .why = switch (looked.absent) {
+        .missing => |file| .{ .lacks = .{ .medium = null, .file = file } },
+        .unreadable => |err| .{ .unwritable = err },
+        .installed, .medium, .no_folder, .nothing => .other,
+    } } };
+    setMark(job.io, command.order.folder, false) catch |err| return notMarked(err);
+    try job.send(.{ .looked = looked });
+    return .done;
+}
+
+fn setMark(io: Io, path: []const u8, unfinished: bool) !void {
+    const folder = try Io.Dir.cwd().openDir(io, path, .{});
+    defer folder.close(io);
+    if (unfinished) _ = try mark.put(io, folder) else try mark.remove(io, folder);
+}
+
+fn notMarked(err: anyerror) Io.Cancelable!Outcome {
+    return switch (err) {
+        error.Canceled => error.Canceled,
+        error.NoSpaceLeft, error.DiskQuota => .{ .failed = .{ .why = .full } },
+        else => .{ .failed = .{ .why = .{ .unwritable = err } } },
+    };
 }
 
 fn heading(arena: Allocator, command: Command, started: Io.Timestamp) Allocator.Error![]const u8 {
@@ -263,7 +294,7 @@ test "the log is kept in a file, with what was installed and how it ended" {
     const job: *Install = try .create(testing.allocator, testing.io, null);
     defer job.destroy();
     defer stand_in.script = .{};
-    stand_in.script = .{ .acts = &.{ .{ .say = "  one" }, .{ .say = "  two" } } };
+    stand_in.script = .{ .acts = &.{ .{ .say = "  one" }, .{ .say = "  two" }, .make_game } };
     try job.start(run, .{Command{
         .game = &stand_in.game,
         .order = .{ .request = .{ .sources = &.{.{ .medium = 0, .path = "/discs/one" }}, .release = null, .translation = "/texts/es" }, .engine = "engine", .folder = folder },

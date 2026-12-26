@@ -1,7 +1,8 @@
 //! Deleting a folder with all it holds: the one place where the launcher does so for a folder that
 //! isn't its own data. It takes no bare path. It takes an installation, whose entry says whether the
 //! launcher made the folder, or a copy that the settings say isn't whole. As it starts, it looks again
-//! at what the folder is, and refuses when it isn't sure.
+//! at what the folder is, and refuses when it isn't sure. The folder of an installation says that it
+//! isn't whole (`mark.zig`) from before its first file goes until the last one has.
 //!
 //! A link in the folder is deleted, and never followed.
 
@@ -10,10 +11,13 @@ const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const contract = @import("game.zig");
 const copy = @import("copy.zig");
 const disk = @import("disk.zig");
+const Game = contract.Game;
 const Job = @import("job.zig").Job;
 const Installation = @import("library.zig").Installation;
+const mark = @import("mark.zig");
 const paths = @import("paths.zig");
 const stand_in = @import("stand_in.zig");
 
@@ -56,6 +60,8 @@ pub const Event = union(enum) {
 pub const Refusal = union(enum) {
     /// The entry doesn't say that the launcher made it.
     not_made,
+    /// It isn't the folder that the launcher made, but another one at the same path.
+    another,
     /// It is the root of a disk.
     root,
     /// It is a link to another folder, which the launcher may not have made.
@@ -84,7 +90,7 @@ pub fn run(job: *Delete, order: Order) Io.Cancelable!void {
 /// rules. `path` is its full path.
 pub fn deleteOwn(arena: Allocator, io: Io, parent: Io.Dir, name: []const u8, path: []const u8) !void {
     var work: Work = .{ .job = null, .arena = arena, .io = io, .at = path };
-    try work.deleteFolder(parent, name, path);
+    try work.deleteFolder(parent, name, path, null);
 }
 
 /// How often what another program holds is tried again on Windows, where an antivirus may look at a
@@ -112,8 +118,31 @@ const Work = struct {
         };
         defer place.parent.close(job.io);
         if (!try job.ask(.ready)) return;
-        try work.deleteFolder(place.parent, place.name, order.what.folder());
+        switch (order.what) {
+            .installation => |installation| try work.deleteGame(place, installation.folder),
+            .copy => |path| try work.deleteFolder(place.parent, place.name, path, null),
+        }
         job.sendLast(.done);
+    }
+
+    /// Deletes a game's folder, which says that it isn't whole meanwhile. One that can't say so stays.
+    fn deleteGame(work: *Work, place: Place, path: []const u8) !void {
+        const marked = marked: {
+            const folder = try place.parent.openDir(work.io, place.name, .{ .follow_symlinks = false });
+            defer folder.close(work.io);
+            break :marked try mark.put(work.io, folder);
+        };
+        errdefer if (marked and !work.touched) work.unmark(place);
+        try work.deleteFolder(place.parent, place.name, path, mark.name);
+    }
+
+    /// Takes the mark off a folder that lost nothing, even once cancelled.
+    fn unmark(work: *Work, place: Place) void {
+        const protection = work.io.swapCancelProtection(.blocked);
+        defer _ = work.io.swapCancelProtection(protection);
+        const folder = place.parent.openDir(work.io, place.name, .{ .follow_symlinks = false }) catch return;
+        defer folder.close(work.io);
+        mark.remove(work.io, folder) catch {};
     }
 
     const Looked = union(enum) { place: Place, refused: Refusal };
@@ -124,7 +153,7 @@ const Work = struct {
         const io = work.io;
         const cwd = Io.Dir.cwd();
         const written = order.what.folder();
-        if (order.what == .installation and !order.what.installation.made) return .{ .refused = .not_made };
+        if (order.what == .installation and order.what.installation.made == null) return .{ .refused = .not_made };
         if (!std.fs.path.isAbsolute(written)) return .{ .refused = .{ .unreadable = error.BadPathName } };
         // Without a separator at its end, which would follow a link.
         const path = try std.fs.path.resolve(arena, &.{written});
@@ -151,6 +180,11 @@ const Work = struct {
             const folder = parent.openDir(io, name, .{ .iterate = true, .follow_symlinks = false }) catch |err| return refuse(err);
             defer folder.close(io);
             if (disk.isMount(parent, folder) catch |err| return refuse(err)) return .{ .refused = .root };
+            if (order.what == .installation) {
+                // The player may have deleted that one, and put a folder of their own there.
+                const there = disk.originOf(folder) orelse return .{ .refused = .another };
+                if (!std.meta.eql(there, order.what.installation.made.?)) return .{ .refused = .another };
+            }
         }
         for (order.kept) |place| {
             if (try paths.isIn(arena, place, path) or try paths.isIn(arena, place, real)) return .{ .refused = .{ .keeps = place } };
@@ -184,8 +218,9 @@ const Work = struct {
         };
     }
 
-    /// Deletes the folder `name` of `parent` and what it holds. `path` is its full path.
-    fn deleteFolder(work: *Work, parent: Io.Dir, name: []const u8, path: []const u8) !void {
+    /// Deletes the folder `name` of `parent` and what it holds, its file `last` after all the others.
+    /// `path` is its full path.
+    fn deleteFolder(work: *Work, parent: Io.Dir, name: []const u8, path: []const u8, last: ?[]const u8) !void {
         const arena = work.arena;
         const io = work.io;
         var tries: usize = 1;
@@ -199,13 +234,18 @@ const Work = struct {
                 if (try disk.isMount(parent, folder)) return error.OtherDisk;
                 var entries = folder.iterate();
                 while (try entries.next(io)) |entry| {
+                    if (last) |kept| if (std.mem.eql(u8, entry.name, kept)) continue;
                     const inside = try std.fs.path.join(arena, &.{ path, entry.name });
                     work.at = inside;
                     // Some disks don't tell what an entry is.
                     const kind = if (entry.kind == .unknown) (try folder.statFile(io, entry.name, .{ .follow_symlinks = false })).kind else entry.kind;
                     if (kind == .directory) {
-                        try work.deleteFolder(folder, std.fs.path.basename(inside), inside);
+                        try work.deleteFolder(folder, std.fs.path.basename(inside), inside, null);
                     } else try work.deleteOne(deleteFile, folder, entry.name);
+                }
+                if (last) |kept| {
+                    work.at = try std.fs.path.join(arena, &.{ path, kept });
+                    try work.deleteOne(deleteFile, folder, kept);
                 }
             }
             work.at = path;
@@ -282,9 +322,10 @@ const Fixture = struct {
         return std.fs.path.resolve(fixture.memory.allocator(), &.{ fixture.root, name });
     }
 
-    /// An entry that says the launcher made the folder `name`.
+    /// An entry that says the launcher made the folder `name`, as it is now.
     fn made(fixture: *Fixture, name: []const u8) !Installation {
-        return .{ .id = "one", .game = &stand_in.game, .folder = try fixture.path(name), .name = "One", .made = true, .engine = null };
+        const folder = try fixture.path(name);
+        return .{ .id = "one", .game = &stand_in.game, .folder = folder, .name = "One", .made = try disk.originAt(testing.io, folder) orelse .{ .folder = 1, .born = 1 }, .engine = null };
     }
 
     const End = struct { asked: bool = false, last: ?Event = null };
@@ -367,7 +408,7 @@ test "a folder the launcher didn't make is refused" {
     defer fixture.destroy();
     for ([_]bool{ false, true }) |incomplete| {
         var adopted = try fixture.made("games/one");
-        adopted.made = false;
+        adopted.made = null;
         adopted.incomplete = incomplete;
         try fixture.expectRefused(.not_made, .{ .installation = adopted }, &.{});
     }
@@ -475,6 +516,144 @@ test "what is left of a copy is deleted, and nothing else on its word" {
     try dir.createDirPath(testing.io, "games/two.partial");
     try testing.expectEqual(Event.done, try fixture.delete(.{ .copy = try fixture.path("games/two.partial") }, &.{}));
     try fixture.expectThere(&Fixture.all_files);
+}
+
+test "another folder at the path of the one the launcher made is refused" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    var installation = try fixture.made("games/one");
+    // Made after, with the same name and the same game.
+    try fixture.tmp.dir.rename("games/one", fixture.tmp.dir, "away", testing.io);
+    try fixture.tmp.dir.createDirPath(testing.io, "games/one/saves/deep/er");
+    for (Fixture.all_files[0..3]) |file| try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = file, .data = "mine" });
+    for ([_]bool{ false, true }) |incomplete| {
+        installation.incomplete = incomplete;
+        try fixture.expectRefused(.another, .{ .installation = installation }, &.{});
+    }
+}
+
+/// The stand-in game, whose folder is found to be what `finding` says.
+fn gameThatFinds(comptime finding: enum { inside, unreadable }) Game {
+    var game = stand_in.game;
+    game.inspect = struct {
+        fn inspect(arena: Allocator, _: Io, path: []const u8, _: ?[]const u8) contract.InspectError!contract.Inspection {
+            return switch (finding) {
+                .inside => .{ .installed = try std.fs.path.join(arena, &.{ path, "saves" }) },
+                .unreadable => .{ .unreadable = error.AccessDenied },
+            };
+        }
+    }.inspect;
+    return game;
+}
+
+test "a folder with the game in a folder of it, or that can't be read, is refused" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const inside = gameThatFinds(.inside);
+    const unreadable = gameThatFinds(.unreadable);
+    var installation = try fixture.made("games/one");
+    installation.game = &inside;
+    try fixture.expectRefused(.other, .{ .installation = installation }, &.{});
+    installation.game = &unreadable;
+    try fixture.expectRefused(.unreadable, .{ .installation = installation }, &.{});
+}
+
+test "a file in the place of the folder is refused" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    var installation = try fixture.made("games/note");
+    installation.incomplete = true;
+    try fixture.expectRefused(.unreadable, .{ .installation = installation }, &.{});
+    try fixture.expectRefused(.unreadable, .{ .copy = installation.folder }, &.{});
+}
+
+test "a place to keep that isn't there yet counts by the path it is given, and by the one it leads to" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    try stand_in.linkFolder(testing.io, try fixture.path("games"), try fixture.path("way"));
+    const what: What = .{ .installation = try fixture.made("way/one") };
+    try fixture.expectRefused(.keeps, what, &.{try fixture.path("way/one/later")});
+    try fixture.expectRefused(.keeps, what, &.{try fixture.path("games/one/later")});
+}
+
+test "a place to keep that can't be looked at keeps the folder" {
+    // Windows says no more of such a link than that something is wrong, which the library then prints.
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const kept = try fixture.path("round");
+    try fixture.tmp.dir.symLink(testing.io, "round", "round", .{});
+    try fixture.expectRefused(.unreadable, .{ .installation = try fixture.made("games/one") }, &.{kept});
+}
+
+test "only a folder with the ending of a copy that isn't whole is one" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    // An empty one, and one with what such a copy holds.
+    try fixture.tmp.dir.createDirPath(testing.io, "games/empty");
+    try fixture.tmp.dir.createDirPath(testing.io, "games/two/unfinished/copy");
+    for ([_][]const u8{ "games/empty", "games/two" }) |name| {
+        try fixture.expectRefused(.other, .{ .copy = try fixture.path(name) }, &.{});
+        try fixture.expectThere(&.{name});
+    }
+}
+
+test "a link is deleted and not followed on a disk that doesn't tell what an entry is" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    try stand_in.linkFolder(testing.io, try fixture.path("mine"), try fixture.path("games/one/mods"));
+    const untelling = struct {
+        fn dirRead(userdata: ?*anyopaque, reader: *Io.Dir.Reader, entries: []Io.Dir.Entry) Io.Dir.Reader.Error!usize {
+            const count = try testing.io.vtable.dirRead(userdata, reader, entries);
+            for (entries[0..count]) |*entry| entry.kind = .unknown;
+            return count;
+        }
+    };
+    var vtable = testing.io.vtable.*;
+    vtable.dirRead = untelling.dirRead;
+    const parent = try fixture.tmp.dir.openDir(testing.io, "games", .{});
+    defer parent.close(testing.io);
+    try deleteOwn(fixture.memory.allocator(), .{ .userdata = testing.io.userdata, .vtable = &vtable }, parent, "one", try fixture.path("games/one"));
+    try fixture.expectGone("games/one");
+    try fixture.expectThere(&.{ "games/note", "mine/note", "mine/inside/note" });
+}
+
+test "another disk that is in the folder keeps its files" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const linux = std.os.linux;
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const place = try fixture.memory.allocator().dupeSentinel(u8, try fixture.path("games/one/saves/deep/er"), 0);
+    // Only an administrator can, such as the one of `unshare -rm`.
+    if (linux.errno(linux.mount("tests", place, "tmpfs", 0, 0)) != .SUCCESS) return error.SkipZigTest;
+    defer _ = linux.umount2(place, linux.MNT.DETACH);
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "games/one/saves/deep/er/other", .data = "kept" });
+    const stopped = (try fixture.delete(.{ .installation = try fixture.made("games/one") }, &.{})).stopped;
+    try testing.expectEqual(error.OtherDisk, stopped.err);
+    try testing.expectEqualStrings(place, stopped.path);
+    try fixture.expectThere(&.{ "games/one/saves/deep/er/other", "games/note" });
+}
+
+test "a folder says that it isn't whole from the first file that goes to the last" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const locked = try fixture.path("games/one/saves/deep/er");
+    var held: ?Io.File = null;
+    if (builtin.os.tag == .windows) {
+        held = try stand_in.holdFile(try std.fs.path.join(fixture.memory.allocator(), &.{ locked, "save" }));
+    } else if (!try stand_in.setWritable(testing.io, locked, false)) return error.SkipZigTest;
+    var installation = try fixture.made("games/one");
+    // Whatever the disk lists first, the mark tells whether something went.
+    const stopped = (try fixture.delete(.{ .installation = installation }, &.{})).stopped;
+    try testing.expectEqual(stopped.touched, try mark.isIn(testing.io, installation.folder));
+    // What an install left says so already, and goes on saying it.
+    installation.incomplete = true;
+    try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = "games/one/" ++ mark.name, .data = "" });
+    try testing.expect(try fixture.delete(.{ .installation = installation }, &.{}) == .stopped);
+    try testing.expect(try mark.isIn(testing.io, installation.folder));
+    if (held) |file| file.close(testing.io) else _ = try stand_in.setWritable(testing.io, locked, true);
+    try testing.expectEqual(Event.done, try fixture.delete(.{ .installation = installation }, &.{}));
+    try fixture.expectGone("games/one");
 }
 
 test "a file that can't be deleted is named, and whether anything was" {

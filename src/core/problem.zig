@@ -237,6 +237,7 @@ pub const Problem = union(enum) {
         const texts = strings.refusals;
         return switch (why) {
             .not_made => texts.not_made,
+            .another => texts.another,
             .root => texts.root,
             .link => texts.link,
             .keeps => |place| strings.fill(arena, texts.keeps, .{ .place = place }),

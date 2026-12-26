@@ -795,7 +795,7 @@ line that fits:
 | State | When | What it offers |
 |---|---|---|
 | Not found | The folder is gone, or the game isn't directly in it any more | Find it, remove from the list, and open the folder where there is one |
-| Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Resume the install, delete the files where the launcher made the folder, open the folder, remove from the list |
+| Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete`, or the folder has one of its own | Resume the install, delete the files where the launcher made the folder, open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
 | No engine, for one that stays on a version | That version isn't on the computer | Get the version back, follow updates again, choose an engine, open the folder |
@@ -815,8 +815,12 @@ folder of an install that stopped lacks files, the installation is incomplete, n
   its size is the one that its header gives, so one that is half copied counts as missing.
 - **`Incomplete`** is for the install to set before it starts (`Library.New.incomplete` or
   `Library.setIncomplete`), and to take off once it has succeeded. Deleting the files sets it too.
+- **The folder's own mark** (`src/core/mark.zig`) is the file `launcher-unfinished.txt`, which is there as
+  long as an install or a deletion hasn't ended. It says so of the folder itself, also once the folder is
+  off the list, moved, or added again. A folder without it that holds a whole game holds a game, whatever the
+  settings say: nothing is installed over it.
 - **Finding it** gives the installation another folder and keeps the rest. It then counts as a folder
-  the launcher didn't make.
+  the launcher didn't make, and is incomplete only when that folder has the mark.
 - **Removing** takes the entry out of the settings and leaves the files alone.
 
 ## Recognising a disc
@@ -927,14 +931,15 @@ It may wait first ("The first start").
    lacks the room that the game's description asks for (`Game.room`) and a margin of 200 MB.
 2. The installation goes on the list with its mark `Incomplete`, and the list is saved. If it can't be
    saved, nothing is installed. `Made` is `yes` only when step 1 made the folder: an empty folder that
-   was there isn't the launcher's.
-3. `src/core/install.zig` runs the game's `install`, a job of its own.
-4. The mark goes only when `install` returned `done`. After a failure, a cancel, or a launcher that
-   stopped halfway, it stays, whatever the folder holds.
+   was there isn't the launcher's. `MadeFolder` then says which folder it was: the number that the system
+   gives it on its disk, and when it was made. Another folder put at that path isn't the launcher's.
+3. `src/core/install.zig` puts the folder's own mark, then runs the game's `install`, a job of its own.
+4. Both marks go only when `install` returned `done` and the game is directly in the folder. After a
+   failure, a cancel, or a launcher that stopped halfway, they stay, whatever the folder holds.
 
 The launcher proposes `games/<the game's folder>` in its data folder, with a number after it where that
-one is taken. A folder that holds other files gives a warning. The folder of an installation with the
-mark is installed over, and the installation keeps its entry, so installing there again is how an install
+one is taken. A folder that holds other files gives a warning. A folder that has the mark of its own
+is installed over, and the installation keeps its entry, so installing there again is how an install
 is resumed.
 
 While it runs, the installation stays selected, and nothing else may use its folder or the engine
@@ -985,6 +990,8 @@ it does, and returns how it ended.
 | `passed` | A step that isn't done, since the player passed over its medium |
 | `warning` | Something the player should know, which stops nothing |
 | `making`, `left` | A folder is about to be made, for the settings to name it, or couldn't be removed |
+| `held` | That folder holds files of the game that couldn't be put back |
+| `looked` | What the game's folder is like at the end |
 | `missing` | The media whose part the folder lacks at the end |
 | `ended` | `done`, or a `Failure`: a reason that the launcher has words for, with the installer's own beside it |
 
@@ -1064,13 +1071,16 @@ played, so **it never gets the mark `Incomplete`**, and whatever stops it leaves
 1. The launcher looks at the folder again: the game has to be there, the folder writable, and the disk
    needs the room of what is added and the margin of an install.
 2. `Stage` makes the folder `launcher.partial` in the game's folder, so on the same disk, and the settings
-   name it as they do the folder of a copy ("Copying a game"). A launcher that is killed leaves only that
+   name it as they do the folder of a copy ("Copying a game"). A launcher that is killed leaves that
    folder, which the next start deletes.
 3. OpenReliant's installer writes there. It adds disc 2 or a translation to any folder that has the game's
    files, whatever they hold, so the stage has empty ones. The translation goes first: one that is wrong
    stops it before the discs are read.
 4. The files that were asked for are moved into the game's folder, each in one step, once all are whole.
-   When one can't be moved, those before it are put back. A cancel waits for the end of this.
+   When one can't be moved, those before it are put back. A cancel waits for the end of this. A launcher that
+   is killed here leaves a list of the files on the stage, `placing.txt`, and copies of those it replaced: the
+   next start puts them back before it deletes the stage (`stage.putBack`). A stage whose files can't be put
+   back stays, the launcher names it, and the next start tries again.
 
 Only those files change: the archives of the discs given, and the text for a translation or for the game's
 own text. The settings, the mods, the saved games and the rest are never opened. `Made` stays as it was, so
@@ -1091,6 +1101,9 @@ When the window is asked to close during an install, a completion, a copy, a del
 or while a mod or an archive of the engine is added, the launcher asks first (`src/screens/confirm.zig`).
 `Launcher.unfinished` says what would stop halfway. The question goes away when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
 aren't applied are asked about after that ("The mods").
+
+`Launcher.deinit` stops the jobs that change files and waits for them, and takes in all that they say
+(`Launcher.finish`): a mod, a copy or a version that was in its place or gone by then is recorded as such.
 
 ## Where a game can't go
 
@@ -1132,6 +1145,8 @@ version stays without a word, and is tried again after the next update.
   installations share, stops the copy and is named. Copying the link would make both installations write
   to the same files, and copying what it leads to could copy anything.
 
+A folder with the mark of an install or a deletion that didn't end isn't copied.
+
 After "Copy elsewhere", the installation is in the new folder, and the old one stays as it was. After
 "Duplicate", the copy is an installation of its own, with the same engine or staying on the same version, and with the launch options for every start. It is the one shown. An
 incomplete installation can't be duplicated.
@@ -1146,7 +1161,8 @@ with it.
 
 The job looks at the folder itself before anything is deleted, and refuses when:
 
-- the entry doesn't say that the launcher made the folder (`Made`), whatever its state;
+- the entry doesn't say that the launcher made the folder (`Made`), whatever its state, or the folder there
+  isn't the one it made (`MadeFolder`);
 - the path isn't a full one, or the folder is the root of a disk, on Linux and macOS also a folder where
   another disk is mounted;
 - the folder itself is a link to another one;
@@ -1162,8 +1178,9 @@ and no install starts while what a copy left is deleted. The folder of an instal
 A download can end meanwhile: its engine goes in the data folder, which has to stay.
 
 It then asks the launcher a last time, which answers no while the game runs, and which saves the mark
-`Incomplete` first. Nothing is deleted when the settings can't be saved. A launcher that stops halfway
-leaves the installation in the list as incomplete.
+`Incomplete` first. Nothing is deleted when the settings can't be saved. The folder gets its own mark before
+the first file goes, and loses it last, so what a launcher that stops halfway leaves is incomplete, in the
+list or out of it.
 
 A link in the folder is deleted, and what it leads to stays, on Windows junctions included. A disk mounted
 in the folder stops the deletion. So does the first file that can't be deleted: on Windows it is tried
@@ -1320,7 +1337,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Version` (the version it stays on, which it has in place of `Engine`), `Made`: `yes` when the launcher made the folder, otherwise `no`, `Option <id>` for each launch option that is kept, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media, and `Whole1`, `Whole2`: the engine and its version, for one that it had copied whole when it stopped, and `Option-` with an option's id: the advanced options that aren't at their default |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Version` (the version it stays on, which it has in place of `Engine`), `Made`: `yes` when the launcher made the folder, otherwise `no`, `MadeFolder`: which one it made, without which `Made` counts as `no`, `Option <id>` for each launch option that is kept, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media, and `Whole1`, `Whole2`: the engine and its version, for one that it had copied whole when it stopped, and `Option-` with an option's id: the advanced options that aren't at their default |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet, or the stage of a completion |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |

@@ -11,7 +11,7 @@ const DataFolder = @import("data_folder.zig").DataFolder;
 const contract = @import("game.zig");
 const Game = contract.Game;
 const disk = @import("disk.zig");
-const paths = @import("paths.zig");
+const mark = @import("mark.zig");
 const stand_in = @import("stand_in.zig");
 
 /// The room to leave on the disk, in bytes: the disk may hold the files in larger pieces than they are,
@@ -24,7 +24,9 @@ pub const Found = union(enum) {
     free,
     /// It holds files, and not the game.
     filled,
-    /// An install into it didn't end. The next one goes over what is there.
+    /// An install into it didn't end, as the folder says itself (`mark.zig`): that one was here may be
+    /// all that the settings know, and the player has put a game of theirs there since. The next install
+    /// goes over what is there.
     unfinished,
     /// It holds the game.
     game,
@@ -48,15 +50,8 @@ pub const Question = struct {
     game: *const Game,
     /// The launcher's own folder, or null when it has none.
     data: ?DataFolder,
-    /// The folders of the installations whose install didn't end.
-    unfinished: []const []const u8,
     /// How many bytes the install writes. Null when it isn't known yet.
     room: ?u64,
-
-    fn isUnfinished(question: Question, arena: Allocator, path: []const u8) Allocator.Error!bool {
-        for (question.unfinished) |folder| if (try paths.same(arena, folder, path)) return true;
-        return false;
-    }
 };
 
 /// Looks at the folder `path`, a full path, and leaves nothing in it.
@@ -69,7 +64,7 @@ pub fn look(arena: Allocator, io: Io, question: Question, path: []const u8) cont
 
 fn lookIn(arena: Allocator, io: Io, question: Question, path: []const u8) !Found {
     if (question.data) |data| if (try data.reserves(arena, io, path)) return .reserved;
-    const unfinished = try question.isUnfinished(arena, path);
+    const unfinished = try mark.isIn(io, path);
     var found: Found = if (unfinished) .unfinished else .free;
     // What the install writes over gives its room back.
     var regained: u64 = 0;
@@ -111,9 +106,17 @@ fn nearest(io: Io, path: []const u8) Io.Cancelable![]const u8 {
 }
 
 pub const Ready = union(enum) {
-    /// The folder is there and can be written to. `made` says that it wasn't there before.
-    ready: struct { made: bool },
+    ready: Prepared,
     refused: Found,
+};
+
+/// A folder that is there and can be written to.
+pub const Prepared = struct {
+    /// Whether it wasn't there before.
+    made: bool,
+    /// Whether it holds what an install that didn't end left.
+    unfinished: bool,
+    origin: ?disk.Origin,
 };
 
 /// Looks at the folder `path` again, and makes it if it isn't there.
@@ -124,7 +127,7 @@ pub fn prepare(arena: Allocator, io: Io, question: Question, path: []const u8) c
         error.Canceled => |canceled| return canceled,
         else => |other| return .{ .refused = .{ .unwritable = other } },
     };
-    return .{ .ready = .{ .made = made } };
+    return .{ .ready = .{ .made = made, .unfinished = found == .unfinished, .origin = try disk.originAt(io, path) } };
 }
 
 /// Makes the folder and tries to write in it. Returns whether it made it.
@@ -153,7 +156,7 @@ pub fn propose(arena: Allocator, io: Io, question: Question, parent: []const u8)
     while (true) : (number += 1) {
         const name = if (number == 1) question.game.folder else try std.fmt.allocPrint(arena, "{s} {d}", .{ question.game.folder, number });
         const path = try std.fs.path.join(arena, &.{ parent, name });
-        if (try question.isUnfinished(arena, path) or try isEmpty(io, path)) return path;
+        if (try mark.isIn(io, path) or try isEmpty(io, path)) return path;
     }
 }
 
@@ -174,7 +177,7 @@ fn isEmpty(io: Io, path: []const u8) Io.Cancelable!bool {
 const Fixture = struct {
     memory: std.heap.ArenaAllocator,
     tmp: testing.TmpDir,
-    question: Question = .{ .game = &stand_in.game, .data = null, .unfinished = &.{}, .room = null },
+    question: Question = .{ .game = &stand_in.game, .data = null, .room = null },
 
     fn init() Fixture {
         return .{ .memory = .init(testing.allocator), .tmp = testing.tmpDir(.{ .iterate = true }) };
@@ -222,7 +225,7 @@ test "a folder says what is there already" {
     try testing.expect(try fixture.look("game") == .game);
     try testing.expect((try fixture.look("other/notes.txt")).unwritable == error.NotDir);
     // An install that stopped may have left what looks like the game.
-    fixture.question.unfinished = &.{try fixture.path("game")};
+    try fixture.makeFile("game", mark.name);
     try testing.expect(try fixture.look("game") == .unfinished);
 }
 
@@ -242,14 +245,13 @@ test "a folder in the launcher's own data is refused, and nothing is made there"
     var fixture: Fixture = .init();
     defer fixture.deinit();
     fixture.question.data = .{ .path = try fixture.path("data") };
-    try fixture.tmp.dir.createDirPath(testing.io, "data/engines");
+    try fixture.makeFile("data/engines/one/1.1.0", mark.name);
     try stand_in.linkFolder(testing.io, try fixture.path("data/engines"), try fixture.path("link"));
-    for ([_][]const u8{ "data/engines/one/1.1.0", "link/one" }) |name| {
+    for ([_][]const u8{ "data/engines/one/1.1.0", "data/engines/two", "link/one" }) |name| {
         // Even for an install that didn't end there.
-        fixture.question.unfinished = &.{try fixture.path(name)};
         try testing.expect((try fixture.prepare(name)).refused == .reserved);
     }
-    try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "data/engines/one", .{}));
+    try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "data/engines/two", .{}));
     try testing.expect((try fixture.prepare("data/games/one")).ready.made);
 }
 
@@ -282,6 +284,6 @@ test "the folder proposed is a free one, or the one of an install that didn't en
     try testing.expectEqualStrings("Stand-in", try fixture.propose());
     try fixture.makeFile("games/Stand-in", "game.dat");
     try testing.expectEqualStrings("Stand-in 2", try fixture.propose());
-    fixture.question.unfinished = &.{try fixture.path("games/Stand-in")};
+    try fixture.makeFile("games/Stand-in", mark.name);
     try testing.expectEqualStrings("Stand-in", try fixture.propose());
 }

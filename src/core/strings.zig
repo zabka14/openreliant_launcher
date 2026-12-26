@@ -572,7 +572,7 @@ pub const states = struct {
     pub const partial = "Ready to play, without {lacks} of {media}. You can add them.";
     pub const incomplete = "{game} can't be played: its install, or its deletion, didn't finish. Resume the install, or delete what is there.";
     /// In a folder that the launcher didn't make.
-    pub const incomplete_there = "{game} can't be played: its install didn't finish. Resume the install, or remove it from the list. The folder was there before, so the launcher doesn't delete it.";
+    pub const incomplete_there = "{game} can't be played: its install didn't finish. Resume the install, or remove it from the list. The launcher deletes only a folder it made, and this isn't one.";
     pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
     pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
     pub const disc_files = "The folder holds the files of a disc now, not {game}. Find where the game is now, or remove it from the list.";
@@ -695,6 +695,7 @@ pub const mod_refusals = struct {
 /// Why the launcher doesn't delete a folder (`src/core/delete.zig`), to follow "because".
 pub const refusals = struct {
     pub const not_made = "the launcher didn't make it";
+    pub const another = "it isn't the folder that the launcher made, but another one with its name";
     pub const root = "it is the root of a disk";
     pub const link = "it is a link to another folder";
     pub const keeps = "it holds {place}, which has to stay";
@@ -702,6 +703,9 @@ pub const refusals = struct {
     pub const other = "it doesn't hold {game} any more";
     pub const unreadable = "the launcher can't tell what it is: {reason}";
 };
+
+/// What the file says that marks a game's folder as not whole (`src/core/mark.zig`).
+pub const mark = "OpenReliant Launcher was installing or deleting a game in this folder, and hasn't finished. What is here may look whole and isn't. The launcher deletes this file once the game is installed.\n";
 
 /// The file kept when the game stops with an error (`src/core/crash.zig`).
 pub const crash = struct {
@@ -790,6 +794,7 @@ pub fn reason(err: anyerror) []const u8 {
         error.StreamTooLong => "it writes too much",
         error.Reserved => "the launcher keeps its own files there",
         error.InsideItself => "it is inside the folder to copy",
+        error.Unfinished => "an install or a deletion there didn't finish",
         error.LinkToFolder => "it is a link to another folder",
         error.NotOurs => "something else has the name .launcher in the folder of the mods",
         error.OtherDisk => "it is on another disk",
