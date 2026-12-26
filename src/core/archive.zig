@@ -8,6 +8,7 @@ const flate = std.compress.flate;
 const Crc32 = std.hash.Crc32;
 
 const stand_in_archive = @import("stand_in_archive.zig");
+const tar = @import("tar.zig");
 
 pub const Kind = enum {
     zip,
@@ -23,6 +24,30 @@ pub const Kind = enum {
         return null;
     }
 };
+
+/// The extensions of the archives, without their first dot and split by semicolons, as the system's
+/// dialogs take them.
+pub const extensions = "zip;tar.gz;tgz";
+
+/// Whether the file at `path` is one that the player means as an archive: it is one by its first
+/// bytes, or by its name, which a damaged one still has.
+pub fn isMeant(io: Io, path: []const u8) Io.Cancelable!bool {
+    var known = std.mem.tokenizeScalar(u8, extensions, ';');
+    while (known.next()) |extension| {
+        if (!std.ascii.endsWithIgnoreCase(path, extension)) continue;
+        if (std.mem.endsWith(u8, path[0 .. path.len - extension.len], ".")) return true;
+    }
+    const file = Io.Dir.cwd().openFile(io, path, .{}) catch |err| return switch (err) {
+        error.Canceled => |canceled| canceled,
+        else => false,
+    };
+    defer file.close(io);
+    const kind = Kind.of(io, file) catch |err| return switch (err) {
+        error.Canceled => |canceled| canceled,
+        else => false,
+    };
+    return kind != null;
+}
 
 /// What an archive may hold at most, so that a hostile one doesn't fill the disk.
 pub const Limits = struct {
@@ -63,8 +88,16 @@ const Unpacker = struct {
     write_buffer: [16 * 1024]u8 = undefined,
 
     fn zip(unpacker: *Unpacker, in: *Io.File.Reader) Error!void {
+        const size = in.getSize() catch |err| return readError(in, err);
+        const end = std.zip.EndRecord.findFile(in) catch |err| return readError(in, err);
+        // It has over 65534 entries, or its directory is past 4 GB.
+        if (end.need_zip64()) return error.ArchiveTooLarge;
         var entries = std.zip.Iterator.init(in) catch |err| return readError(in, err);
-        while (entries.next() catch |err| return readError(in, err)) |entry| {
+        while (true) {
+            try checkHeader(&entries);
+            const entry = (entries.next() catch |err| return readError(in, err)) orelse break;
+            // The system takes no place in a file that is higher than the highest signed number.
+            if (entry.file_offset > size) return error.DamagedArchive;
             var name_buffer: [std.math.maxInt(u16)]u8 = undefined;
             // Some programs write a Windows separator.
             const name = entry.getFilename(in, &name_buffer, .{ .allow_backslashes = true }) catch |err| return switch (err) {
@@ -93,31 +126,35 @@ const Unpacker = struct {
         }
     }
 
+    /// Refuses the header that the standard library is about to read when its lengths would make the
+    /// library crash: it adds them up in 16 bits.
+    fn checkHeader(entries: *std.zip.Iterator) Error!void {
+        if (entries.cd_record_index == entries.cd_record_count) return;
+        const in = entries.input;
+        in.seekTo(entries.cd_zip_offset + entries.cd_record_offset) catch |err| return readError(in, err);
+        const header = in.interface.takeStruct(std.zip.CentralDirectoryFileHeader, .little) catch |err| return readError(in, err);
+        const length = @sizeOf(std.zip.CentralDirectoryFileHeader) + @as(u32, header.filename_len) + header.extra_len + header.comment_len;
+        if (length > std.math.maxInt(u16)) return error.DamagedArchive;
+    }
+
     fn tarGz(unpacker: *Unpacker, in: *Io.File.Reader) Error!void {
         var window: [flate.max_window_len]u8 = undefined;
         var decompress: flate.Decompress = .init(&in.interface, .gzip, &window);
         var hash_buffer: [16 * 1024]u8 = undefined;
         var hashed = decompress.reader.hashed(Crc32.init(), &hash_buffer);
-        const tar = &hashed.reader;
-
-        var name_buffer: [Io.Dir.max_path_bytes]u8 = undefined;
-        var link_buffer: [Io.Dir.max_path_bytes]u8 = undefined;
-        var entries: std.tar.Iterator = .init(tar, .{ .file_name_buffer = &name_buffer, .link_name_buffer = &link_buffer });
+        var entries: tar.Reader = .{ .in = &hashed.reader };
         while (entries.next() catch |err| return switch (err) {
-            // A hard link, a device, and the like.
-            error.TarUnsupportedHeader => error.UnsafeArchive,
+            error.UnsupportedEntry => error.UnsafeArchive,
             else => |other| readError(in, other),
         }) |entry| {
             const path = try unpacker.enter(entry.name, entry.size);
             switch (entry.kind) {
-                .directory => try unpacker.makeFolder(path),
-                .sym_link => return error.UnsafeArchive,
+                .folder => try unpacker.makeFolder(path),
                 .file => {
-                    const owner_runs = 0o100;
-                    const file = try unpacker.create(path, entry.mode & owner_runs != 0);
+                    const file = try unpacker.create(path, entry.executable);
                     defer file.close(unpacker.io);
                     var out = file.writer(unpacker.io, &unpacker.write_buffer);
-                    entries.streamRemaining(entry, &out.interface) catch |err| return switch (err) {
+                    entries.stream(&out.interface) catch |err| return switch (err) {
                         error.WriteFailed => out.err.?,
                         else => |other| readError(in, other),
                     };
@@ -127,7 +164,7 @@ const Unpacker = struct {
         }
         // What follows the last entry, up to the checksum, which the standard library reads but
         // doesn't check.
-        _ = tar.discardRemaining() catch |err| return readError(in, err);
+        _ = hashed.reader.discardRemaining() catch |err| return readError(in, err);
         if (hashed.hasher.final() != decompress.container_metadata.gzip.crc) return error.DamagedArchive;
     }
 
@@ -140,7 +177,11 @@ const Unpacker = struct {
     }
 
     fn makeFolder(unpacker: *Unpacker, path: []const u8) Error!void {
-        if (path.len > 0) try unpacker.to.createDirPath(unpacker.io, path);
+        if (path.len > 0) unpacker.to.createDirPath(unpacker.io, path) catch |err| return switch (err) {
+            // Another entry of that name is a file.
+            error.NotDir, error.PathAlreadyExists => error.DamagedArchive,
+            else => |other| other,
+        };
     }
 
     /// Creates the file at `path`, and the folders it is in. Two entries of the same name refuse the
@@ -185,6 +226,8 @@ fn safePath(buffer: []u8, name: []const u8) ?[]const u8 {
 }
 
 fn isSafeName(name: []const u8) bool {
+    // What the systems take at most.
+    if (name.len > 255) return false;
     if (!std.unicode.utf8ValidateSlice(name)) return false;
     for (name) |byte| switch (byte) {
         // A colon names a drive or a stream of a file on Windows.
@@ -282,6 +325,13 @@ test "an entry that would land outside the folder refuses the archive" {
             try testing.expectError(error.FileNotFound, fixture.to.access(testing.io, "out.txt", .{}));
         }
     }
+    // Longer than a name can be.
+    const long: [256]u8 = @splat('n');
+    var named: Fixture = try .create();
+    defer named.destroy();
+    for (std.enums.values(Kind)) |kind| {
+        try testing.expectError(error.UnsafeArchive, named.unpackEntries(kind, &.{.{ .name = &long, .data = "out" }}, roomy));
+    }
     // Written the Windows way.
     var fixture: Fixture = try .create();
     defer fixture.destroy();
@@ -339,7 +389,76 @@ test "a damaged archive is refused" {
         var twice: Fixture = try .create();
         defer twice.destroy();
         try testing.expectError(error.DamagedArchive, twice.unpackEntries(kind, &.{ .{ .name = "one" }, .{ .name = "one" } }, roomy));
+        // A file that is a folder too.
+        try testing.expectError(error.DamagedArchive, twice.unpackEntries(kind, &.{ .{ .name = "both" }, .{ .name = "both/one" } }, roomy));
     }
+}
+
+test "a tar with sizes that no file has is refused" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    const huge = [_]u8{ 0x80, 0, 0, 0 } ++ @as([8]u8, @splat(0xff));
+    for ([_]stand_in_archive.TarHeader{
+        .{ .name = "top/file", .size = huge },
+        // The entries that describe the next one: a long name, a long link, and attributes.
+        .{ .kind = 'L', .size = huge },
+        .{ .kind = 'K', .size = huge },
+        .{ .kind = 'x', .size = huge },
+        .{ .kind = 'g', .size = huge },
+        .{ .kind = 'x', .size = "00000000035 ".*, .data = "29 size=18446744073709551615\n" },
+        // As large as a size can be, and more than the archive holds.
+        .{ .kind = 'x', .size = "00000000034 ".*, .data = "28 size=9223372036854775807\n" },
+        .{ .kind = 'g', .size = "777777777777".* },
+    }) |header| {
+        var fixture: Fixture = try .create();
+        defer fixture.destroy();
+        const bytes = try stand_in_archive.tarOf(arena, &.{ header, .{ .name = "top/next" } });
+        const result = fixture.unpackBytes(bytes, roomy);
+        try testing.expect(result == error.DamagedArchive or result == error.ArchiveTooLarge or result == error.UnsafeArchive);
+    }
+}
+
+test "a zip with sizes and places that no file has is refused" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    const entries: []const Entry = &.{ .{ .name = "top/one", .data = "one" }, .{ .name = "top/two", .data = "two" } };
+    const whole = try stand_in_archive.make(arena, .zip, entries);
+    const directory = std.mem.findPos(u8, whole, 0, &std.zip.central_file_header_sig).?;
+    const end = whole.len - @sizeOf(std.zip.EndRecord);
+    for ([_]struct { usize, []const u8 }{
+        // The lengths of a name, of what follows it and of a comment, which are over 65535 together.
+        .{ directory + 28, &@as([6]u8, @splat(0xff)) },
+        .{ directory + 30, &.{ 0, 0, 0xff, 0xff } },
+        // Where a file is, and where the directory is.
+        .{ directory + 42, &.{ 0xfe, 0xff, 0xff, 0xff } },
+        .{ end + 16, &.{ 0xfe, 0xff, 0xff, 0xff } },
+        .{ end + 12, &.{ 0xfe, 0xff, 0xff, 0xff } },
+    }) |change| {
+        const at, const bytes = change;
+        const changed = try arena.dupe(u8, whole);
+        @memcpy(changed[at..][0..bytes.len], bytes);
+        var fixture: Fixture = try .create();
+        defer fixture.destroy();
+        try testing.expectError(error.DamagedArchive, fixture.unpackBytes(changed, roomy));
+    }
+    // The end says that the places are elsewhere, in records of 64 bits.
+    const changed = try arena.dupe(u8, whole);
+    @memset(changed[end + 16 ..][0..4], 0xff);
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    try testing.expectError(error.ArchiveTooLarge, fixture.unpackBytes(changed, roomy));
+
+    // The header of a file has a place of 64 bits after the name.
+    const one = try stand_in_archive.make(arena, .zip, entries[0..1]);
+    const header = std.mem.findPos(u8, one, 0, &std.zip.central_file_header_sig).?;
+    const field = [_]u8{ 1, 0, 8, 0 } ++ @as([8]u8, @splat(0xff));
+    const far = try std.mem.concat(arena, u8, &.{ one[0 .. one.len - @sizeOf(std.zip.EndRecord)], &field, one[one.len - @sizeOf(std.zip.EndRecord) ..] });
+    far[header + 30] = field.len;
+    @memset(far[header + 42 ..][0..4], 0xff);
+    far[far.len - 10] += field.len;
+    try testing.expectError(error.DamagedArchive, fixture.unpackBytes(far, roomy));
 }
 
 test "a file that is no archive is told apart" {
