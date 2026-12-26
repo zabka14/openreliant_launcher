@@ -9,11 +9,15 @@ test {
     _ = @import("main.zig");
     _ = @import("core/condition.zig");
     _ = @import("core/copy.zig");
+    _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
     _ = @import("core/disk.zig");
     _ = @import("core/engines.zig");
     _ = @import("core/game.zig");
+    _ = @import("core/held.zig");
     _ = @import("core/ini.zig");
+    _ = @import("core/instance.zig");
+    _ = @import("core/pace.zig");
     _ = @import("core/job.zig");
     _ = @import("core/settings.zig");
     _ = @import("core/library.zig");

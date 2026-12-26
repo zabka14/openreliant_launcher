@@ -51,6 +51,14 @@ pub const Home = struct {
             page.open(.buttons);
             defer page.close();
             drawActions(view);
+            if (launcher.notice) |notice| {
+                if (notice.log) |path| if (widgets.button(strings.home.open_log, .{})) {
+                    view.open = .{ .file = path };
+                };
+                if (notice.report) |address| if (widgets.button(strings.home.report, .{})) {
+                    view.open = .{ .page = address };
+                };
+            }
         }
     }
 
@@ -96,7 +104,9 @@ pub const Home = struct {
                 .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
                 .choose_engine => view.pick = enginePick(launcher),
                 .remove => view.remove = true,
-                .open_folder => view.open_folder = true,
+                .open_folder => if (folder) |path| {
+                    view.open = .{ .folder = path };
+                },
             }
         }
     }
@@ -138,7 +148,7 @@ pub const Home = struct {
     /// Where the player is, when nothing went wrong.
     fn situation(launcher: *const Launcher) []const u8 {
         const game = launcher.game.name;
-        if (launcher.playing != null) return gui.fill(strings.home.playing, .{ .game = game });
+        if (launcher.gameRuns()) return gui.fill(strings.home.playing, .{ .game = game });
         if (launcher.copying) |copying| {
             if (copying.job.isCanceled()) return strings.home.stopping;
             return gui.fill(strings.home.copying, .{ .game = game, .folder = copying.parent });

@@ -5,6 +5,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
 const dialogs = @import("platform/dialog.zig");
 const open = @import("platform/open.zig");
@@ -14,10 +15,16 @@ const Screen = screens.Screen;
 const views = @import("screens/view.zig");
 const gui = @import("ui/gui.zig");
 
+/// What the window does when the game starts.
+pub const WhilePlaying = enum { stay, minimize, close };
+
 pub const App = struct {
     launcher: *Launcher,
-    window: *const Window,
+    window: *Window,
+    /// Null when the launcher has no data folder to itself.
+    instance: ?*Instance = null,
     version: []const u8,
+    while_playing: WhilePlaying = .minimize,
     dialog: dialogs.Dialog,
     /// What the open dialog is for.
     picking: views.Pick.What = .game_folder,
@@ -32,6 +39,15 @@ pub const App = struct {
             .failed => |why| try app.launcher.report(.{ .no_dialog = why }),
         };
         try app.launcher.update();
+        if (app.launcher.takeTurn()) |turn| switch (turn) {
+            .started => switch (app.while_playing) {
+                .stay => {},
+                .minimize => app.window.stepAside(),
+                .close => app.window.close_asked = true,
+            },
+            .ended => app.window.comeBack(),
+        };
+        if (app.instance) |instance| if (instance.called()) app.window.show();
     }
 
     /// Does what the last dialog was for with `path`, which the player chose.
@@ -52,11 +68,20 @@ pub const App = struct {
         if (view.play) try app.launcher.play();
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.cancel_copy) app.launcher.cancelCopy();
-        if (app.launcher.installation()) |installation| {
-            if (view.open_folder) if (try open.folder(gui.frameArena(), installation.folder)) |why| {
-                try app.launcher.report(.{ .folder_not_opened = .{ .folder = installation.folder, .reason = why } });
+        // An open dialog may be for the installation shown, so that one stays.
+        if (view.remove and !app.dialog.isOpen()) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
+        if (view.open) |what| {
+            const arena = gui.frameArena();
+            // A copy, since it may be the notice's, which the report takes the place of.
+            const name = try arena.dupe(u8, switch (what) {
+                inline else => |name| name,
+            });
+            const failed = switch (what) {
+                .file => try open.file(arena, name),
+                .folder => try open.folder(arena, name),
+                .page => try open.page(arena, name),
             };
-            if (view.remove) try app.launcher.remove(installation.id);
+            if (failed) |why| try app.launcher.report(.{ .not_opened = .{ .what = name, .why = why } });
         }
     }
 

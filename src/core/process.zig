@@ -51,11 +51,13 @@ pub fn run(arena: Allocator, io: Io, argv: []const []const u8, limits: Limits) E
     return .{ .term = term, .stdout = try reader.toOwnedSlice(0), .stderr = try reader.toOwnedSlice(1) };
 }
 
-/// Where the outputs of a program that `start` starts go: nowhere, a file, or a pipe that the
-/// caller reads.
+/// What a program that `start` starts is given.
 pub const Outputs = struct {
+    /// Where its outputs go: nowhere, a file, or a pipe that the caller reads.
     stdout: std.process.SpawnOptions.StdIo = .ignore,
     stderr: std.process.SpawnOptions.StdIo = .ignore,
+    /// Files that it holds for as long as it runs (`held.zig`).
+    held: []const Io.File = &.{},
 };
 
 /// Starts the program whose path is `argv[0]`, for the caller to wait for or to stop.
@@ -67,6 +69,7 @@ pub fn start(io: Io, argv: []const []const u8, outputs: Outputs) std.process.Spa
         .stdin = .ignore,
         .stdout = outputs.stdout,
         .stderr = outputs.stderr,
+        .inherit_files = outputs.held,
         .create_no_window = true,
     });
 }

@@ -1,46 +1,61 @@
-//! Showing a folder in the system's own file manager.
+//! Opening something outside the launcher, with the program the player's system has for it. Only
+//! what the player clicked for is opened.
 
 const std = @import("std");
 const builtin = @import("builtin");
-const c = @import("c");
 const Allocator = std.mem.Allocator;
+const c = @import("c");
 
-/// Opens the folder at the full path `path`. Returns why it didn't open, in the system's words, or
-/// null.
+/// Opens the web page `address` in the browser. Returns why it couldn't, in the system's words.
+pub fn page(arena: Allocator, address: []const u8) Allocator.Error!?[]const u8 {
+    std.debug.assert(std.mem.startsWith(u8, address, "https://"));
+    return open(arena, address);
+}
+
+/// Opens the text file at the full path `path`. Returns why it couldn't, in the system's words.
+pub fn file(arena: Allocator, path: []const u8) Allocator.Error!?[]const u8 {
+    return open(arena, try fileAddress(arena, builtin.os.tag, path));
+}
+
+/// Shows the folder at the full path `path` in the system's file manager. Returns why it couldn't, in
+/// the system's words.
 pub fn folder(arena: Allocator, path: []const u8) Allocator.Error!?[]const u8 {
-    if (c.SDL_OpenURL(try address(arena, path))) return null;
-    return try arena.dupe(u8, std.mem.span(c.SDL_GetError()));
+    return open(arena, try folderAddress(arena, builtin.os.tag, path));
 }
 
-/// What SDL is given for the folder at `path`: an address, or on Windows the path itself, whose
-/// addresses can't hold every name.
-fn address(arena: Allocator, path: []const u8) Allocator.Error![:0]const u8 {
-    if (builtin.os.tag == .windows) {
-        // With a separator at the end, it can't be taken for a program of the same name beside it.
-        const separator = if (std.mem.endsWith(u8, path, "\\") or std.mem.endsWith(u8, path, "/")) "" else "\\";
-        return std.mem.concatWithSentinel(arena, u8, &.{ path, separator }, 0);
-    }
-    var written: std.Io.Writer.Allocating = .init(arena);
-    written.writer.writeAll("file://") catch return error.OutOfMemory;
-    std.Uri.Component.percentEncode(&written.writer, path, isPlain) catch return error.OutOfMemory;
-    return written.toOwnedSliceSentinel(0);
+fn folderAddress(arena: Allocator, os: std.Target.Os.Tag, path: []const u8) Allocator.Error![]const u8 {
+    const address = try fileAddress(arena, os, path);
+    // On Windows, without a separator at the end, it could be taken for a program of the same name
+    // beside it, and run it.
+    if (os != .windows or std.mem.endsWith(u8, path, "\\") or std.mem.endsWith(u8, path, "/")) return address;
+    return std.mem.concat(arena, u8, &.{ address, "\\" });
 }
 
-fn isPlain(character: u8) bool {
-    return switch (character) {
-        'a'...'z', 'A'...'Z', '0'...'9', '-', '.', '_', '~', '/' => true,
-        else => false,
-    };
-}
-
-test address {
+test folderAddress {
     var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer memory.deinit();
     const arena = memory.allocator();
-    if (builtin.os.tag == .windows) {
-        try std.testing.expectEqualStrings("C:\\My Games\\one\\", try address(arena, "C:\\My Games\\one"));
-        try std.testing.expectEqualStrings("C:\\", try address(arena, "C:\\"));
-    } else {
-        try std.testing.expectEqualStrings("file:///my%20games/one%23%C3%A9", try address(arena, "/my games/one#\u{e9}"));
-    }
+    try std.testing.expectEqualStrings("C:\\My Games\\one\\", try folderAddress(arena, .windows, "C:\\My Games\\one"));
+    try std.testing.expectEqualStrings("C:\\", try folderAddress(arena, .windows, "C:\\"));
+    try std.testing.expectEqualStrings("file:///games/one", try folderAddress(arena, .linux, "/games/one"));
+}
+
+/// Windows takes the path as it is, and may misread an address with other letters than ASCII's in
+/// it. The other systems take an address.
+fn fileAddress(arena: Allocator, os: std.Target.Os.Tag, path: []const u8) Allocator.Error![]const u8 {
+    if (os == .windows) return path;
+    return std.fmt.allocPrint(arena, "file://{f}", .{std.fmt.alt(std.Uri.Component{ .raw = path }, .formatPath)});
+}
+
+fn open(arena: Allocator, address: []const u8) Allocator.Error!?[]const u8 {
+    if (c.SDL_OpenURL(try arena.dupeSentinel(u8, address, 0))) return null;
+    return try arena.dupe(u8, std.mem.span(c.SDL_GetError()));
+}
+
+test fileAddress {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    try std.testing.expectEqualStrings("file:///home/a%20b/%C3%A9%23.txt", try fileAddress(arena, .linux, "/home/a b/\u{e9}#.txt"));
+    try std.testing.expectEqualStrings("C:\\a b\\log.txt", try fileAddress(arena, .windows, "C:\\a b\\log.txt"));
 }

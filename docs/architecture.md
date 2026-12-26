@@ -57,6 +57,9 @@ holds it, and what the engine is given to play it. `src/games/` answers for each
 | `src/core/copy.zig` | Copying a game's folder into a new one |
 | `src/core/disk.zig` | The room left on a disk |
 | `src/core/launch.zig` | Starting the game, and how it ended |
+| `src/core/held.zig` | Files that a running program holds, which tell that it still runs |
+| `src/core/crash.zig` | What is kept when the game stops with an error |
+| `src/core/instance.zig` | One launcher at a time on a data folder |
 | `src/core/process.zig` | Running another program with no console window and nothing on its standard input |
 
 An engine is `managed` when it is in the launcher's own folder, and `external` when the player
@@ -64,11 +67,44 @@ picked its program: the launcher runs it where it is, and never changes or delet
 run to ask for its version only when its name starts with the engine's, and is refused when it
 answers anything else, or a version older than the oldest the launcher drives.
 
-Nothing is changed in the folder the player picks. When it doesn't hold the game and a folder directly in it
-does, the launcher takes that one.
+Nothing is changed in the folder the player picks. When it doesn't hold the game and a folder
+directly in it does, the launcher takes that one.
 
-The game goes on when the launcher closes. What the engine writes to its standard error goes to a
-file, since the reason a game stopped isn't always in the engine's log.
+## While the game runs
+
+`Launcher.gameRuns` is the one place that says whether the game runs. While it does, the launcher
+starts no other game and changes neither the folder nor the engine. Whatever writes the game's files
+or changes an engine asks it first.
+
+The window minimizes once the game has started, and comes back when it ends. `App.while_playing` can
+also make it stay or close. The launcher learns of both moments from `Launcher.takeTurn`.
+
+The game goes on when the launcher closes. The launcher gives it a file to hold, `game.running`, and
+one that is opened later finds the file held and waits for the game to end. The system lets go of
+the file when the game ends, however it ends, so there is no process id to mistake for another's. On
+Windows the file is open without letting others write to it, and elsewhere it has a lock that the
+game shares. This has limits:
+
+- a launcher opened during the game doesn't learn how it ended, so it keeps nothing after a crash;
+- the launcher doesn't know of a game started without it, or by a launcher with another data folder;
+- **Unverified:** a data folder on a network disk may not keep the lock once the launcher closes.
+
+What the engine writes to its standard error goes to a file, since the reason a game stopped isn't
+always in the engine's log. When the game ends with anything but success, the launcher shows the
+engine's reason and sets one file aside in `logs/`: how the game ended, the last 64 KiB of its
+standard error, and its log, of which it takes the last 8 MiB. It keeps the last 10 of these files.
+A log older than the run is left out. The home screen then has a button that opens the file, and one
+that opens the page to report a problem, both from the engine's description. Nothing outside the
+launcher opens without a click.
+
+## One launcher at a time
+
+The launcher holds `launcher.lock` in its data folder while it runs. Launchers with different data
+folders don't meet, and one that crashed leaves nothing in the way. A second start makes
+`launcher.call`; the launcher that runs takes the file away and shows its window, and the second one
+exits. If the first one closes in the meantime, the second takes its place. If it doesn't answer in
+5 seconds, the second gives up. Some systems don't let a program bring its window to the front, and
+only mark it as asking for attention.
 
 ## The states of an installation
 
@@ -89,7 +125,7 @@ folder of an install that stopped lacks files, the installation is incomplete, n
 
 - **Writing** is tried by making a file with a random name in the folder and removing it at once, which
   a cancel can't interrupt. The game runs from a folder it can't write to, but keeps no settings, saves
-  or mods, so Play stays there after the copy.
+  or mods, so Play is still offered.
 - **An external engine** is asked for its version again, since the player may have replaced its program.
   A new version is kept in the settings. A managed engine only has to be there.
 - **`Incomplete`** is for the install to set before it starts (`Library.New.incomplete` or
@@ -150,6 +186,10 @@ the user (`src/platform/user_folder.zig`).
 |---|---|
 | `launcher.ini` | The settings |
 | `launcher.log` | The launcher's own log. Not written yet |
+| `launcher.lock` | Nothing. Held by the launcher while it runs |
+| `launcher.call` | Nothing. There while a second start asks for the window of the first |
+| `game.running` | Nothing. Held by the game while it runs, and there after |
+| `logs/crash-<date>-<time>.txt` | What was set aside when the game stopped with an error, named after the time in UTC |
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
 | `engines/`, `downloads/`, `cache/`, `games/` | Named for later, and not made yet |
 
