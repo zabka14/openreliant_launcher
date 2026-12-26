@@ -14,6 +14,10 @@ pub const View = struct {
     go: ?Screen = null,
     /// Set to start the game.
     play: bool = false,
+    /// Set to download the engine.
+    download: bool = false,
+    /// Set to stop the download.
+    cancel_download: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
 };

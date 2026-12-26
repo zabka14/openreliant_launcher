@@ -42,12 +42,19 @@ pub const common = struct {
 /// The home screen, `src/screens/home.zig`.
 pub const home = struct {
     pub const no_game = "Choose the folder {game} is installed in.";
-    pub const no_engine = "Choose the {engine} program that plays {game}.";
+    pub const no_engine = "Download {engine}, or choose a copy already on this computer, to play {game}.";
     pub const ready = "Ready to play.";
     pub const checking = "Checking...";
     pub const playing = "{game} is running.";
     pub const folder = "Game folder";
     pub const none = "None yet";
+    pub const download = "Download {engine}";
+    pub const getting = "You can play as soon as the download is over.";
+    pub const cancel_download = "Cancel download";
+    pub const looking = "Looking for the latest {engine}...";
+    pub const downloading = "Downloading {engine} {version}: {done} of {total} MB";
+    pub const unpacking = "Checking and unpacking {engine} {version}...";
+    pub const canceling = "Canceling...";
 };
 
 /// The filters of the system's file dialog.
@@ -69,6 +76,14 @@ pub const problems = struct {
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
+    pub const download_failed = "{engine} can't be downloaded: {reason}. Try again, or choose a copy of {engine} already on this computer.";
+    pub const no_release = "No release of {engine} is out yet. Choose a copy already on this computer.";
+    pub const release_too_old = "No release of {engine} recent enough for this launcher is out yet: the latest is {version}, and it needs {minimum} or later.";
+    pub const release_unready = "{engine} {version} is out, but its files for this computer aren't there yet. Try again later.";
+    pub const digest_wrong = "{file} doesn't match its checksum, and was deleted. Download it again.";
+    pub const archive_not_engine = "{file} isn't an archive of {engine}.";
+    pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
+    pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
 };
 
 /// Why something failed, to follow a colon.
@@ -82,6 +97,16 @@ pub fn reason(err: anyerror) []const u8 {
         error.ReadOnlyFileSystem => "the disk is read-only",
         error.NotKept => "the launcher's settings file can't be read",
         error.Unwritable => "the path has characters the settings file can't hold",
+        error.NoFolder => "the system gives the launcher no folder for its files",
+        error.NoNetwork => "there is no connection to the server",
+        error.NoSecureConnection => "the connection to the server isn't secure",
+        error.NotHttps => "the server sent to an address that isn't secure",
+        error.Interrupted => "the connection was cut",
+        error.Timeout => "the server doesn't answer",
+        error.NotFound => "the server doesn't have the file",
+        error.TooManyRequests => "GitHub takes no more requests from this address for now, for an hour at most",
+        error.ServerFailed => "the server has a problem",
+        error.BadAnswer, error.TooLarge => "the server's answer isn't the one expected",
         error.OutOfMemory, error.SystemResources, error.ConcurrencyUnavailable => "the system is out of resources",
         // Rare, and its name is what a report needs.
         else => @errorName(err),

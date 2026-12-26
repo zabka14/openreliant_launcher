@@ -7,9 +7,16 @@ test {
     _ = @import("architecture.zig");
     _ = @import("cli.zig");
     _ = @import("main.zig");
+    _ = @import("core/archive.zig");
     _ = @import("core/data_folder.zig");
+    _ = @import("core/stand_in_archive.zig");
     _ = @import("core/engines.zig");
+    _ = @import("core/download.zig");
+    _ = @import("core/fetch.zig");
+    _ = @import("core/stand_in_network.zig");
     _ = @import("core/game.zig");
+    _ = @import("core/releases.zig");
+    _ = @import("core/store.zig");
     _ = @import("core/ini.zig");
     _ = @import("core/job.zig");
     _ = @import("core/settings.zig");

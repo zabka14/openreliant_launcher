@@ -86,6 +86,7 @@ pub const engine: Engine = .{
     .id = "stand-in-engine",
     .name = "Stand-in Engine",
     .program = "engine",
+    .repository = "stand-in/engine",
     .minimum = std.SemanticVersion.parse("1.1.0-rc.3") catch unreachable,
 };
 

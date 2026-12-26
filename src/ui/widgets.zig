@@ -79,6 +79,12 @@ pub fn choice(options: Choice) bool {
     return pressed;
 }
 
+/// How far a long operation is, from 0 to 1, under a line that says what it does.
+pub fn progress(words: []const u8, fraction: f32) void {
+    note(words);
+    c.ImGui_ProgressBar(fraction, .{ .x = -1, .y = gui.px(8) }, "");
+}
+
 const button_height = 44;
 
 pub const ButtonKind = enum {

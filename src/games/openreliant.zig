@@ -8,6 +8,7 @@ pub const engine: engines.Engine = .{
     .id = "openreliant",
     .name = "OpenReliant",
     .program = "openreliant",
+    .repository = "OpenReliant/openreliant",
     // The first that reads every disc image and release the launcher offers to install from, and
     // that installs a translation.
     .minimum = std.SemanticVersion.parse("1.1.0-rc.3") catch unreachable,

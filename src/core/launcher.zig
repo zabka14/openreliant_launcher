@@ -6,7 +6,9 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const downloads = @import("download.zig");
 const engines = @import("engines.zig");
+const fetch = @import("fetch.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
 const jobs = @import("job.zig");
@@ -15,6 +17,8 @@ const library = @import("library.zig");
 const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
 const stand_in = @import("stand_in.zig");
+const StandInNetwork = @import("stand_in_network.zig").Network;
+const Store = @import("store.zig").Store;
 
 /// The file in the folder of logs that takes what the engine writes to its standard error.
 const errors_name = "game-errors.txt";
@@ -38,6 +42,11 @@ pub const Launcher = struct {
     library: library.Library,
     checking: ?struct { job: *Check, path: []const u8 } = null,
     playing: ?*launch.Launch = null,
+    /// Where engines are downloaded from. The program sets it; without it nothing is downloaded.
+    network: ?fetch.Network = null,
+    /// Whether to download pre-releases too.
+    prereleases: bool = false,
+    getting: ?Getting = null,
     notice: ?Notice = null,
     notice_memory: std.heap.ArenaAllocator,
 
@@ -45,6 +54,14 @@ pub const Launcher = struct {
     pub const Notice = struct {
         kind: std.meta.Tag(Problem),
         text: []const u8,
+    };
+
+    /// The engine that is being downloaded.
+    pub const Getting = struct {
+        job: *downloads.Download,
+        /// Null until the job says.
+        step: ?downloads.Step = null,
+        progress: ?downloads.Progress = null,
     };
 
     /// `settings` and `games` must outlive the launcher. `wake` is called from other threads when
@@ -69,10 +86,16 @@ pub const Launcher = struct {
     pub fn deinit(launcher: *Launcher) void {
         if (launcher.checking) |checking| checking.job.destroy();
         if (launcher.playing) |playing| playing.destroy();
+        if (launcher.getting) |getting| getting.job.destroy();
         launcher.library.deinit();
         launcher.engines.deinit();
         launcher.notice_memory.deinit();
         launcher.* = undefined;
+    }
+
+    /// What the launcher does by itself when it opens: it gets the engine when it has none.
+    pub fn begin(launcher: *Launcher) Allocator.Error!void {
+        if (launcher.engine() == null) try launcher.download();
     }
 
     /// The installation that Play starts.
@@ -94,6 +117,36 @@ pub const Launcher = struct {
 
     pub fn canPlay(launcher: *const Launcher) bool {
         return launcher.canPick() and launcher.installation() != null and launcher.engine() != null;
+    }
+
+    /// Whether the player needs the engine to be downloaded: there is none, or it couldn't be started.
+    pub fn canDownload(launcher: *const Launcher) bool {
+        if (launcher.network == null or launcher.getting != null or launcher.playing != null) return false;
+        return launcher.engine() == null or (launcher.notice != null and launcher.notice.?.kind == .game_unstartable);
+    }
+
+    /// Downloads the latest release of the engine, and makes it the engine.
+    pub fn download(launcher: *Launcher) Allocator.Error!void {
+        if (!launcher.canDownload()) return;
+        launcher.notice = null;
+        const folder = launcher.settings.folder orelse return launcher.report(.{ .download_failed = error.NoFolder });
+        const job: *downloads.Download = try .create(launcher.gpa, launcher.io, launcher.wake);
+        errdefer job.destroy();
+        job.start(downloads.run, .{downloads.Order{
+            .network = launcher.network.?,
+            .engine = launcher.game.engine,
+            .store = try .in(folder, job.arena()),
+            .prereleases = launcher.prereleases,
+        }}) catch |err| {
+            try launcher.report(.{ .no_thread = err });
+            return job.destroy();
+        };
+        launcher.getting = .{ .job = job };
+    }
+
+    /// Stops the download. It is over a moment later.
+    pub fn cancelDownload(launcher: *Launcher) void {
+        if (launcher.getting) |getting| getting.job.cancel();
     }
 
     /// Looks for the game in the folder `path`, and adds it to the installations.
@@ -174,6 +227,20 @@ pub const Launcher = struct {
                 launcher.checking = null;
             }
         }
+        if (launcher.getting) |*getting| {
+            while (getting.job.next()) |event| switch (event) {
+                .step => |step| getting.step = step,
+                .progress => |progress| getting.progress = progress,
+                .added => |added| if (!getting.job.isCanceled()) {
+                    if (launcher.useEngine(.managed, added.program, added.version)) |_| try launcher.keep() else |err| try launcher.report(.{ .not_kept = err });
+                },
+                .failed => |problem| if (!getting.job.isCanceled()) try launcher.report(problem),
+            };
+            if (getting.job.isOver()) {
+                getting.job.destroy();
+                launcher.getting = null;
+            }
+        }
         if (launcher.playing) |playing| {
             if (playing.next()) |event| switch (event) {
                 .ended => |ended| if (!ended.success()) try launcher.report(.game_failed),
@@ -207,6 +274,8 @@ pub const Launcher = struct {
         switch (answer) {
             .version => |version| {
                 launcher.useEngine(.external, path, version) catch |err| return launcher.report(.{ .not_kept = err });
+                // The player has chosen: the one on its way would take its place.
+                launcher.cancelDownload();
                 try launcher.keep();
             },
             .too_old => |version| try launcher.report(.{ .engine_too_old = version }),
@@ -287,7 +356,7 @@ const Fixture = struct {
     fn settle(fixture: *Fixture) !void {
         for (0..2000) |_| {
             try fixture.launcher.update();
-            if (fixture.launcher.canPick()) return;
+            if (fixture.launcher.canPick() and fixture.launcher.getting == null) return;
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
         return error.TestTimedOut;
@@ -337,6 +406,90 @@ test "an engine picked after the folder is the installation's" {
     try launcher.pickFolder(try fixture.makeGame("second"));
     try fixture.settle();
     try testing.expect(launcher.canPlay());
+}
+
+test "without an engine the launcher downloads it by itself, and Play uses it" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    _ = try network.publish(.{});
+    const launcher = &fixture.launcher;
+    launcher.network = network.network();
+    try launcher.begin();
+    try testing.expect(launcher.getting != null);
+    // The player goes on meanwhile.
+    try testing.expect(launcher.canPick());
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    const engine = launcher.engine().?;
+    try testing.expectEqual(engines.Kind.managed, engine.kind);
+    try testing.expectFmt("1.1.0", "{f}", .{engine.version});
+    try testing.expect(std.mem.find(u8, engine.program, "stand-in-engine") != null);
+    try testing.expect(launcher.canPlay());
+    try launcher.play();
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    const arguments = try std.fs.path.join(fixture.program.arena(), &.{ std.fs.path.dirname(engine.program).?, "arguments.txt" });
+    const given = try Io.Dir.cwd().readFileAlloc(testing.io, arguments, fixture.program.arena(), .unlimited);
+    try testing.expect(std.mem.startsWith(u8, given, "--play\n"));
+
+    // It is there at the next start, which asks for nothing.
+    fixture.close();
+    try fixture.open();
+    launcher.network = network.network();
+    const asked = network.asked.items.len;
+    try launcher.begin();
+    try testing.expectEqual(null, launcher.getting);
+    try testing.expectEqual(asked, network.asked.items.len);
+    try testing.expect(launcher.canPlay());
+}
+
+test "a download that fails says why, and can be tried again" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    launcher.network = network.network();
+    const latest = "https://api.github.com/repos/stand-in/engine/releases/latest";
+    try network.put(latest, .{ .fails = error.NoNetwork });
+    try launcher.begin();
+    try fixture.settle();
+    try fixture.expectNotice(.download_failed);
+    // The engine can still be picked by hand.
+    try testing.expect(launcher.canPick());
+    try testing.expect(launcher.canDownload());
+    _ = try network.publish(.{ .version = "1.0.2" });
+    try launcher.download();
+    try fixture.settle();
+    try fixture.expectNotice(.release_too_old);
+    try testing.expectEqual(null, launcher.engine());
+}
+
+test "a download stops when the player cancels it, or picks an engine" {
+    for ([_]bool{ false, true }) |picks| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        var network: StandInNetwork = .init();
+        defer network.deinit();
+        const files = try network.publish(.{});
+        try network.put(files.archive, .{ .stays = "the first bytes" });
+        const launcher = &fixture.launcher;
+        launcher.network = network.network();
+        try launcher.download();
+        try network.waiting.wait(testing.io);
+        try launcher.update();
+        try testing.expect(launcher.getting.?.step.? == .downloading);
+        try testing.expectEqual(15, launcher.getting.?.progress.?.received);
+        if (picks) try launcher.pickEngine(fixture.program.path) else launcher.cancelDownload();
+        try fixture.settle();
+        try testing.expectEqual(null, launcher.notice);
+        if (picks) {
+            try testing.expectEqual(engines.Kind.external, launcher.engine().?.kind);
+        } else try testing.expectEqual(null, launcher.engine());
+    }
 }
 
 test "what isn't the game or the engine is refused, and what was there stays" {
