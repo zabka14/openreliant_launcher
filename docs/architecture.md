@@ -197,8 +197,8 @@ settings to offer. The launcher has no copy of them: it shows what the file of t
 holds, and writes each change there as the player makes it.
 
 - The file is read again when another installation is shown or the one shown moves, when the player
-  opens the settings screen, when the game ends, and before
-  each change, so that a change made elsewhere in the meantime stays.
+  opens the settings screen, when the game ends, and before each change, so that a change made
+  elsewhere in the meantime stays.
 - A change writes the lines of the keys that changed, and nothing at all when the setting has that
   value already. The rest of the file stays byte for byte.
 - It is written whole to a temporary file beside it, which then takes its place. A file that isn't
