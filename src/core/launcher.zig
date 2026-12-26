@@ -12,7 +12,6 @@ const condition = @import("condition.zig");
 const copy = @import("copy.zig");
 const engines = @import("engines.zig");
 const fetch = @import("fetch.zig");
-const fields = @import("field.zig");
 const game_settings = @import("game_settings.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
@@ -25,6 +24,7 @@ const library = @import("library.zig");
 const Pace = @import("pace.zig").Pace;
 const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
+const Sheet = @import("sheet.zig").Sheet;
 const stand_in = @import("stand_in.zig");
 const StandInNetwork = @import("stand_in_network.zig").Network;
 const Store = @import("store.zig").Store;
@@ -254,11 +254,24 @@ pub const Launcher = struct {
         return known.allows(.change_settings) and file.unread == null and launcher.copying == null and !launcher.gameRuns();
     }
 
-    /// Changes one of the game's settings in its file. Does nothing while they can't be changed.
-    pub fn setGame(launcher: *Launcher, setting: game_settings.Setting, value: fields.Value) Allocator.Error!void {
+    /// The settings of the installation shown, for the engine that plays it.
+    pub fn sheet(launcher: *const Launcher) ?Sheet {
+        const file = if (launcher.game_settings) |*file| file else return null;
+        const shown = launcher.installation() orelse return null;
+        return .{
+            .description = if (shown.game.settings) |*described| described else return null,
+            .document = &file.document,
+            .version = if (launcher.engine()) |installed| installed.version else null,
+        };
+    }
+
+    /// Does what the player asked of the game's settings, in their file. Does nothing while they
+    /// can't be changed.
+    pub fn setGame(launcher: *Launcher, wish: Sheet.Wish) Allocator.Error!void {
         if (!launcher.canSetGame()) return;
+        const shown = launcher.sheet().?;
         const file = &launcher.game_settings.?;
-        file.set(launcher.io, setting, value) catch |err| return launcher.report(.{ .game_settings_not_kept = .{ .file = file.name, .err = err } });
+        file.apply(launcher.io, shown.description, shown.version, wish) catch |err| return launcher.report(.{ .game_settings_not_kept = .{ .file = file.name, .err = err } });
         if (launcher.notice) |notice| if (notice.kind == .game_settings_not_kept) {
             launcher.notice = null;
         };
@@ -1318,30 +1331,30 @@ test "the game's settings are changed in the folder of the installation shown" {
     const files = fixture.program.tmp.dir;
     try testing.expect(!launcher.canSetGame());
     try fixture.pickBoth("first");
-    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 64 } } });
     try testing.expectEqual(null, launcher.notice);
     try testing.expectEqualStrings("[Sound]\r\nMusic=64\r\n", try files.readFileAlloc(testing.io, "first/game.ini", fixture.program.arena(), .unlimited));
 
     try launcher.pickFolder(try fixture.makeGame("second"));
     try fixture.settle();
-    try testing.expectEqual(80, stand_in.music.read(&launcher.game_settings.?.document).range);
-    try launcher.setGame(stand_in.music, .{ .range = 0 });
+    try testing.expectEqual(80, launcher.sheet().?.read(&stand_in.music).value.range);
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 0 } } });
     try testing.expectEqualStrings("[Sound]\r\nMusic=64\r\n", try files.readFileAlloc(testing.io, "first/game.ini", fixture.program.arena(), .unlimited));
     fixture.close();
     try fixture.open();
     try testing.expect(!launcher.canSetGame());
-    try testing.expectEqual(0, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(0, launcher.sheet().?.read(&stand_in.music).value.range);
     try fixture.settle();
     try testing.expect(launcher.canSetGame());
     // Another one picked in the list.
     const second = launcher.installation().?.id;
     try launcher.select(launcher.library.items.items[0].id);
-    try testing.expectEqual(64, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(64, launcher.sheet().?.read(&stand_in.music).value.range);
     try launcher.select(second);
-    try testing.expectEqual(0, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(0, launcher.sheet().?.read(&stand_in.music).value.range);
     // Off the list, it leaves the other one shown, then none.
     try launcher.remove(launcher.installation().?.id);
-    try testing.expectEqual(64, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(64, launcher.sheet().?.read(&stand_in.music).value.range);
     try launcher.remove(launcher.installation().?.id);
     try testing.expectEqual(null, launcher.game_settings);
 }
@@ -1354,7 +1367,7 @@ test "no settings file is made in a folder that doesn't hold the game any more" 
     try fixture.restart();
     try fixture.expectState(.not_found);
     try testing.expect(!fixture.launcher.canSetGame());
-    try fixture.launcher.setGame(stand_in.music, .{ .range = 1 });
+    try fixture.launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 1 } } });
     try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, "game/game.ini", .{}));
 }
 
@@ -1364,12 +1377,12 @@ test "the game's settings are read-only while it runs, and read again when it en
     const launcher = &fixture.launcher;
     const files = fixture.program.tmp.dir;
     try fixture.pickBoth("game");
-    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 64 } } });
     try fixture.program.hold();
     try launcher.play();
     // From the moment it is asked to start.
     try testing.expect(!launcher.canSetGame());
-    try launcher.setGame(stand_in.music, .{ .range = 1 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 1 } } });
     try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
     // The game changes one itself.
     try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nMusic=64\r\nLoud=3\r\n" });
@@ -1380,14 +1393,14 @@ test "the game's settings are read-only while it runs, and read again when it en
     try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nMusic=64\r\nLoud=5\r\n" });
     try fixture.program.release();
     try testing.expectEqual(Launcher.Turn.ended, try fixture.waitTurn());
-    try testing.expectEqual(5, stand_in.loud.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(5, launcher.sheet().?.read(&stand_in.loud).value.range);
 
     // And so does the one that started it.
     try fixture.program.reply("play", .{});
     try launcher.play();
     try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nLoud=7\r\n" });
     try fixture.settle();
-    try testing.expectEqual(7, stand_in.loud.read(&launcher.game_settings.?.document).range);
+    try testing.expectEqual(7, launcher.sheet().?.read(&stand_in.loud).value.range);
     try testing.expect(launcher.canSetGame());
 }
 
@@ -1399,12 +1412,12 @@ test "a change of the game's settings that isn't saved is told" {
     try fixture.pickBoth("game");
     // A folder takes the file's place after the file was read.
     try files.createDir(testing.io, "game/game.ini", .default_dir);
-    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 64 } } });
     try fixture.expectNotice(.game_settings_not_kept);
     try testing.expect(!launcher.canSetGame());
     try files.deleteDir(testing.io, "game/game.ini");
     try launcher.readGameSettings();
-    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try launcher.setGame(.{ .set = .{ .setting = &stand_in.music, .value = .{ .range = 64 } } });
     try testing.expectEqual(null, launcher.notice);
 }
 

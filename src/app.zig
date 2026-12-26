@@ -55,7 +55,7 @@ pub const App = struct {
         switch (app.picking) {
             .game_folder => try app.launcher.pickFolder(path),
             .engine_program => try app.launcher.pickEngine(path),
-            .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
+            .game_setting => |setting| try app.launcher.setGame(.{ .set = .{ .setting = setting, .value = .{ .path = path } } }),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
             .disc => |index| try app.launcher.pickDisc(index, path),
@@ -69,6 +69,7 @@ pub const App = struct {
             .launcher = app.launcher,
             .version = app.version,
             .drop = if (dropped) |drop| .{ .x = drop.x, .y = drop.y } else null,
+            .machine = .{ .sizes = app.window.display().sizes, .hdr = app.window.display().hdr },
         };
         app.screens.draw(app.screen, &view);
         if (view.go) |screen| {
@@ -76,7 +77,7 @@ pub const App = struct {
             if (screen == .settings) try app.launcher.readGameSettings();
             app.screen = screen;
         }
-        if (view.set) |change| try app.launcher.setGame(change.setting.*, change.value);
+        if (view.set) |wish| try app.launcher.setGame(wish);
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
         if (view.cancel_download) app.launcher.cancelDownload();

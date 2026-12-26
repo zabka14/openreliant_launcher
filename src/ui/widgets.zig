@@ -42,6 +42,20 @@ pub fn note(words: []const u8) void {
     label(theme.text_off, words);
 }
 
+/// A small line that tells the player something about a control, `wrong` or not.
+pub fn remark(words: []const u8, wrong: bool) void {
+    fonts.push(.regular, fonts.size.small);
+    defer fonts.pop();
+    label(if (wrong) theme.problem else theme.text_muted, words);
+}
+
+/// Marks what starts at `start`, `height` tall, as different from what it would be by itself.
+pub fn mark(start: c.ImVec2, height: f32) void {
+    const window = c.ImGui_GetWindowPos();
+    const from: c.ImVec2 = .{ .x = window.x + start.x - c.ImGui_GetScrollX(), .y = window.y + start.y - c.ImGui_GetScrollY() };
+    c.ImDrawList_AddRectFilled(c.ImGui_GetWindowDrawList(), from, .{ .x = from.x + gui.px(3), .y = from.y + height }, theme.accent);
+}
+
 /// Text in a colour of its own.
 pub fn label(color: theme.Color, words: []const u8) void {
     c.ImGui_PushStyleColor(c.ImGuiCol_Text, color);
@@ -122,6 +136,54 @@ pub const Area = struct {
 pub fn endLine() void {
     c.ImGui_NewLine();
     c.ImGui_Dummy(.{ .x = 0, .y = gui.px(12) });
+}
+
+pub const LinkOptions = struct {
+    enabled: bool = true,
+    /// The widest it can be, in ImGui's pixels.
+    width: f32,
+};
+
+/// A small button without a frame, for what goes with a control. Whether the player pressed it.
+pub fn link(words: []const u8, options: LinkOptions) bool {
+    fonts.push(.regular, fonts.size.small);
+    defer fonts.pop();
+    c.ImGui_BeginDisabled(!options.enabled);
+    defer c.ImGui_EndDisabled();
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = gui.px(4), .y = gui.px(2) });
+    c.ImGui_PushStyleVar(c.ImGuiStyleVar_FrameBorderSize, 0);
+    defer c.ImGui_PopStyleVarEx(2);
+    c.ImGui_PushStyleColor(c.ImGuiCol_Button, theme.fade(theme.ground, 0));
+    c.ImGui_PushStyleColor(c.ImGuiCol_Text, if (options.enabled) theme.accent_hover else theme.text_off);
+    defer c.ImGui_PopStyleColorEx(2);
+    const shown = gui.z(words);
+    const width = c.ImGui_CalcTextSize(shown).x + 2 * gui.px(4);
+    return c.ImGui_ButtonEx(shown, .{ .x = @min(width, options.width), .y = 0 });
+}
+
+const tab_height = 36;
+
+/// The names of the parts of a screen, side by side, with `current` marked. The one the player
+/// pressed, or null.
+pub fn tabs(names: []const []const u8, current: usize) ?usize {
+    var pressed: ?usize = null;
+    c.ImGui_PushStyleVar(c.ImGuiStyleVar_FrameBorderSize, 0);
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_ItemSpacing, .{ .x = 0, .y = 0 });
+    c.ImGui_PushStyleColor(c.ImGuiCol_Button, theme.fade(theme.ground, 0));
+    for (names, 0..) |name, index| {
+        if (index > 0) c.ImGui_SameLine();
+        c.ImGui_PushIDInt(@intCast(index));
+        defer c.ImGui_PopID();
+        c.ImGui_PushStyleColor(c.ImGuiCol_Text, if (index == current) theme.text_strong else theme.text_muted);
+        if (c.ImGui_ButtonEx(gui.z(name), .{ .x = 0, .y = gui.px(tab_height) })) pressed = index;
+        c.ImGui_PopStyleColor();
+        const from = c.ImGui_GetItemRectMin();
+        const to = c.ImGui_GetItemRectMax();
+        if (index == current) c.ImDrawList_AddRectFilled(c.ImGui_GetWindowDrawList(), .{ .x = from.x, .y = to.y - gui.px(2) }, to, theme.accent);
+    }
+    c.ImGui_PopStyleColor();
+    c.ImGui_PopStyleVarEx(2);
+    return pressed;
 }
 
 pub const button_height = 44;

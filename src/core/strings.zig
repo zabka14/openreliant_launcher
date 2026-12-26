@@ -41,6 +41,8 @@ pub const common = struct {
     pub const back = "Back";
     pub const version = "Version {version}";
     pub const none = "None";
+    pub const on = "On";
+    pub const off = "Off";
 };
 
 /// The home screen, `src/screens/home.zig`.
@@ -96,6 +98,17 @@ pub const settings = struct {
     pub const about = "Saved as you change them, for {game} in {folder}.";
     pub const playing = "{game} is running, and saves its settings as it ends. Change them after that.";
     pub const no_game = "Choose the folder {game} is installed in first.";
+    pub const reset = "Reset";
+    pub const reset_to = "Reset to {value}";
+    pub const reset_all = "Reset all";
+    pub const ask_reset = "Put every setting on these pages back to its default? Keys, controllers, mods and what the launcher doesn't know stay.";
+    /// Under a setting: what the file has that the setting doesn't offer.
+    pub const ignored = "The file says {value}, which the game leaves out.";
+    pub const past = "The file says {value}, which isn't offered here.";
+    pub const needs = "Needs {what}.";
+    pub const no_hdr = "Your display isn't in HDR now. Turn it on in the system's settings first.";
+    /// Under a page: the settings that the engine is too old for.
+    pub const too_new = "Not in {engine} {version}: {settings}.";
 };
 
 /// The screen of the installations, `src/screens/library.zig`.
