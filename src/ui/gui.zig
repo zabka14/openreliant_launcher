@@ -35,6 +35,11 @@ pub fn fill(template: []const u8, values: anytype) []const u8 {
     return strings.fill(frameArena(), template, values) catch @panic("out of memory");
 }
 
+/// How large `bytes` is, for the player, for this frame.
+pub fn size(bytes: u64) []const u8 {
+    return strings.size(frameArena(), bytes) catch @panic("out of memory");
+}
+
 /// `value` with a NUL after it, for ImGui, for this frame.
 pub fn z(value: []const u8) [:0]const u8 {
     return frameArena().dupeSentinel(u8, value, 0) catch @panic("out of memory");

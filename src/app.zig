@@ -56,6 +56,8 @@ pub const App = struct {
             .game_folder => try app.launcher.pickFolder(path),
             .engine_program => try app.launcher.pickEngine(path),
             .game_setting => |setting| try app.launcher.setGame(setting.*, .{ .path = path }),
+            .moved_folder => try app.launcher.locate(path),
+            .copy_folder => try app.launcher.copyTo(path),
         }
     }
 
@@ -70,7 +72,12 @@ pub const App = struct {
         }
         if (view.set) |change| try app.launcher.setGame(change.setting.*, change.value);
         if (view.play) try app.launcher.play();
+        if (view.download) try app.launcher.download();
+        if (view.cancel_download) app.launcher.cancelDownload();
         if (view.pick) |pick| try app.openDialog(pick);
+        if (view.cancel_copy) app.launcher.cancelCopy();
+        // An open dialog may be for the installation shown, so that one stays.
+        if (view.remove and !app.dialog.isOpen()) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);
         if (view.open) |what| {
             const arena = gui.frameArena();
             // A copy, since it may be the notice's, which the report takes the place of.
@@ -79,6 +86,7 @@ pub const App = struct {
             });
             const failed = switch (what) {
                 .file => try open.file(arena, name),
+                .folder => try open.folder(arena, name),
                 .page => try open.page(arena, name),
             };
             if (failed) |why| try app.launcher.report(.{ .not_opened = .{ .what = name, .why = why } });

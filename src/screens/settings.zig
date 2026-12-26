@@ -67,6 +67,9 @@ pub const Settings = struct {
         if (launcher.notice) |notice| if (notice.kind == .game_settings_not_kept) return widgets.problem(notice.text);
         const file = launcher.game_settings orelse return widgets.text(gui.fill(strings.settings.no_game, .{ .game = game }));
         if (launcher.gameRuns()) return widgets.text(gui.fill(strings.settings.playing, .{ .game = game }));
+        const installation = launcher.installation().?;
+        const state = launcher.state() orelse return widgets.text(strings.home.checking);
+        if (!state.allows(.change_settings)) return widgets.text(state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory"));
         if (file.unread) |err| {
             const problem: Problem = .{ .game_settings_unread = .{ .file = file.name, .err = err } };
             return widgets.problem(problem.words(gui.frameArena(), launcher.game) catch @panic("out of memory"));

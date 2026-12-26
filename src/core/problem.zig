@@ -5,7 +5,9 @@ const Allocator = std.mem.Allocator;
 
 const engines = @import("engines.zig");
 const Game = @import("game.zig").Game;
+const releases = @import("releases.zig");
 const stand_in = @import("stand_in.zig");
+const store = @import("store.zig");
 const strings = @import("strings.zig");
 
 pub const Problem = union(enum) {
@@ -25,11 +27,31 @@ pub const Problem = union(enum) {
     /// The game's settings file, called `file`, can't be read or written.
     game_settings_unread: struct { file: []const u8, err: anyerror },
     game_settings_not_kept: struct { file: []const u8, err: anyerror },
+    /// The folder is that of another installation.
+    already_listed: []const u8,
+    /// The disk that holds `folder` lacks room for a copy: both in bytes.
+    no_room: struct { folder: []const u8, needed: u64, free: u64 },
+    /// The game wasn't copied, because of this file or folder.
+    copy_failed: struct { path: []const u8, err: anyerror },
+    /// The folder of a copy that stopped couldn't be removed.
+    copy_left: []const u8,
     /// The system opened no program for this file or page, for this reason of its own.
     not_opened: struct { what: []const u8, why: []const u8 },
     /// The system's dialog didn't open, for this reason of its own.
     no_dialog: []const u8,
     no_thread: anyerror,
+    /// The engine couldn't be fetched.
+    download_failed: anyerror,
+    /// The engine has no release out.
+    no_release,
+    /// The latest release of the engine is this one, which the launcher can't drive.
+    release_too_old: engines.Version,
+    /// The release is out, and its files aren't all there yet.
+    release_unready: engines.Version,
+    /// This archive isn't the one the release's checksums are for.
+    digest_wrong: []const u8,
+    /// The store didn't take the archive `file`. The launcher needs the one for `needed`.
+    archive_refused: struct { file: []const u8, why: store.Refusal, needed: releases.Target },
 
     /// The problem in words, for the player of `game`.
     pub fn words(problem: Problem, arena: Allocator, game: *const Game) Allocator.Error![]const u8 {
@@ -40,11 +62,7 @@ pub const Problem = union(enum) {
             .no_folder => |folder| strings.fill(arena, texts.no_folder, .{ .folder = folder, .game = game.name }),
             .folder_unreadable => |what| strings.fill(arena, texts.folder_unreadable, .{ .folder = what.folder, .reason = strings.reason(what.err) }),
             .not_engine => |program| strings.fill(arena, texts.not_engine, .{ .file = std.fs.path.basename(program), .engine = engine.name, .program = engine.program }),
-            .engine_too_old => |version| strings.fill(arena, texts.engine_too_old, .{
-                .engine = engine.name,
-                .version = try std.fmt.allocPrint(arena, "{f}", .{version}),
-                .minimum = try std.fmt.allocPrint(arena, "{f}", .{engine.minimum}),
-            }),
+            .engine_too_old => |version| tooOld(arena, texts.engine_too_old, engine, version),
             .engine_unstartable => |what| strings.fill(arena, texts.engine_unstartable, .{ .file = std.fs.path.basename(what.program), .reason = strings.reason(what.err) }),
             .game_unstartable => |what| strings.fill(arena, texts.game_unstartable, .{ .game = game.name, .file = what.program, .engine = engine.name, .reason = strings.reason(what.err) }),
             .game_failed => |why| if (why) |given|
@@ -54,10 +72,42 @@ pub const Problem = union(enum) {
             .not_kept => |err| strings.fill(arena, texts.not_kept, .{ .reason = strings.reason(err) }),
             .game_settings_unread => |what| strings.fill(arena, texts.game_settings_unread, .{ .file = what.file, .reason = strings.reason(what.err) }),
             .game_settings_not_kept => |what| strings.fill(arena, texts.game_settings_not_kept, .{ .file = what.file, .reason = strings.reason(what.err) }),
+            .already_listed => |folder| strings.fill(arena, texts.already_listed, .{ .folder = folder }),
+            .no_room => |what| strings.fill(arena, texts.no_room, .{
+                .folder = what.folder,
+                .needed = try strings.size(arena, what.needed),
+                .free = try strings.size(arena, what.free),
+            }),
+            .copy_failed => |what| strings.fill(arena, texts.copy_failed, .{ .game = game.name, .path = what.path, .reason = strings.reason(what.err) }),
+            .copy_left => |folder| strings.fill(arena, texts.copy_left, .{ .game = game.name, .folder = folder }),
             .not_opened => |what| strings.fill(arena, texts.not_opened, .{ .what = what.what, .reason = what.why }),
             .no_dialog => |why| strings.fill(arena, texts.no_dialog, .{ .reason = why }),
             .no_thread => |err| strings.fill(arena, texts.no_thread, .{ .reason = strings.reason(err) }),
+            .download_failed => |err| strings.fill(arena, texts.download_failed, .{ .engine = engine.name, .reason = strings.reason(err) }),
+            .no_release => strings.fill(arena, texts.no_release, .{ .engine = engine.name }),
+            .release_too_old => |version| tooOld(arena, texts.release_too_old, engine, version),
+            .release_unready => |version| strings.fill(arena, texts.release_unready, .{ .engine = engine.name, .version = try print(arena, version) }),
+            .digest_wrong => |file| strings.fill(arena, texts.digest_wrong, .{ .file = file }),
+            .archive_refused => |what| switch (what.why) {
+                .not_engine => strings.fill(arena, texts.archive_not_engine, .{ .file = what.file, .engine = engine.name }),
+                .damaged => strings.fill(arena, texts.archive_damaged, .{ .file = what.file }),
+                .other_target => |target| strings.fill(arena, texts.archive_other_target, .{
+                    .file = what.file,
+                    .target = try print(arena, target),
+                    .needed = try print(arena, what.needed),
+                }),
+                .too_old => |version| tooOld(arena, texts.engine_too_old, engine, version),
+                .unstartable => |err| strings.fill(arena, texts.engine_unstartable, .{ .file = engine.name, .reason = strings.reason(err) }),
+            },
         };
+    }
+
+    fn tooOld(arena: Allocator, text: []const u8, engine: *const engines.Engine, version: engines.Version) Allocator.Error![]const u8 {
+        return strings.fill(arena, text, .{ .engine = engine.name, .version = try print(arena, version), .minimum = try print(arena, engine.minimum) });
+    }
+
+    fn print(arena: Allocator, value: anytype) Allocator.Error![]const u8 {
+        return std.fmt.allocPrint(arena, "{f}", .{value});
     }
 };
 
@@ -74,5 +124,24 @@ test "a problem says what happened, why, and what to do" {
     try std.testing.expectEqualStrings(
         "/games/here doesn't hold Stand-in Game: game.dat is missing. Choose the folder the game is installed in.",
         try missing.words(arena, &stand_in.game),
+    );
+    const none: Problem = .{ .release_too_old = try .parse("1.0.2") };
+    try std.testing.expectEqualStrings(
+        "No release of Stand-in Engine recent enough is out yet: the latest is 1.0.2, and this launcher needs 1.1.0-rc.3 or later.",
+        try none.words(arena, &stand_in.game),
+    );
+    const offline: Problem = .{ .download_failed = error.NoNetwork };
+    try std.testing.expectEqualStrings(
+        "Stand-in Engine can't be downloaded: there is no connection to the server. Try again, or choose a copy of Stand-in Engine already on this computer.",
+        try offline.words(arena, &stand_in.game),
+    );
+    const other: Problem = .{ .archive_refused = .{
+        .file = "engine-v1.1.0-linux-aarch64.tar.gz",
+        .why = .{ .other_target = .{ .os = .linux, .arch = .aarch64 } },
+        .needed = .{ .os = .windows, .arch = .x86_64 },
+    } };
+    try std.testing.expectEqualStrings(
+        "engine-v1.1.0-linux-aarch64.tar.gz is for linux-aarch64. This computer needs the one for windows-x86_64.",
+        try other.words(arena, &stand_in.game),
     );
 }

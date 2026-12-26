@@ -36,6 +36,7 @@ pub const common = struct {
     pub const play = "Play";
     pub const choose = "Choose";
     pub const change = "Change";
+    pub const cancel = "Cancel";
     pub const version = "Version {version}";
     pub const back = "Back";
     pub const none = "None";
@@ -44,16 +45,22 @@ pub const common = struct {
 /// The home screen, `src/screens/home.zig`.
 pub const home = struct {
     pub const no_game = "Choose the folder {game} is installed in.";
-    pub const no_engine = "Choose the {engine} program that plays {game}.";
-    pub const ready = "Ready to play.";
     pub const checking = "Checking...";
     pub const playing = "{game} is running.";
     pub const folder = "Game folder";
     pub const none = "None yet";
+    pub const getting = "You can play as soon as the download is over.";
+    pub const cancel_download = "Cancel download";
+    pub const looking = "Looking for the latest {engine}...";
+    pub const downloading = "Downloading {engine} {version}: {done} of {total}";
+    pub const unpacking = "Checking and unpacking {engine} {version}...";
+    pub const canceling = "Canceling...";
+    pub const copying = "Copying {game} to {folder}.";
+    pub const stopping = "Stopping the copy...";
+    pub const progress = "{done} of {total}";
     /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
-    pub const settings = "Settings";
 };
 
 /// The screen of the game's settings, `src/screens/settings.zig`.
@@ -62,6 +69,30 @@ pub const settings = struct {
     pub const about = "Saved as you change them, for {game} in {folder}.";
     pub const playing = "{game} is running, and saves its settings as it ends. Change them after that.";
     pub const no_game = "Choose the folder {game} is installed in first.";
+};
+
+/// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
+pub const states = struct {
+    pub const ready = "Ready to play.";
+    pub const incomplete = "The install of {game} didn't finish, so the game can't be played.";
+    pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
+    pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
+    pub const moved = "{game} is in {folder} now. Find it there, or remove it from the list.";
+    pub const unreadable = "The folder of {game} can't be read: {reason}. Find where the game is now, or remove it from the list.";
+    pub const not_writable = "{game} can't keep its settings and your progress in its folder: {reason}. Copy it to a folder of yours.";
+    pub const no_engine = "Download {engine}, or choose a copy already on this computer, to play {game}.";
+    pub const engine_unstartable = "{file} can't be started: {reason}. Choose {engine} again.";
+};
+
+/// What the player can do with an installation, on buttons.
+pub const actions = struct {
+    pub const change_settings = "Settings";
+    pub const locate = "Find it";
+    pub const copy = "Copy elsewhere";
+    pub const download_engine = "Download {engine}";
+    pub const choose_engine = "Choose {engine}";
+    pub const open_folder = "Open folder";
+    pub const remove = "Remove from list";
 };
 
 /// The filters of the system's file dialog.
@@ -85,8 +116,20 @@ pub const problems = struct {
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
     pub const game_settings_unread = "{file} can't be read: {reason}. The settings can't be changed.";
     pub const game_settings_not_kept = "The change wasn't saved, because {file} can't be written: {reason}.";
+    pub const already_listed = "{folder} is another installation in the list. Choose the folder this one is in now, or remove it from the list.";
+    pub const no_room = "The disk of {folder} doesn't have enough room: the copy needs {needed}, and {free} is free. Choose a folder on another disk.";
+    pub const copy_failed = "{game} wasn't copied, because of {path}: {reason}.";
+    pub const copy_left = "What was copied of {game} couldn't be removed. Delete {folder} yourself.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
+    pub const download_failed = "{engine} can't be downloaded: {reason}. Try again, or choose a copy of {engine} already on this computer.";
+    pub const no_release = "No release of {engine} is out yet. Choose a copy already on this computer.";
+    pub const release_too_old = "No release of {engine} recent enough is out yet: the latest is {version}, and this launcher needs {minimum} or later.";
+    pub const release_unready = "{engine} {version} is out, but its files for this computer aren't there yet. Try again later.";
+    pub const digest_wrong = "{file} doesn't match its checksum, and was deleted. Download it again.";
+    pub const archive_not_engine = "{file} isn't an archive of {engine}.";
+    pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
+    pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
 };
 
 /// The file kept when the game stops with an error (`src/core/crash.zig`).
@@ -117,12 +160,47 @@ pub fn reason(err: anyerror) []const u8 {
         error.InvalidExe => "it isn't a program for this system",
         error.NoSpaceLeft => "the disk is full",
         error.ReadOnlyFileSystem => "the disk is read-only",
+        error.PathAlreadyExists => "something is there already",
+        error.InsideItself => "it is inside the folder to copy",
+        error.LinkToFolder => "it is a link to another folder",
         error.NotKept => "the launcher's settings file can't be read",
         error.Unwritable => "the path has characters the settings file can't hold",
+        error.NoFolder => "the system gives the launcher no folder for its files",
+        error.NoNetwork => "there is no connection to the server",
+        error.NoSecureConnection => "the connection to the server isn't secure",
+        error.NotHttps => "the server sent to an address that isn't secure",
+        error.Interrupted => "the connection was cut",
+        error.Timeout => "the server doesn't answer",
+        error.NotFound => "the server doesn't have the file",
+        error.TooManyRequests => "GitHub takes no more requests from this address for now, for an hour at most",
+        error.ServerFailed => "the server has a problem",
+        error.BadAnswer, error.TooLarge => "the server's answer isn't the one expected",
         error.OutOfMemory, error.SystemResources, error.ConcurrencyUnavailable => "the system is out of resources",
         // Rare, and its name is what a report needs.
         else => @errorName(err),
     };
+}
+
+/// How large `bytes` is, for the player: in millions of bytes, and from a billion in billions.
+pub fn size(arena: Allocator, bytes: u64) Allocator.Error![]const u8 {
+    const million = 1_000_000;
+    // Below, the rounding would give 1000 MB.
+    if (bytes >= 999 * million + million / 2) {
+        return std.fmt.allocPrint(arena, "{d:.1} GB", .{@as(f64, @floatFromInt(bytes)) / (1000 * million)});
+    }
+    return std.fmt.allocPrint(arena, "{d} MB", .{(bytes + million / 2) / million});
+}
+
+test size {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]struct { u64, []const u8 }{
+        .{ 0, "0 MB" },
+        .{ 12_345_678, "12 MB" },
+        .{ 999_400_000, "999 MB" },
+        .{ 999_600_000, "1.0 GB" },
+        .{ 1_234_567_890, "1.2 GB" },
+    }) |example| try std.testing.expectEqualStrings(example[1], try size(arena.allocator(), example[0]));
 }
 
 /// `template` with each `{name}` in it replaced by the field of `values` of that name, a string.

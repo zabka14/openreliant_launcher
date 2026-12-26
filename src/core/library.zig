@@ -4,6 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const Condition = @import("condition.zig").Condition;
 const Game = @import("game.zig").Game;
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
@@ -24,6 +25,13 @@ pub const Installation = struct {
     /// The id of the engine that plays it (`engines.Installed.id`), which may be gone. Null while
     /// none was chosen for it.
     engine: ?[]const u8,
+    /// Whether an install into the folder started and didn't end well. The settings keep it from
+    /// before the install starts until it has succeeded, so that a launcher that stops in between
+    /// leaves it.
+    incomplete: bool = false,
+    /// What the folder was like when the launcher last looked, which the settings don't keep. Null
+    /// until it has looked.
+    condition: ?Condition = null,
 };
 
 /// Every installation. Each is a section of the settings, `[Installation <id>]`. The changes made
@@ -41,6 +49,7 @@ pub const Library = struct {
         const name = "Name";
         const made = "Made";
         const engine = "Engine";
+        const incomplete = "Incomplete";
     };
     /// In the launcher's own section.
     const selected_key = "Installation";
@@ -84,6 +93,7 @@ pub const Library = struct {
             .name = try arena.dupe(u8, file.get(section, key.name) orelse game.name),
             .made = std.ascii.eqlIgnoreCase(file.get(section, key.made) orelse no, yes),
             .engine = if (file.get(section, key.engine)) |engine| try arena.dupe(u8, engine) else null,
+            .incomplete = std.ascii.eqlIgnoreCase(file.get(section, key.incomplete) orelse no, yes),
         };
     }
 
@@ -99,11 +109,26 @@ pub const Library = struct {
         return library.items.items[library.selected orelse return null];
     }
 
+    /// The installation the settings call `id`.
+    pub fn find(library: *const Library, id: []const u8) ?Installation {
+        return library.items.items[library.indexOf(id) orelse return null];
+    }
+
+    /// The installation of `game` that is in `folder`.
+    pub fn at(library: *const Library, game: *const Game, folder: []const u8) Allocator.Error!?Installation {
+        for (library.items.items) |installation| {
+            if (installation.game != game) continue;
+            if (try paths.same(library.memory.child_allocator, installation.folder, folder)) return installation;
+        }
+        return null;
+    }
+
     pub const New = struct {
         game: *const Game,
         folder: []const u8,
         made: bool,
         engine: ?[]const u8,
+        incomplete: bool = false,
     };
 
     /// Adds an installation and selects it. When its folder is already in the list, the
@@ -111,10 +136,7 @@ pub const Library = struct {
     pub fn add(library: *Library, new: New) !void {
         const arena = library.memory.allocator();
         const file = &library.settings.file;
-        for (library.items.items, 0..) |installation, index| {
-            if (installation.game != new.game) continue;
-            if (try paths.same(library.memory.child_allocator, installation.folder, new.folder)) return library.select(index);
-        }
+        if (try library.at(new.game, new.folder)) |there| return library.select(library.indexOf(there.id).?);
         const id = try library.settings.newId(arena, section_kind, new.game.id);
         const section = try Settings.sectionOf(arena, section_kind, id);
         // The folder first: a path the file can't hold then leaves nothing behind.
@@ -123,6 +145,7 @@ pub const Library = struct {
         try file.set(section, key.name, new.game.name);
         try file.set(section, key.made, if (new.made) yes else no);
         if (new.engine) |engine| try file.set(section, key.engine, engine);
+        if (new.incomplete) try file.set(section, key.incomplete, yes);
         try library.items.append(arena, .{
             .id = id,
             .game = new.game,
@@ -130,6 +153,7 @@ pub const Library = struct {
             .name = new.game.name,
             .made = new.made,
             .engine = if (new.engine) |engine| try arena.dupe(u8, engine) else null,
+            .incomplete = new.incomplete,
         });
         try library.select(library.items.items.len - 1);
     }
@@ -137,6 +161,52 @@ pub const Library = struct {
     fn select(library: *Library, index: usize) !void {
         try library.settings.file.set(settings_file.own_section, selected_key, library.items.items[index].id);
         library.selected = index;
+    }
+
+    /// Takes the installation `id` off the list, and leaves its files alone. When it was the selected
+    /// one, the one after it is, or else the one before.
+    pub fn remove(library: *Library, id: []const u8) !void {
+        const index = library.indexOf(id) orelse return;
+        const file = &library.settings.file;
+        const own = settings_file.own_section;
+        const left = library.items.items.len - 1;
+        const selected: ?usize = if (left == 0) null else if (library.selected) |shown|
+            @min(if (shown > index) shown - 1 else shown, left - 1)
+        else
+            null;
+        try file.removeSection(try Settings.sectionOf(library.memory.allocator(), section_kind, library.items.items[index].id));
+        _ = library.items.orderedRemove(index);
+        library.selected = null;
+        if (selected) |shown| try library.select(shown) else try file.remove(own, selected_key);
+    }
+
+    /// Notes that the files of the installation `id` are in `folder` now, and whether the launcher
+    /// made that folder. What the old folder was like is forgotten.
+    pub fn relocate(library: *Library, id: []const u8, folder: []const u8, made: bool) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const kept = try arena.dupe(u8, folder);
+        const section = try Settings.sectionOf(arena, section_kind, installation.id);
+        try library.settings.file.set(section, key.folder, folder);
+        installation.folder = kept;
+        installation.condition = null;
+        try library.settings.file.set(section, key.made, if (made) yes else no);
+        installation.made = made;
+    }
+
+    /// Marks the installation `id` as one whose install didn't end, or takes the mark off.
+    pub fn setIncomplete(library: *Library, id: []const u8, incomplete: bool) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const section = try Settings.sectionOf(library.memory.allocator(), section_kind, installation.id);
+        const file = &library.settings.file;
+        if (incomplete) try file.set(section, key.incomplete, yes) else try file.remove(section, key.incomplete);
+        installation.incomplete = incomplete;
+    }
+
+    /// Notes what the folder of the installation `id` was found to be like.
+    pub fn setCondition(library: *Library, id: []const u8, condition: Condition) Allocator.Error!void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        installation.condition = try condition.dupe(library.memory.allocator());
     }
 
     /// Gives the selected installation the engine `id`, where there is one.
@@ -194,6 +264,69 @@ test "a folder that is already in the list is selected, not added again" {
     try testing.expectEqual(2, library.items.items.len);
     try testing.expectEqualStrings("stand-in-1", library.current().?.id);
     try testing.expectEqualStrings("stand-in-1", settings.file.get("Launcher", "Installation").?);
+}
+
+test "an installation is taken off the list, and another is shown" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    for ([_][]const u8{ "/games/one", "/games/two", "/games/three" }) |folder| try library.add(newInstallation(folder));
+    try library.add(newInstallation("/games/two"));
+    // One that isn't shown leaves the one that is.
+    try library.remove("stand-in-1");
+    try testing.expectEqualStrings("/games/two", library.current().?.folder);
+    try library.remove("stand-in-2");
+    try testing.expectEqualStrings("/games/three", library.current().?.folder);
+    try testing.expectEqualStrings("stand-in-3", settings.file.get("Launcher", "Installation").?);
+    try library.remove("stand-in-9");
+    try library.remove("stand-in-3");
+    try testing.expectEqual(null, library.current());
+    try testing.expectEqual(null, settings.file.get("Launcher", "Installation"));
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-3", "Folder"));
+}
+
+test "an installation that moved keeps all but its folder" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    try library.add(.{ .game = &stand_in.game, .folder = "/games/one", .made = true, .engine = "engine-1" });
+    try library.setCondition("stand-in-1", .writable);
+    try testing.expectError(error.Unwritable, library.relocate("stand-in-1", "/two\nlines", false));
+    try testing.expectEqualStrings("/games/one", library.current().?.folder);
+    try library.relocate("stand-in-1", "/games/moved", false);
+    var again: Library = try .load(testing.allocator, &settings, &test_games);
+    defer again.deinit();
+    for ([_]Installation{ library.current().?, again.current().? }) |installation| {
+        try testing.expectEqualStrings("/games/moved", installation.folder);
+        // The launcher deletes only what it made, and the player chose this one.
+        try testing.expect(!installation.made);
+        try testing.expectEqualStrings("engine-1", installation.engine.?);
+        try testing.expectEqual(null, installation.condition);
+    }
+}
+
+test "the mark of an install that didn't end is kept until it is taken off" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    try library.add(.{ .game = &stand_in.game, .folder = "/games/one", .made = true, .engine = null, .incomplete = true });
+    try library.add(newInstallation("/games/two"));
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Incomplete"));
+    {
+        var again: Library = try .load(testing.allocator, &settings, &test_games);
+        defer again.deinit();
+        try testing.expect(again.find("stand-in-1").?.incomplete);
+        try testing.expect(!again.find("stand-in-2").?.incomplete);
+    }
+    try library.setIncomplete("stand-in-1", false);
+    try library.setIncomplete("stand-in-2", true);
+    var again: Library = try .load(testing.allocator, &settings, &test_games);
+    defer again.deinit();
+    try testing.expect(!again.find("stand-in-1").?.incomplete);
+    try testing.expect(again.find("stand-in-2").?.incomplete);
 }
 
 test "the engine is given to the selected installation alone" {

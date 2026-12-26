@@ -18,8 +18,16 @@ pub const View = struct {
     play: bool = false,
     /// Set to change one of the game's settings.
     set: ?struct { setting: *const Setting, value: Value } = null,
+    /// Set to download the engine.
+    download: bool = false,
+    /// Set to stop the download.
+    cancel_download: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
+    /// Set to take the installation shown off the list.
+    remove: bool = false,
+    /// Set to stop the copy that runs.
+    cancel_copy: bool = false,
     /// Set, when the player clicked for it alone, to open something outside the launcher.
     open: ?Open = null,
 };
@@ -27,6 +35,7 @@ pub const View = struct {
 pub const Open = union(enum) {
     /// A text file, by its path.
     file: []const u8,
+    folder: []const u8,
     /// A web page, in the browser.
     page: []const u8,
 };
@@ -44,6 +53,10 @@ pub const Pick = struct {
     pub const What = union(enum) {
         game_folder,
         engine_program,
+        /// Where the installation shown is now.
+        moved_folder,
+        /// The folder to copy the installation shown in.
+        copy_folder,
         /// The path one of the game's settings holds.
         game_setting: *const Setting,
     };
