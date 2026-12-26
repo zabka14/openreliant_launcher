@@ -253,31 +253,40 @@ test "an answer that can't be read is a failure, and the good one is kept" {
 }
 
 test Offer {
-    var network: StandInNetwork = .init();
-    defer network.deinit();
-    const arena = network.arena();
-    const Case = struct { release: StandInNetwork.Release = .{}, kind: engines.Kind = .managed, installed: []const u8, left: ?[]const u8 = null, expected: ?Offer.Kind };
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    const Case = struct { release: []const u8, archive: bool = true, checksums: bool = true, kind: engines.Kind = .managed, installed: []const u8, left: ?[]const u8 = null, expected: ?Offer.Kind };
     for ([_]Case{
-        .{ .release = .{ .version = "1.2.0" }, .installed = "1.1.0", .expected = .update },
-        .{ .release = .{ .version = "1.1.0" }, .installed = "1.1.0-rc.9", .expected = .update },
-        .{ .release = .{ .version = "1.1.0" }, .installed = "1.1.0", .expected = null },
+        .{ .release = "1.2.0", .installed = "1.1.0", .expected = .update },
+        .{ .release = "1.1.0", .installed = "1.1.0-rc.9", .expected = .update },
+        .{ .release = "1.1.0", .installed = "1.1.0", .expected = null },
         // A build from the sources counts as the release it comes from.
-        .{ .release = .{ .version = "1.1.0" }, .installed = "1.1.0+12.gabc1234", .kind = .external, .expected = null },
-        .{ .release = .{ .version = "1.1.0" }, .installed = "1.2.0-rc.1", .expected = null },
-        .{ .release = .{ .version = "1.2.0" }, .installed = "1.1.0", .kind = .external, .expected = .external },
-        .{ .release = .{ .version = "1.2.0" }, .installed = "1.1.0", .left = "1.2.0", .expected = .left },
-        .{ .release = .{ .version = "1.2.0" }, .installed = "1.1.0", .left = "1.3.0-rc.1", .expected = .left },
-        .{ .release = .{ .version = "1.2.1" }, .installed = "1.1.0", .left = "1.2.0", .expected = .update },
+        .{ .release = "1.1.0", .installed = "1.1.0+12.gabc1234", .kind = .external, .expected = null },
+        .{ .release = "1.1.0", .installed = "1.2.0-rc.1", .expected = null },
+        .{ .release = "1.2.0", .installed = "1.1.0", .kind = .external, .expected = .external },
+        .{ .release = "1.2.0", .installed = "1.1.0", .left = "1.2.0", .expected = .left },
+        .{ .release = "1.2.0", .installed = "1.1.0", .left = "1.3.0-rc.1", .expected = .left },
+        .{ .release = "1.2.1", .installed = "1.1.0", .left = "1.2.0", .expected = .update },
         // Out before its files are.
-        .{ .release = .{ .version = "1.2.0", .has_archive = false }, .installed = "1.1.0", .expected = null },
-        .{ .release = .{ .version = "1.2.0", .has_checksums = false }, .installed = "1.1.0", .expected = null },
+        .{ .release = "1.2.0", .archive = false, .installed = "1.1.0", .expected = null },
+        .{ .release = "1.2.0", .checksums = false, .installed = "1.1.0", .expected = null },
     }) |case| {
-        _ = try network.publish(case.release);
-        const release = (try ask(arena, testing.io, .{ .network = network.network(), .engine = &stand_in.engine, .prereleases = false, .kept = null })).?;
-        const installed: engines.Installed = .{ .id = "a", .engine = &stand_in.engine, .kind = case.kind, .program = "/engine", .version = try .parse(case.installed) };
+        const engine = &stand_in.engine;
+        const version: Version = try .parse(case.release);
+        const name: releases.Name = .{ .version = version, .target = .host };
+        var files: std.ArrayList(Release.File) = .empty;
+        for ([_]struct { bool, []const u8 }{
+            .{ case.archive, try std.mem.concat(arena, u8, &.{ try name.write(arena, engine), releases.Target.host.extension() }) },
+            .{ case.checksums, try std.fmt.allocPrint(arena, "engine-v{s}-sha256sums.txt", .{case.release}) },
+        }) |file| if (file[0]) {
+            const url = try std.fmt.allocPrint(arena, "https://github.com/stand-in/engine/releases/download/v{s}/{s}", .{ case.release, file[1] });
+            try files.append(arena, .{ .name = file[1], .size = 1, .url = url });
+        };
         var news: News = .init(testing.allocator);
         defer news.deinit();
-        try news.take(&stand_in.engine, .{ .release = release }, false);
+        try news.take(engine, .{ .release = .{ .version = version, .prerelease = false, .page = "", .notes = "", .files = files.items } }, false);
+        const installed: engines.Installed = .{ .id = "a", .engine = engine, .kind = case.kind, .program = "/engine", .version = try .parse(case.installed) };
         const offer = Offer.of(&news, installed, if (case.left) |left| try .parse(left) else null);
         try testing.expectEqual(case.expected, if (offer) |given| given.kind else null);
     }

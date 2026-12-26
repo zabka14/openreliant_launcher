@@ -14,6 +14,8 @@ pub const Problem = union(enum) {
     /// The folder doesn't hold the game: `file` is the first missing.
     file_missing: struct { folder: []const u8, file: []const u8 },
     no_folder: []const u8,
+    /// The folder holds the files of a medium, not the installed game.
+    disc_files: struct { folder: []const u8, medium: []const u8 },
     folder_unreadable: struct { folder: []const u8, err: anyerror },
     /// The program at this path didn't answer as the engine.
     not_engine: []const u8,
@@ -64,6 +66,7 @@ pub const Problem = union(enum) {
         return switch (problem) {
             .file_missing => |what| strings.fill(arena, texts.file_missing, .{ .folder = what.folder, .game = game.name, .file = what.file }),
             .no_folder => |folder| strings.fill(arena, texts.no_folder, .{ .folder = folder, .game = game.name }),
+            .disc_files => |what| strings.fill(arena, texts.disc_files, .{ .folder = what.folder, .game = game.name, .medium = what.medium }),
             .folder_unreadable => |what| strings.fill(arena, texts.folder_unreadable, .{ .folder = what.folder, .reason = strings.reason(what.err) }),
             .not_engine => |program| strings.fill(arena, texts.not_engine, .{ .file = std.fs.path.basename(program), .engine = engine.name, .program = engine.program }),
             .engine_too_old => |version| tooOld(arena, texts.engine_too_old, engine, version),

@@ -52,6 +52,51 @@ pub const Window = struct {
     aside: bool = false,
     /// Frames left to draw before the window waits for the next event.
     busy_frames: u8 = settle_frames,
+    dropping: Dropping = .{},
+
+    /// What the player dropped on the window.
+    pub const Drop = struct {
+        /// Full paths of files and folders, at least one.
+        paths: []const []const u8,
+        /// Where, in ImGui's pixels.
+        x: f32,
+        y: f32,
+    };
+
+    /// A drop while the system tells of it, one file at a time.
+    const Dropping = struct {
+        memory: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+        paths: std.ArrayList([]const u8) = .empty,
+        x: f32 = 0,
+        y: f32 = 0,
+        whole: bool = false,
+
+        fn add(dropping: *Dropping, event: *const c.SDL_DropEvent) void {
+            switch (event.type) {
+                c.SDL_EVENT_DROP_BEGIN => {
+                    _ = dropping.memory.reset(.retain_capacity);
+                    dropping.paths = .empty;
+                    dropping.whole = false;
+                },
+                c.SDL_EVENT_DROP_FILE => {
+                    const arena = dropping.memory.allocator();
+                    const path = arena.dupe(u8, std.mem.span(event.data)) catch return;
+                    dropping.paths.append(arena, path) catch return;
+                    dropping.x = event.x;
+                    dropping.y = event.y;
+                },
+                c.SDL_EVENT_DROP_COMPLETE => dropping.whole = true,
+                else => {},
+            }
+        }
+
+        fn take(dropping: *Dropping) ?Drop {
+            if (!dropping.whole) return null;
+            dropping.whole = false;
+            if (dropping.paths.items.len == 0) return null;
+            return .{ .paths = dropping.paths.items, .x = dropping.x, .y = dropping.y };
+        }
+    };
 
     pub fn open(options: Options) Error!Window {
         if (!c.SDL_Init(c.SDL_INIT_VIDEO)) return fail("SDL_Init");
@@ -83,6 +128,7 @@ pub const Window = struct {
     }
 
     pub fn close(window: *Window) void {
+        window.dropping.memory.deinit();
         c.cImGui_ImplSDLRenderer3_Shutdown();
         c.cImGui_ImplSDL3_Shutdown();
         c.ImGui_DestroyContext(null);
@@ -113,6 +159,7 @@ pub const Window = struct {
                 window.scale = displayScale(window.handle);
                 setMinimumSize(window.handle, window.scale);
             },
+            c.SDL_EVENT_DROP_BEGIN, c.SDL_EVENT_DROP_FILE, c.SDL_EVENT_DROP_COMPLETE => window.dropping.add(&event.drop),
             else => {},
         }
     }
@@ -120,6 +167,11 @@ pub const Window = struct {
     /// Takes the window away for good, while the program ends what it was doing.
     pub fn hide(window: *Window) void {
         if (!c.SDL_HideWindow(window.handle)) logError("SDL_HideWindow");
+    }
+
+    /// What was dropped since the last call. It lives until the window reads its events again.
+    pub fn takeDrop(window: *Window) ?Drop {
+        return window.dropping.take();
     }
 
     /// Minimizes the window, until `comeBack`.
@@ -207,4 +259,22 @@ fn displayScale(handle: *c.SDL_Window) f32 {
 
 fn setMinimumSize(handle: *c.SDL_Window, scale: f32) void {
     if (!c.SDL_SetWindowMinimumSize(handle, @intFromFloat(min_width * scale), @intFromFloat(min_height * scale))) logError("SDL_SetWindowMinimumSize");
+}
+
+test "the files of a drop are taken together, once" {
+    var dropping: Window.Dropping = .{};
+    defer dropping.memory.deinit();
+    for ([_][2][:0]const u8{ .{ "/discs/one", "/discs/two" }, .{ "/discs/three", "/discs/four" } }) |files| {
+        dropping.add(&.{ .type = c.SDL_EVENT_DROP_BEGIN });
+        for (files) |file| {
+            dropping.add(&.{ .type = c.SDL_EVENT_DROP_FILE, .x = 20, .y = 30, .data = file });
+            try std.testing.expectEqual(null, dropping.take());
+        }
+        dropping.add(&.{ .type = c.SDL_EVENT_DROP_COMPLETE });
+        const drop = dropping.take().?;
+        try std.testing.expectEqual(files.len, drop.paths.len);
+        for (files, drop.paths) |file, path| try std.testing.expectEqualStrings(file, path);
+        try std.testing.expectEqual(30, drop.y);
+        try std.testing.expectEqual(null, dropping.take());
+    }
 }

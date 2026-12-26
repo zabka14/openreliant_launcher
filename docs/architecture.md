@@ -49,9 +49,9 @@ the network through the `std.Io` it is given.
 game while it runs, and the last problem. The screens show it. `App.update` lets it take in what its
 jobs sent at each frame, and while the window is minimised.
 
-`src/core/game.zig` says what the launcher asks of a game: its name, its engine, whether a folder
-holds it, what the engine is given to play it, and the settings the player can change. `src/games/`
-answers for each game.
+`src/core/game.zig` says what the launcher asks of a game: its name, its engine, the media it is
+installed from, what a file or a folder is, what the engine is given to play it, and the settings the
+player can change. `src/games/` answers for each game.
 
 | File | Holds |
 |---|---|
@@ -62,6 +62,7 @@ answers for each game.
 | `src/core/field.zig` | Something the player can set, as data |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
+| `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
 | `src/core/disk.zig` | The room left on a disk, and moving a folder that another program looks at |
 | `src/core/launch.zig` | Starting the game, and how it ended |
@@ -110,8 +111,9 @@ two installations the same name: the folder tells them apart.
 ## Downloading the engine
 
 When it opens without an engine, and the player lets it go on the network, the launcher downloads the
-latest release for its system and architecture. The player can go on meanwhile, cancel it, or pick a program that is already on the
-machine, which stops the download. Without a network the launcher says so, and that choice stays.
+latest release for its system and architecture. The player can go on meanwhile, cancel it, or pick a
+program that is already on the machine, which stops the download. Without a network the launcher says
+so, and that choice stays.
 
 An engine's description names its repository on GitHub, and the launcher takes no file from
 elsewhere. A release of an engine has one archive for each target, and one file with their SHA-256
@@ -181,8 +183,8 @@ installation that follows. A version that is only added to the list doesn't beco
 `CheckUpdates` off. It holds nothing back: the window is there and the game can be played meanwhile,
 and a look that fails shows nothing on the home screen. GitHub's answer is kept in `cache/`, and
 stands in when GitHub can't be reached. Once it has answered it isn't asked again until the next
-start: a download uses the answer that is there. When it didn't answer, or answered that the release
-has no files for this computer yet, the player can have it asked again.
+start: a download uses the answer that is there. GitHub is asked again only when the player asks for
+it, and only when it didn't answer, or when they have no engine and the answer gave none to install.
 
 `Launcher.offer` gives the newer release there is, and what it is to the player:
 
@@ -201,8 +203,9 @@ repository declared for the engine.
 ### Installing it
 
 `Launcher.updateEngine` does it from any screen that sets `View.update_engine`, when
-`Launcher.canUpdate`. It isn't possible while the game runs, and the game can't be started until it is
-over. A version that is in the store already is used at once, without a download.
+`Launcher.canUpdate`. It isn't possible while the game runs or while the engine reads a disc, and the
+game can't be started until it is over. A version that is in the store already is used at once,
+without a download.
 
 The launcher never updates without being asked, unless `AutomaticUpdates` is on. Even then it doesn't
 for a player who went back, whatever comes out, and it tries once a start.
@@ -315,6 +318,44 @@ folder of an install that stopped lacks files, the installation is incomplete, n
 - **Finding it** gives the installation another folder and keeps the rest. It then counts as a folder
   the launcher didn't make.
 - **Removing** takes the entry out of the settings and leaves the files alone.
+
+## Recognising a disc
+
+The player gives a file for each medium that the game's description names, with the system's dialog or
+by dropping it on the field. The launcher never searches a folder for images. The game's `inspect`
+says what the file is, in a job of its own (`src/core/game.zig`):
+
+| Answer | What it is |
+|---|---|
+| `medium` | One of the game's media, with its release: known, unknown, or not told by this medium |
+| `installed`, `missing` | A folder with the installed game, or the first file it lacks |
+| `nothing` | No use for an install, and why: not an image, a file that only describes a disc, another disc, a damaged one |
+| `no_folder`, `unreadable` | Nothing is there, or the system can't read it |
+
+`src/games/starlancer.zig` knows a disc by the files on it and the release by the size of one of them,
+as OpenReliant's installer does. `src/games/disc.zig` gets the files from `sltool cd ls`, the tool in
+OpenReliant's archive, which knows an image by what it holds: neither the name nor the extension of the
+file counts. Without an engine an image can't be read. It waits, and is read once there is one.
+
+A folder that holds a disc's files is recognised as well, by the launcher itself.
+
+The extension counts for one thing: when the tool finds no image in a `.cue`, a `.ccd`, a `.sub` or a
+`.mds`, the launcher asks for the data file beside it. This is in `readImage` alone.
+
+`Discs` (`src/core/discs.zig`) holds the fields:
+
+- A second file given to a field takes the place of the first, which stops being read.
+- A disc in the wrong field goes to its own. What was there comes in exchange, or is dropped when it
+  isn't a disc of the game.
+- When its own field holds that disc already, it stays where it is and is said to be given twice.
+- An installed game is offered as one to add to the list.
+
+`Discs.request` gives what an install needs: the path of each medium, and the release. It is null
+while a medium is missing or being read, or when the release isn't known. A release on one disc
+needs no second.
+
+**Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
+that was cut short is recognised, since the tool reads only the disc's folders.
 
 ## Copying a game
 
