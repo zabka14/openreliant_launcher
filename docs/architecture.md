@@ -610,9 +610,72 @@ A mod isn't trusted. There is a limit to what is read of it: 256 KiB of a manife
 list, 65,536 files in a folder, 64 MiB of names for all the mods, and 16 MiB and 16 million pixels of a
 picture. Nothing of it is ever run.
 
-**Installing a mod** (issues #22 and #23) can use `hog.Archive.open`, which refuses an archive that the
-game would refuse, `Manifest.read`, `mods.findFolder` and `Description.plainName`. `Launcher.readMods`
-shows the result.
+## Adding and removing a mod
+
+`Launcher.addMod` adds a mod that the player gives, from the system's dialog or dropped anywhere on the
+screen, and `Launcher.removeMod` removes one. Both run in a job (`src/core/mod_change.zig`), one at a
+time, and never with an install, a copy or a deletion, nor while the game runs or the engine lists
+something. `Launcher.canPick` and `Launcher.canChangeMods` see to it, both ways.
+
+**What can be given** (`src/core/mod_source.zig` finds the mod in it):
+
+| Given | What happens |
+|---|---|
+| An archive of the game's format | It is added as it is. When its checksum file is beside it, the two are compared and both are added |
+| A mod's folder | It is copied with all it holds. The game leaves out the folders in a mod, which the launcher then says |
+| A folder that holds one mod | That mod is added |
+| A `.zip` that holds a mod's folder or an archive of the game's | It is unpacked, and that mod is added |
+| A `.zip` with a mod's files at its top | The mod gets the name of the `.zip` |
+| A folder or a `.zip` that holds several mods | It is refused, with their names |
+| Anything that holds no mod | It is refused |
+
+A folder is a mod when it has a manifest, or else a file that can replace one of the game's. Documents,
+such as a readme, don't count. Files beside an archive, or beside a folder with a manifest, are left out.
+Without a manifest, a folder with files and with other folders that have
+some is refused: which of them is the mod can't be told.
+
+What is given isn't trusted. An archive that the game wouldn't open is refused, and a `.zip` goes through
+`archive.unpack`, with at most 4 GiB or what the disk has room for. A folder is searched down to 8 folders
+and 20,000 names, without following its links. A folder that holds the game's folder of mods is refused,
+and so is a name that the game's settings can't hold, that the game leaves out, or that Windows can't have.
+
+**A mod of the same name**, in any case, is replaced only when the player says so. The new one keeps the
+spelling, and so its line in the settings and what it saved. When the name is there as an archive and
+the new mod is a folder, or the other way round, the new one is refused: the game would load both, and
+the player removes one first.
+
+**Putting a mod in place** is `Place` in `src/core/mod_place.zig`, the only code that adds to the folder of
+the mods or takes from it. The catalogue (issue #23) uses it too:
+
+1. `Place.open` makes `.launcher` in the folder of the mods, which the game leaves out as any name that
+   starts with a dot.
+2. The mod is made in `Place.making`, so on the same disk, under any name.
+3. `Place.put` moves the mod that is replaced and its checksum file to `.launcher`, writes the new
+   checksum file, then moves the new mod to its name. When a step fails or the job is cancelled, the old
+   ones come back. It refuses a name that is taken, unless it is given the name to replace.
+4. `Place.close` deletes `.launcher`, also after a cancel.
+
+A launcher that was stopped halfway leaves `.launcher`. The next change puts the mod that was being replaced
+back if the new one isn't there, and deletes the rest. When `.launcher` holds something the launcher didn't
+put there, nothing is done.
+
+Before `put`, the line of a downloaded archive goes from the settings (`Event.ready`). The game doesn't load
+an archive that has the line and no checksum file. When the settings can't be written, the mod isn't added.
+A new mod gets no line in the order: it is on, and loads after the others.
+
+**Removing a mod** asks first, and names what goes: the mod, its checksum file and its lines in the
+settings. A box, off at first, deletes what the mod saved too (`Description.savedFile`): the name of that
+file is the mod's as its folder spells it, extension included. `Place.take` only takes a name that is
+exactly that of a mod directly in the folder, and moves it to `.launcher` in one step. `Place.close` then
+deletes it by the rules of `src/core/delete.zig`. The game never finds half a mod, and one that another program holds stays
+whole. A link is removed, and what it leads to stays. A folder and an archive of the same name are two
+mods, and only the chosen one goes.
+
+The changes that aren't applied stay through both. Until the folder is read again, they can't be applied
+(`ModList.stale`), so that no line is written for a mod that went.
+
+Limits: what a mod saved in a saved game stays there.
+**Unverified:** all of this on macOS.
 
 ## One launcher at a time
 
@@ -876,9 +939,9 @@ disk, the Russian release and real discs weren't tried.
 
 ## Closing the launcher
 
-When the window is asked to close during an install, a copy, a deletion, a download, or while an archive
-of the engine is added, the launcher asks first (`src/screens/confirm.zig`). `Launcher.unfinished` says what would stop halfway. The question goes away
-when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
+When the window is asked to close during an install, a copy, a deletion or a download,
+or while a mod or an archive of the engine is added, the launcher asks first (`src/screens/confirm.zig`).
+`Launcher.unfinished` says what would stop halfway. The question goes away when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
 aren't applied are asked about after that ("The mods").
 
 ## Where a game can't go
@@ -914,6 +977,8 @@ version stays without a word, and is tried again after the next update.
   launcher that was killed deletes it, and so does the one after a copy that couldn't remove it. When
   the folder holds something else too, the launcher leaves it, says so once, and forgets it.
 - The copies get the rights of new files, so that a game copied from a disc can be written to.
+- The `.launcher` folder that a stopped change of the mods left ("Adding and removing a mod") isn't copied.
+  When a mod was being replaced, the copy lacks that mod: the original gets it back at its next change.
 - A link to a file is copied as the file. A link to a folder, such as a `mods` folder that several
   installations share, stops the copy and is named. Copying the link would make both installations write
   to the same files, and copying what it leads to could copy anything.
@@ -925,7 +990,8 @@ incomplete installation can't be duplicated.
 ## Deleting an installation's files
 
 `Launcher.delete` is the only way to delete an installation's files, and `src/core/delete.zig` the only
-code that does it. It takes an installation of the list, never a bare path. The screens ask first
+code that does it. One mod is removed another way ("Adding and removing a mod"). `Launcher.delete` takes
+an installation of the list, never a bare path. The screens ask first
 (`src/screens/confirm.zig`): the question gives the folder's full path, and says that the saved games go
 with it.
 

@@ -29,6 +29,8 @@ const held = @import("held.zig");
 const installs = @import("install.zig");
 const launch = @import("launch.zig");
 const leftovers = @import("leftovers.zig");
+const hog = @import("hog.zig");
+const mod_change = @import("mod_change.zig");
 const ModList = @import("mod_list.zig").ModList;
 const library = @import("library.zig");
 const listings = @import("listing.zig");
@@ -114,6 +116,8 @@ pub const Launcher = struct {
     /// The mods of the installation shown, once a screen asked for them, and of the others where the
     /// player has changes to apply.
     mod_lists: std.ArrayList(*ModList) = .empty,
+    /// Adding a mod to the installation shown, or removing one.
+    changing_mods: ?ChangingMods = null,
     /// What waits for the player to say what becomes of those changes.
     question: ?Question = null,
     /// Whether the player said that the launcher can close.
@@ -208,8 +212,23 @@ pub const Launcher = struct {
         over: bool = false,
     };
 
+    /// A mod on its way in or out of a game's folder.
+    pub const ChangingMods = struct {
+        job: *mod_change.Change,
+        /// The installation it is for.
+        id: []const u8,
+        what: union(enum) {
+            /// From this file or folder.
+            adding: []const u8,
+            removing: []const u8,
+        },
+        progress: ?mod_change.Progress = null,
+        /// The mod that is there already, while the player is asked whether to replace it.
+        asking: ?[]const u8 = null,
+    };
+
     /// What stops, unfinished, when the launcher closes.
-    pub const Unfinished = enum { install, copy, delete, archive, download };
+    pub const Unfinished = enum { install, copy, delete, mod, archive, download };
 
     /// What the player picked, while the launcher looks at it.
     pub const Checking = struct {
@@ -369,6 +388,8 @@ pub const Launcher = struct {
         for (launcher.cleaning.items) |cleaning| cleaning.job.destroy();
         launcher.cleaning.deinit(launcher.gpa);
         if (launcher.playing) |playing| playing.destroy();
+        // A mod that isn't in place yet leaves nothing.
+        if (launcher.changing_mods) |changing| changing.job.destroy();
         if (launcher.listing) |listing| listing.job.destroy();
         for (launcher.mod_lists.items) |list| list.destroy();
         launcher.mod_lists.deinit(launcher.gpa);
@@ -600,7 +621,7 @@ pub const Launcher = struct {
     pub fn canPick(launcher: *const Launcher) bool {
         // While the engine lists something, its program can't be replaced, nor the folder.
         const lists = if (launcher.listing) |listing| listing.runs() else false;
-        return launcher.checking == null and launcher.copying == null and launcher.removing == null and launcher.deleting == null and !lists and !launcher.installRuns() and !launcher.gameRuns();
+        return launcher.checking == null and launcher.copying == null and launcher.removing == null and launcher.deleting == null and launcher.changing_mods == null and !lists and !launcher.installRuns() and !launcher.gameRuns();
     }
 
     /// Whether an install runs, or is being stopped. It uses the engine, and writes in the folder of the
@@ -614,6 +635,8 @@ pub const Launcher = struct {
         if (launcher.installRuns() and !launcher.installing.?.job.isCanceled()) return .install;
         if (launcher.copying) |copying| if (!copying.job.isCanceled()) return .copy;
         if (launcher.deleting) |deleting| if (!deleting.job.isCanceled()) return .delete;
+        // One that is removed is gone in a moment.
+        if (launcher.changing_mods) |changing| if (changing.what == .adding and !changing.job.isCanceled()) return .mod;
         if (launcher.checking) |checking| if (checking.unpacking and !checking.job.isCanceled()) return .archive;
         if (launcher.getting) |getting| if (!getting.job.isCanceled()) return .download;
         return null;
@@ -658,7 +681,8 @@ pub const Launcher = struct {
     pub fn readMods(launcher: *Launcher) Allocator.Error!void {
         const installed = launcher.installation() orelse return;
         const description = installed.game.mods orelse return;
-        if (launcher.deleting != null) return;
+        // They are read once the change is over.
+        if (launcher.deleting != null or launcher.changing_mods != null) return;
         try launcher.readGameSettings();
         const list = launcher.mods() orelse list: {
             try launcher.mod_lists.ensureUnusedCapacity(launcher.gpa, 1);
@@ -706,8 +730,8 @@ pub const Launcher = struct {
     }
 
     /// Whether the changes of `list` can be written now.
-    fn canApply(launcher: *const Launcher, list: *const ModList) bool {
-        return launcher.canWriteIn(launcher.library.find(list.id) orelse return false);
+    pub fn canApply(launcher: *const Launcher, list: *const ModList) bool {
+        return !list.stale and launcher.canWriteIn(launcher.library.find(list.id) orelse return false);
     }
 
     /// Returns whether they were written. If not, the player is told why.
@@ -715,10 +739,9 @@ pub const Launcher = struct {
         if (!launcher.canApply(list)) return false;
         const installed = launcher.library.find(list.id).?;
         const name = installed.game.settings.?.file;
-        const shown = list == launcher.mods();
-        var other: ?game_settings.File = if (shown) null else try .open(launcher.gpa, launcher.io, installed.folder, name);
+        var other: ?game_settings.File = null;
         defer if (other) |*file| file.deinit();
-        const file = if (other) |*file| file else &launcher.game_settings.?;
+        const file = try launcher.settingsOf(installed, &other);
         // The game may have changed the order since: what the player changed goes on top of it.
         try file.refresh(launcher.io);
         try list.follow(&file.document, launcher.engineVersion(installed));
@@ -732,6 +755,135 @@ pub const Launcher = struct {
         try list.follow(&file.document, launcher.engineVersion(installed));
         if (launcher.notice) |notice| if (notice.kind == .game_settings_not_kept) {
             launcher.notice = null;
+        };
+        return true;
+    }
+
+    /// The settings file of the game that `installed` is. That of one that isn't shown is opened in
+    /// `other`, for the caller to close.
+    fn settingsOf(launcher: *Launcher, installed: library.Installation, other: *?game_settings.File) Allocator.Error!*game_settings.File {
+        if (std.mem.eql(u8, installed.id, launcher.installation().?.id)) return &launcher.game_settings.?;
+        other.* = try .open(launcher.gpa, launcher.io, installed.folder, installed.game.settings.?.file);
+        return &other.*.?;
+    }
+
+    /// Whether the player can add a mod to the installation shown, or remove one.
+    pub fn canChangeMods(launcher: *const Launcher) bool {
+        const installed = launcher.installation() orelse return false;
+        return installed.game.mods != null and launcher.canPick() and launcher.canSetGame();
+    }
+
+    /// Adds the mod that the player gave as `given`: full paths, of one mod alone, with its checksum file
+    /// or not. A mod of its name that is there is replaced only once `answerMod` says so.
+    pub fn addMod(launcher: *Launcher, given: []const []const u8) Allocator.Error!void {
+        if (!launcher.canChangeMods()) return;
+        const description = launcher.installation().?.game.mods.?;
+        var path: ?[]const u8 = null;
+        for (given) |one| {
+            // It is looked for beside the archive.
+            if (given.len > 1 and description.isChecksumFile(one)) continue;
+            if (path != null) return launcher.report(.one_mod_at_a_time);
+            path = one;
+        }
+        const job: *mod_change.Change = try .create(launcher.gpa, launcher.io, launcher.wake);
+        errdefer job.destroy();
+        const own = try job.arena().dupe(u8, path orelse given[0]);
+        try launcher.startModChange(job, .{ .adding = own }, mod_change.add, .{own});
+    }
+
+    /// Removes the mod called `name`, exactly as the folder has it, with its checksum file and its lines in
+    /// the game's settings, and with `saved` what it saved. The screens ask the player first.
+    pub fn removeMod(launcher: *Launcher, name: []const u8, saved: bool) Allocator.Error!void {
+        if (!launcher.canChangeMods()) return;
+        const job: *mod_change.Change = try .create(launcher.gpa, launcher.io, launcher.wake);
+        errdefer job.destroy();
+        const own = try job.arena().dupe(u8, name);
+        try launcher.startModChange(job, .{ .removing = own }, mod_change.remove, .{ own, saved });
+    }
+
+    fn startModChange(launcher: *Launcher, job: *mod_change.Change, what: @FieldType(ChangingMods, "what"), comptime work: anytype, args: anytype) Allocator.Error!void {
+        const installed = launcher.installation().?;
+        launcher.notice = null;
+        // Nothing of the folder may be open.
+        if (launcher.mods()) |list| list.rest();
+        const order: mod_change.Order = .{ .description = installed.game.mods.?, .game = try job.arena().dupe(u8, installed.folder) };
+        job.start(work, .{order} ++ args) catch |err| {
+            try launcher.report(.{ .no_thread = err });
+            return job.destroy();
+        };
+        launcher.changing_mods = .{ .job = job, .id = try job.arena().dupe(u8, installed.id), .what = what };
+    }
+
+    /// Says whether the mod that is there already is replaced. If not, nothing is added.
+    pub fn answerMod(launcher: *Launcher, replace: bool) void {
+        const changing = if (launcher.changing_mods) |*changing| changing else return;
+        if (changing.asking == null) return;
+        changing.asking = null;
+        changing.job.answer(replace);
+    }
+
+    /// Asks the mod being added to stop, which leaves nothing of it.
+    pub fn cancelMod(launcher: *Launcher) void {
+        if (launcher.changing_mods) |changing| changing.job.cancel();
+    }
+
+    /// Takes in what came of adding or removing a mod. Returns the name of the one that was added.
+    fn tookMod(launcher: *Launcher, changing: *ChangingMods, event: mod_change.Event) Allocator.Error!?[]const u8 {
+        const installed = launcher.library.find(changing.id).?;
+        const description = installed.game.mods.?;
+        const list = launcher.mods();
+        switch (event) {
+            .progress => |progress| changing.progress = progress,
+            .taken => |name| changing.asking = name,
+            .ready => |name| changing.job.answer(try launcher.dropLines(installed, name, &.{description.downloaded_section})),
+            .added => |mod| {
+                if (list) |known| known.stale = true;
+                if (mod.has_folders) try launcher.report(.{ .mod_has_folders = mod.name });
+                return mod.name;
+            },
+            .removed => |name| {
+                if (list) |known| known.stale = true;
+                // Another mod can share its lines, on a disk that tells the cases apart.
+                const shared = if (list) |known| for (known.listing.mods) |mod| {
+                    if (!std.mem.eql(u8, mod.name, name) and std.ascii.eqlIgnoreCase(mod.name, name)) break true;
+                } else false else false;
+                if (!shared) _ = try launcher.dropLines(installed, name, &.{ description.order_section, description.downloaded_section });
+            },
+            .refused => |why| try launcher.report(.{ .mod_refused = .{ .file = std.fs.path.basename(changing.what.adding), .why = why } }),
+            .failed => |failed| {
+                if (list) |known| known.stale = true;
+                try launcher.report(switch (changing.what) {
+                    .adding => |path| .{ .mod_not_added = .{ .file = std.fs.path.basename(path), .path = failed.path, .err = failed.err } },
+                    .removing => |name| .{ .mod_not_removed = .{ .name = name, .err = failed.err } },
+                });
+            },
+            .left => |path| try launcher.report(.{ .mod_left = path }),
+        }
+        return null;
+    }
+
+    /// Takes the lines of the mod `name` out of `sections` of the game's settings. Returns whether they
+    /// are gone. If not, the player is told why.
+    fn dropLines(launcher: *Launcher, installed: library.Installation, name: []const u8, sections: []const []const u8) Allocator.Error!bool {
+        var other: ?game_settings.File = null;
+        defer if (other) |*file| file.deinit();
+        const file = try launcher.settingsOf(installed, &other);
+        try file.refresh(launcher.io);
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        const arena = memory.allocator();
+        var changes: std.ArrayList(game_settings.Change) = .empty;
+        for (sections) |section| {
+            var lines = file.document.entries(section);
+            // A name can have several lines.
+            while (lines.next()) |line| if (std.ascii.eqlIgnoreCase(line.key, name)) {
+                try changes.append(arena, .{ .section = section, .key = try arena.dupe(u8, line.key), .value = null });
+            };
+        }
+        if (changes.items.len == 0 and file.unread == null) return true;
+        file.change(launcher.io, changes.items) catch |err| {
+            try launcher.report(.{ .game_settings_not_kept = .{ .file = file.name, .err = err } });
+            return false;
         };
         return true;
     }
@@ -1269,6 +1421,7 @@ pub const Launcher = struct {
             .from = installed.folder,
             .parent = try job.arena().dupe(u8, parent),
             .data = launcher.settings.folder,
+            .mods = installed.game.mods,
             // The game may be at the root of a disc, which has no name.
             .name = if (name.len > 0) name else installed.game.id,
         };
@@ -1722,7 +1875,7 @@ pub const Launcher = struct {
     /// engine skips them, and says so only in its log. None until the folder has been read. A path is one to another place, which only the engine looks at.
     pub fn missingMods(launcher: *const Launcher, arena: Allocator) Allocator.Error![]const []const u8 {
         const list = launcher.mods() orelse return &.{};
-        if (!list.isRead() or list.unread != null) return &.{};
+        if (!list.isRead() or list.stale or list.unread != null) return &.{};
         var missing: std.ArrayList([]const u8) = .empty;
         for (launcher.installation().?.options) |one| {
             if (!one.option.names_mods) continue;
@@ -1967,6 +2120,18 @@ pub const Launcher = struct {
             if (deleting.job.isOver()) {
                 deleting.job.destroy();
                 launcher.deleting = null;
+            }
+        }
+        if (launcher.changing_mods) |*changing| {
+            var added: ?[]const u8 = null;
+            while (changing.job.next()) |event| added = try launcher.tookMod(changing, event) orelse added;
+            if (changing.job.isOver()) {
+                const job = changing.job;
+                defer job.destroy();
+                launcher.changing_mods = null;
+                try launcher.readMods();
+                // The player sees the new one.
+                if (added) |name| if (launcher.mods()) |list| try list.choose(name);
             }
         }
         var index: usize = 0;
@@ -4204,6 +4369,227 @@ test "the player says what becomes of changes to the mods before playing or clos
     try testing.expect(!launcher.askClose());
     try launcher.decide(.without);
     try testing.expect(launcher.close_agreed);
+}
+
+/// The installation "game" with the mods "one", "two" and "two.pak", which were read, and a file of
+/// settings that has lines for them. "two.pak" was downloaded, and "two" and it saved something.
+fn prepareMods(fixture: *Fixture) !void {
+    const files = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    for ([_][]const u8{ "game/mods/one", "game/mods/two", "game/kept", "given/one" }) |name| try files.createDirPath(testing.io, name);
+    const bytes = try hog.build(fixture.program.arena(), &.{.{ .name = "a.shp", .data = "a" }});
+    for ([_][2][]const u8{
+        .{ "game/mods/two.pak", bytes },   .{ "game/mods/two.pak.sum", "words" },
+        .{ "game/kept/two.dat", "kept" },  .{ "game/kept/two.pak.dat", "kept" },
+        .{ "given/two.pak", bytes },       .{ "given/three.pak", bytes },
+        .{ "given/one/mod.ini", "[Mod]" }, .{ "game/game.ini", "[Mods]\r\none=1\r\ntwo=1\r\nTWO.pak=1\r\ntwo.pak=0\r\ngone=0\r\n[Sound]\r\nMusic=3\r\n[Downloaded]\r\ntwo.pak=there\r\nother.pak=there\r\n" },
+    }) |file| try files.writeFile(testing.io, .{ .sub_path = file[0], .data = file[1] });
+    try fixture.launcher.readMods();
+    try fixture.settle();
+}
+
+fn expectSettings(fixture: *Fixture, expected: []const u8) !void {
+    try testing.expectEqualStrings(expected, try fixture.program.tmp.dir.readFileAlloc(testing.io, "game/game.ini", fixture.program.arena(), .unlimited));
+}
+
+/// The mods shown, in their order, with a dash before those that are off.
+fn expectMods(fixture: *Fixture, expected: []const u8) !void {
+    var out: std.ArrayList(u8) = .empty;
+    for (fixture.launcher.mods().?.items) |item| if (item.mod != null) try out.print(fixture.program.arena(), "{s}{s} ", .{ if (item.isOn()) "" else "-", item.name });
+    try testing.expectEqualStrings(expected, std.mem.trim(u8, out.items, " "));
+}
+
+/// Lets the frames pass until the player is asked whether a mod is replaced.
+fn waitAsking(fixture: *Fixture) !void {
+    for (0..2000) |_| {
+        try fixture.launcher.update();
+        if ((fixture.launcher.changing_mods orelse return error.TestExpectedQuestion).asking != null) return;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    return error.TestTimedOut;
+}
+
+test "a mod is added, and the changes that aren't applied stay" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try prepareMods(fixture);
+    const before = try fixture.program.tmp.dir.readFileAlloc(testing.io, "game/game.ini", fixture.program.arena(), .unlimited);
+    try launcher.mods().?.toggle("one");
+    try launcher.mods().?.moveTo("two", "one");
+    try expectMods(fixture, "two -one two.pak");
+
+    try launcher.addMod(&.{try fixture.path("given/three.pak")});
+    try testing.expect(!launcher.canPlay() and !launcher.canPick() and !launcher.canChangeMods());
+    try testing.expectEqual(.mod, launcher.unfinished().?);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try expectMods(fixture, "two -one two.pak three.pak");
+    try testing.expectEqualStrings("three.pak", launcher.mods().?.chosen.?);
+    try testing.expect(launcher.mods().?.hasChanges());
+    try testing.expect(launcher.canApply(launcher.mods().?));
+    // A new mod needs no line.
+    try expectSettings(fixture, before);
+
+    // One that is there waits for the answer, and closing asks about it.
+    try launcher.addMod(&.{ try fixture.path("given/two.pak.sum"), try fixture.path("given/two.pak") });
+    try waitAsking(fixture);
+    try testing.expectEqualStrings("two.pak", launcher.changing_mods.?.asking.?);
+    launcher.answerMod(false);
+    try fixture.settle();
+    try fixture.program.tmp.dir.access(testing.io, "game/mods/two.pak.sum", .{});
+    try expectSettings(fixture, before);
+    try launcher.addMod(&.{try fixture.path("given/two.pak")});
+    try waitAsking(fixture);
+    launcher.answerMod(true);
+    try fixture.settle();
+    // It wasn't downloaded, and its line in the order stays.
+    try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, "game/mods/two.pak.sum", .{}));
+    try expectSettings(fixture, "[Mods]\r\none=1\r\ntwo=1\r\nTWO.pak=1\r\ntwo.pak=0\r\ngone=0\r\n[Sound]\r\nMusic=3\r\n[Downloaded]\r\nother.pak=there\r\n");
+    try expectMods(fixture, "two -one two.pak three.pak");
+    try testing.expectEqual(.loads, std.meta.activeTag(launcher.mods().?.statuses[2]));
+    try testing.expect(launcher.mods().?.hasChanges());
+}
+
+test "what isn't one mod is refused with the reason" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try prepareMods(fixture);
+    try launcher.addMod(&.{ try fixture.path("given/one"), try fixture.path("given/three.pak") });
+    try testing.expectEqual(null, launcher.changing_mods);
+    try fixture.expectNotice(.one_mod_at_a_time);
+    try launcher.addMod(&.{try fixture.path("given")});
+    try fixture.settle();
+    try fixture.expectNotice(.mod_refused);
+    try testing.expect(std.mem.find(u8, launcher.notice.?.text, "several mods: ") != null);
+    // Not when the game's settings can't be written: what was downloaded can't be forgotten.
+    const files = fixture.program.tmp.dir;
+    try files.deleteFile(testing.io, "game/game.ini");
+    try files.createDir(testing.io, "game/game.ini", .default_dir);
+    try launcher.addMod(&.{try fixture.path("given/two.pak")});
+    try waitAsking(fixture);
+    launcher.answerMod(true);
+    try fixture.settle();
+    try fixture.expectNotice(.game_settings_not_kept);
+    try files.access(testing.io, "game/mods/two.pak.sum", .{});
+}
+
+test "a mod changes only when nothing else works on the game, and the other way round" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    defer stand_in.script = .{};
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try prepareMods(fixture);
+    const id = try fixture.program.arena().dupe(u8, launcher.installation().?.id);
+    const settings = try files.readFileAlloc(testing.io, "game/game.ini", fixture.program.arena(), .unlimited);
+
+    // A mod waits for the player's answer.
+    try launcher.addMod(&.{try fixture.path("given/two.pak")});
+    try waitAsking(fixture);
+    try testing.expect(!launcher.canPick() and !launcher.canPlay() and !try launcher.canInstall() and !launcher.canChangeEngines() and !launcher.canResume(id));
+    try launcher.duplicate(fixture.program.folder);
+    try launcher.delete(id);
+    try launcher.startListing(&stand_in.game.listings[0]);
+    try launcher.play();
+    try testing.expect(launcher.copying == null and launcher.deleting == null and launcher.listing == null and launcher.playing == null);
+    launcher.answerMod(false);
+    try fixture.settle();
+
+    // A copy runs.
+    try launcher.duplicate(fixture.program.folder);
+    try expectNoModChange(fixture);
+    try fixture.settle();
+    // The copy has the mods, and is the one shown now.
+    try launcher.select(id);
+    try fixture.settle();
+
+    // An install into another folder runs, and then is cancelled.
+    stand_in.script = .{ .acts = &.{ .make_game, .{ .say = "  game.dat" }, .stay } };
+    try prepareInstall(fixture, &.{"whole"});
+    try launcher.install();
+    try waitInstall(fixture);
+    try expectNoModChange(fixture);
+    launcher.cancelInstall();
+    try fixture.settle();
+    // What an install left isn't a game to add mods to.
+    try testing.expect(launcher.installation().?.incomplete);
+    try expectNoModChange(fixture);
+    try launcher.resumeInstall(launcher.installation().?.id, false);
+    try expectNoModChange(fixture);
+    try fixture.settle();
+    try testing.expectEqualStrings(settings, try files.readFileAlloc(testing.io, "game/game.ini", fixture.program.arena(), .unlimited));
+}
+
+/// Nothing comes of adding a mod or removing one now.
+fn expectNoModChange(fixture: *Fixture) !void {
+    const launcher = &fixture.launcher;
+    try testing.expect(!launcher.canChangeMods());
+    try launcher.addMod(&.{try fixture.path("given/three.pak")});
+    try launcher.removeMod("two", true);
+    try testing.expectEqual(null, launcher.changing_mods);
+}
+
+test "a mod is removed with its lines, and the changes to the others stay" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try prepareMods(fixture);
+    try launcher.mods().?.toggle("one");
+    try launcher.mods().?.toggle("two.pak");
+    try launcher.removeMod("two.pak", false);
+    try testing.expect(!launcher.canPick());
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try expectMods(fixture, "-one two");
+    const left = "[Mods]\r\none=1\r\ntwo=1\r\ngone=0\r\n[Sound]\r\nMusic=3\r\n[Downloaded]\r\nother.pak=there\r\n";
+    try expectSettings(fixture, left);
+    for ([_][]const u8{ "game/mods/two", "game/kept/two.dat", "game/kept/two.pak.dat" }) |name| try files.access(testing.io, name, .{});
+    for ([_][]const u8{ "game/mods/two.pak", "game/mods/two.pak.sum" }) |name| try testing.expectError(error.FileNotFound, files.access(testing.io, name, .{}));
+    // The change to the mod that went is no change any more.
+    try launcher.mods().?.toggle("one");
+    try testing.expect(!launcher.mods().?.hasChanges());
+    try launcher.mods().?.toggle("one");
+    try launcher.applyMods();
+    try expectSettings(fixture, "[Mods]\r\none=0\r\ntwo=1\r\ngone=0\r\n[Sound]\r\nMusic=3\r\n[Downloaded]\r\nother.pak=there\r\n");
+
+    try launcher.removeMod("two", true);
+    try fixture.settle();
+    try expectMods(fixture, "-one");
+    try testing.expectError(error.FileNotFound, files.access(testing.io, "game/kept/two.dat", .{}));
+    try files.access(testing.io, "game/kept/two.pak.dat", .{});
+    try launcher.removeMod("two", true);
+    try fixture.settle();
+    try fixture.expectNotice(.mod_not_removed);
+}
+
+test "no mod is added or removed while the game runs, nor is one left by a launcher that closes" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try prepareMods(fixture);
+    try fixture.program.hold();
+    try launcher.play();
+    _ = try fixture.waitTurn();
+    try testing.expect(!launcher.canChangeMods());
+    try launcher.addMod(&.{try fixture.path("given/three.pak")});
+    try launcher.removeMod("two", true);
+    try testing.expectEqual(null, launcher.changing_mods);
+    try fixture.program.release();
+    try fixture.settle();
+    try files.access(testing.io, "game/mods/two", .{});
+
+    // Closed while it asks.
+    try launcher.addMod(&.{try fixture.path("given/two.pak")});
+    try waitAsking(fixture);
+    try fixture.restart();
+    try launcher.readMods();
+    try fixture.settle();
+    try testing.expectError(error.FileNotFound, files.access(testing.io, "game/mods/.launcher", .{}));
+    try files.access(testing.io, "game/mods/two.pak.sum", .{});
 }
 
 test "a change of the game's settings that isn't saved is told" {

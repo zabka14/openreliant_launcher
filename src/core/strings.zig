@@ -238,6 +238,7 @@ pub const closing = struct {
     pub const install = "{game} is being installed. Closing stops the install, which you can resume later.";
     pub const copy = "{game} is being copied. Closing stops the copy, and removes what was copied.";
     pub const delete = "The files of {game} are being deleted. Closing stops that halfway: the files already deleted are gone, and the game can't be played.";
+    pub const mod = "A mod is being added to {game}. Closing stops that, and leaves nothing of the new mod.";
     pub const archive = "{engine} is being added. Closing stops that, and the archive has to be chosen again.";
     pub const download = "{engine} is being downloaded. Closing stops the download, which starts again from the beginning the next time.";
     pub const stay = "Keep it open";
@@ -396,7 +397,15 @@ pub const mods = struct {
     };
     pub const reading = "Reading the mods...";
     pub const unread = "The mods can't be read: {reason}.";
-    pub const none = "No mods yet. The game reads them from the {folder} folder in its own.";
+    pub const none = "No mods yet. Add one, or drop it here. The game reads them from the {folder} folder in its own.";
+    pub const add = "Add mod";
+    pub const add_folder = "Add folder";
+    /// The filter of the system's file dialog.
+    pub const files = "Mods";
+    pub const adding = "Adding {file}...";
+    pub const removing = "Removing {name}...";
+    pub const progress = "{done} of {total}";
+    pub const remove = "Remove";
     pub const no_match = "No mod like that.";
     pub const beyond = "The game's own screen lists {most} mods. {count} more are in the folder, and stay as they are.";
     pub const playing = "{game} is running. Changes to the mods can be applied when it ends.";
@@ -420,6 +429,26 @@ pub const mods = struct {
     pub const twin = "Also there as {name}. The game loads both when both are on.";
     pub const unlistable = "Always on, and loads last: the game's settings can't hold its name. Rename it to change that.";
     pub const manifest_unread = "Its {file} can't be read: {reason}. The game loads the mod without it.";
+};
+
+/// The questions about one mod, `src/screens/mod_questions.zig`.
+pub const mod_questions = struct {
+    pub const replace_title = "Replace {name}?";
+    pub const replace_about = "{name} is already among the mods. Replacing it deletes the one that is there. Its place in the order, whether it is on, and what it saved stay.";
+    pub const replace = "Replace";
+    pub const keep = "Keep it";
+    pub const remove_title = "Remove {name}?";
+    /// What goes: a line for each.
+    pub const remove_about = "This is deleted, and can't be undone:";
+    pub const folder = "The folder {path}, with all it holds";
+    pub const archive = "The file {path}";
+    pub const link = "The link {path}. What it leads to stays.";
+    pub const checksum = "Its checksum file";
+    pub const lines = "Its lines in {file}";
+    pub const saved = "Delete what it saved too: {path}";
+    pub const twin_stays = "{name} is another mod, and stays.";
+    pub const cannot = "This can't be done now. See the Mods screen for the reason.";
+    pub const remove = "Remove";
 };
 
 /// The question about changes to the mods that aren't applied, `src/screens/unapplied.zig`.
@@ -506,6 +535,11 @@ pub const problems = struct {
     pub const delete_failed = "{folder} wasn't deleted, because of {path}: {reason}. Close the programs that use it, and try again.";
     pub const delete_stopped = "Only a part of {folder} was deleted, because of {path}: {reason}. Close the programs that use it, and delete the files again.";
     pub const delete_unkept = "Nothing was deleted, because the launcher's settings can't be saved: {reason}.";
+    pub const one_mod_at_a_time = "Those are several files or folders. Add one mod at a time: its archive, its folder or a .zip.";
+    pub const mod_not_added = "{file} wasn't added, because of {path}: {reason}.";
+    pub const mod_not_removed = "{name} wasn't removed: {reason}. Close the programs that use it, and try again.";
+    pub const mod_has_folders = "{name} was added. {game} leaves out the folders in it, and only reads the files directly in the mod.";
+    pub const mod_left = "The change was made, but {path} couldn't be deleted. {path} does no harm, and you can delete it yourself.";
     pub const no_dialog = "The system's file dialog didn't open: {reason}.";
     pub const no_thread = "The launcher can't do this now: {reason}. Try again.";
     pub const download_failed = "{engine} can't be downloaded: {reason}. Try again, or choose a copy of {engine} already on this computer.";
@@ -522,6 +556,21 @@ pub const problems = struct {
     pub const archive_holds = "{engine} wasn't added: the folder of this version holds {path}, which isn't part of it. Move that to another folder, and add {engine} again.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
+};
+
+/// Why what the player gave isn't added to the mods (`src/core/mod_change.zig`), and what to do.
+pub const mod_refusals = struct {
+    pub const no_mod = "There is no mod in {file}. Choose a {extension} archive, a mod's folder, or a .zip that holds one.";
+    pub const several = "{file} holds several mods: {names}. Unpack it if it is an archive, then add them one by one.";
+    pub const holds_mods = "{file} holds the mods of {game} already. Choose the folder of one mod.";
+    pub const unreadable = "{game} can't open the mod in {file}: {reason}. Get it again.";
+    pub const checksum_differs = "{file} doesn't match the checksum file beside it: it is damaged, or is another version. Get both again.";
+    pub const zip_damaged = "{file} is damaged or incomplete, or isn't a .zip. Get it again.";
+    pub const zip_unsafe = "{file} has a file whose name isn't allowed, so nothing of it was added. Get it from another place.";
+    pub const zip_too_large = "{file} isn't added: it holds more than the disk has room for, or than a mod can.";
+    pub const bad_name = "{game} can't have a mod called {name}. Rename it, and add it again.";
+    pub const twin = "{name} is already among the mods, and {game} would load both. Remove {name}, then add {file} again.";
+    pub const no_room = "The disk of the game doesn't have enough room for {file}: {needed} is needed, and {free} is free.";
 };
 
 /// Why the launcher doesn't delete a folder (`src/core/delete.zig`), to follow "because".
@@ -612,6 +661,7 @@ pub fn reason(err: anyerror) []const u8 {
         error.Reserved => "the launcher keeps its own files there",
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
+        error.NotOurs => "something else has the name .launcher in the folder of the mods",
         error.OtherDisk => "it is on another disk",
         error.DirNotEmpty => "something was added to it",
         error.NotKept => "the launcher's settings file can't be read",
