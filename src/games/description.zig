@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const disk = @import("../core/disk.zig");
 const contract = @import("../core/game.zig");
 
 pub const Kind = enum {
@@ -45,7 +46,7 @@ fn find(arena: Allocator, io: Io, path: []const u8, kind: Kind) !contract.Descri
     const name = std.fs.path.stem(path);
     // An image that was turned into another format since keeps its name.
     const names: []const []const u8 = switch (kind) {
-        .cue => &.{dataFile(try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_text))) orelse return .none},
+        .cue => &.{dataFile(try disk.readFile(io, Io.Dir.cwd(), path, arena, .limited(max_text))) orelse return .none},
         .ccd, .sub => &.{
             try std.mem.concat(arena, u8, &.{ name, ".img" }),
             try std.mem.concat(arena, u8, &.{ name, ".bin" }),

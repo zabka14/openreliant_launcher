@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const disk = @import("disk.zig");
 const engines = @import("engines.zig");
 const Engine = engines.Engine;
 const Version = engines.Version;
@@ -79,7 +80,7 @@ fn keep(io: Io, path: []const u8, answer: []const u8) !void {
 /// The newest release in the answer that `ask` kept last. Null when there is none that can be read.
 pub fn lastKnown(arena: Allocator, io: Io, question: Question) (Allocator.Error || Io.Cancelable)!?Release {
     const path = question.kept orelse return null;
-    const answer = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(releases.longest_answer)) catch |err| return switch (err) {
+    const answer = disk.readFile(io, Io.Dir.cwd(), path, arena, .limited(releases.longest_answer)) catch |err| return switch (err) {
         error.OutOfMemory, error.Canceled => |other| other,
         else => null,
     };

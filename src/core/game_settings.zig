@@ -6,6 +6,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const disk = @import("disk.zig");
 const fields = @import("field.zig");
 const Field = fields.Field;
 const Value = fields.Value;
@@ -254,7 +255,7 @@ pub const File = struct {
         var memory: std.heap.ArenaAllocator = .init(file.gpa);
         defer memory.deinit();
         const name = try spelled(memory.allocator(), io, folder, file.name) orelse return .init(file.gpa);
-        const text = try folder.readFileAlloc(io, name, memory.allocator(), .limited(max_size));
+        const text = try disk.readFile(io, folder, name, memory.allocator(), .limited(max_size));
         return .parse(file.gpa, text);
     }
 

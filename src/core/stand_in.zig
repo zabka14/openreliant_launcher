@@ -8,6 +8,7 @@ const testing = std.testing;
 
 const contract = @import("game.zig");
 const Game = contract.Game;
+const disk = @import("disk.zig");
 const drives = @import("drives.zig");
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
@@ -159,7 +160,7 @@ pub const Drives = struct {
         var places: std.ArrayList(drives.Place) = .empty;
         for ("defg") |letter| {
             const root = try std.fs.path.join(arena, &.{ all.folder, &.{letter} });
-            const text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(arena, &.{ root, disc_file }), arena, .limited(4096)) catch |err| switch (err) {
+            const text = disk.readFile(io, Io.Dir.cwd(), try std.fs.path.join(arena, &.{ root, disc_file }), arena, .limited(4096)) catch |err| switch (err) {
                 error.Canceled, error.OutOfMemory => |other| return other,
                 else => continue,
             };
@@ -422,7 +423,7 @@ const describes = "describes ";
 fn inspectFile(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) contract.InspectError!contract.Inspection {
     if (program == null) return .{ .nothing = .no_engine };
     for (0..2000) |_| {
-        const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(4096)) catch |err| return switch (err) {
+        const text = disk.readFile(io, Io.Dir.cwd(), path, arena, .limited(4096)) catch |err| return switch (err) {
             error.Canceled => |canceled| canceled,
             else => .{ .unreadable = err },
         };
