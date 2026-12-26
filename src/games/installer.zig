@@ -128,7 +128,7 @@ pub fn install(run: *installs.Run, given: contract.Order) contract.InspectError!
             if (source.medium == second_disc) break source[0..1];
         } else &.{};
         try run.whole(first_disc);
-    }
+    } else if (given.request.copied.isSet(first_disc)) return .{ .failed = .{ .why = .{ .needs = first_disc } } };
     var follower: Follower = .{ .run = run, .order = order, .sources = order.request.sources };
     var parts = partsOf(order.request).iterator();
     while (parts.next()) |part| try follower.parts.append(run.job.arena(), .{ .part = part });
@@ -305,7 +305,9 @@ fn firstIsWhole(arena: Allocator, io: Io, order: contract.Order) contract.Inspec
     if (!goes_on) return false;
     if (try starlancer.game.inspect(arena, io, order.folder, null) != .installed) return false;
     const there = try sizeIn(io, order.folder, Part.first_archive.archive().?) orelse return false;
-    return there == try sizeOnDisc(arena, io, first orelse return false, order.engine, .first_archive);
+    // Without the disc, its header tells its size.
+    const path = first orelse return order.request.copied.isSet(first_disc) and try isWhole(io, order.folder, Part.first_archive.archive().?);
+    return there == try sizeOnDisc(arena, io, path, order.engine, .first_archive);
 }
 
 fn lacks(medium: ?usize, file: []const u8) Outcome {
@@ -930,6 +932,29 @@ test "an install that stopped at disc 2 goes on with it alone, when all of disc 
     job.answer(.{ .path = fixture.sources[1].path });
     try testing.expect(try Fixture.waitOutcome(job) == .done);
     try testing.expectEqualStrings(second, try fixture.engine.arguments());
+
+    // And disc 1 may be gone from it, when its archive is whole by its own header.
+    for ([_][]const u8{ small_archive, small_archive[0..12] }, [_]bool{ true, false }) |archive, whole| {
+        try dir.writeFile(testing.io, .{ .sub_path = "game/CD1.HOG", .data = archive });
+        dir.deleteFile(testing.io, "arguments.txt") catch {};
+        var copied: contract.MediaSet = .empty;
+        copied.set(first_disc);
+        const without = try fixture.startOrder(.{
+            .request = .{ .sources = fixture.sources[1..], .release = null, .copied = copied },
+            .engine = fixture.engine.path,
+            .folder = fixture.folder,
+            .whole = &.{0},
+        });
+        defer without.destroy();
+        const outcome = try Fixture.waitOutcome(without);
+        if (whole) {
+            try testing.expect(outcome == .done);
+            try testing.expectEqualStrings(second, try fixture.engine.arguments());
+        } else {
+            try testing.expectEqual(first_disc, outcome.failed.why.needs);
+            try testing.expectError(error.FileNotFound, dir.access(testing.io, "arguments.txt", .{}));
+        }
+    }
 }
 
 test "without disc 2, the install tells what is missing" {

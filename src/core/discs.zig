@@ -55,6 +55,9 @@ pub const Discs = struct {
     fields: []?Given,
     /// What the player asks for beyond the default. `setOption` changes it.
     options: Options,
+    /// The media that an install which is resumed had copied whole, and that aren't there any more: such as
+    /// the first of two, when there is one drive.
+    copied: contract.MediaSet = .empty,
     /// What the player replaced while the launcher looked at it.
     leaving: std.ArrayList(*Look) = .empty,
 
@@ -106,6 +109,7 @@ pub const Discs = struct {
     pub fn reset(discs: *Discs) void {
         for (0..discs.fields.len) |index| discs.clear(index);
         discs.options.reset();
+        discs.copied = .empty;
     }
 
     /// Sets the option at `index` of the game's options.
@@ -123,7 +127,7 @@ pub const Discs = struct {
     /// leaves it out, nor when another medium holds the whole game. What its field holds then stays
     /// there, unused.
     pub fn needs(discs: *const Discs, index: usize) bool {
-        if (discs.options.has(.{ .without = index })) return false;
+        if (discs.options.has(.{ .without = index }) or discs.copied.isSet(index)) return false;
         for (discs.fields, 0..) |field, other| {
             const given = field orelse continue;
             if (other == index or !given.isMedium(other)) continue;
@@ -196,6 +200,7 @@ pub const Discs = struct {
     /// is in now.
     pub fn isAskedLater(discs: *const Discs, index: usize) bool {
         if (discs.fields[index] != null or !discs.needs(index)) return false;
+        if (discs.copied.findFirstSet()) |first| if (index > first) return true;
         const first, _ = discs.firstUsable() orelse return false;
         return index > first and discs.isInDrive(first);
     }
@@ -321,7 +326,8 @@ pub const Discs = struct {
     /// What to install, made in `arena`: null until every medium that is needed was recognised, or will
     /// be asked for, and while the release is one the launcher doesn't know, unless the player accepts it.
     pub fn request(discs: *const Discs, arena: Allocator) Allocator.Error!?contract.Request {
-        _, const release = discs.firstUsable() orelse return null;
+        const first = discs.firstUsable();
+        if (first == null and discs.copied.findFirstSet() == null) return null;
         var asks = false;
         var sources: std.ArrayList(contract.Request.Source) = .empty;
         for (discs.fields, 0..) |field, index| {
@@ -338,8 +344,9 @@ pub const Discs = struct {
         const translation = discs.options.translation();
         return .{
             .sources = sources.items,
-            .release = release,
+            .release = if (first) |usable| usable[1] else null,
             .asks = asks,
+            .copied = discs.copied,
             .translation = if (translation) |path| try arena.dupe(u8, path) else null,
         };
     }

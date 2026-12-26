@@ -973,7 +973,9 @@ which is written once the install has stopped, so not when the launcher is kille
 (`Order.whole`) when it is given the same disc 1 and the same version of the engine. StarLancer's description makes sure
 that the game's files are still there, and that `CD1.HOG` has the size it has on the disc. It then gives
 the installer disc 2 alone, which the installer adds to the game. With one
-drive, it asks for disc 2 at once. Everything is copied again when the player takes back a translation, which
+drive, it asks for disc 2 at once. When disc 1 isn't where it was, as when disc 2 took its place in the only
+drive, the install goes on without it (`Discs.copied`): the header of `CD1.HOG` then tells whether it is whole,
+and an install that finds it isn't asks for disc 1. Everything is copied again when the player takes back a translation, which
 may have replaced files. The files on their own wouldn't be
 enough: `CD1.HOG` may be one of a game that was in the folder before.
 
@@ -1346,7 +1348,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Version` (the version it stays on, which it has in place of `Engine`), `Made`: `yes` when the launcher made the folder, otherwise `no`, `MadeFolder`: which one it made, without which `Made` counts as `no`, `Option <id>` for each launch option that is kept, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media, and `Whole1`, `Whole2`: the engine and its version, for one that it had copied whole when it stopped, and `Option-` with an option's id: the advanced options that aren't at their default |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Release` (the one it was installed from, where the launcher knows it), `Engine` (the id of its external engine, left out when it follows the version in use), `Version` (the version it stays on, which it has in place of `Engine`), `Made`: `yes` when the launcher made the folder, otherwise `no`, `MadeFolder`: which one it made, without which `Made` counts as `no`, `Option <id>` for each launch option that is kept, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media, and `Whole1`, `Whole2`: the engine and its version, for one that it had copied whole when it stopped, and `Option-` with an option's id: the advanced options that aren't at their default |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet, or the stage of a completion |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |

@@ -26,6 +26,9 @@ pub const Installation = struct {
     folder: []const u8,
     /// Its name, as the player reads it.
     name: []const u8,
+    /// The release it was installed from, as the player reads it (`contract.Release`). Null when the launcher
+    /// doesn't know, as for a game that the player added.
+    release: ?[]const u8 = null,
     /// The folder that the launcher made for it, or null when it didn't make one or can't tell that one
     /// from another. It never deletes one it didn't make.
     made: ?disk.Origin,
@@ -86,6 +89,7 @@ pub const Library = struct {
         const game = "Game";
         const folder = "Folder";
         const name = "Name";
+        const release = "Release";
         const made = "Made";
         /// With `made`: which folder that was.
         const origin = "MadeFolder";
@@ -145,6 +149,7 @@ pub const Library = struct {
             .game = game,
             .folder = try arena.dupe(u8, folder),
             .name = try arena.dupe(u8, file.get(section, key.name) orelse game.name),
+            .release = if (file.get(section, key.release)) |release| try arena.dupe(u8, release) else null,
             .made = if (std.ascii.eqlIgnoreCase(file.get(section, key.made) orelse no, yes)) disk.Origin.parse(file.get(section, key.origin) orelse "") else null,
             .engine = if (file.get(section, key.engine)) |engine| try arena.dupe(u8, engine) else null,
             .pinned = if (file.get(section, key.version)) |version| Version.parse(try arena.dupe(u8, version)) catch null else null,
@@ -231,6 +236,7 @@ pub const Library = struct {
         /// The game's by default. It gets a number where it is taken.
         name: ?[]const u8 = null,
         folder: []const u8,
+        release: ?[]const u8 = null,
         /// The folder, when the launcher made it.
         made: ?disk.Origin,
         engine: ?[]const u8,
@@ -268,6 +274,7 @@ pub const Library = struct {
         });
         for (try launch_options.only(arena, new.options, .installation)) |one| try library.setOption(id, one.option, one.value);
         if (new.pinned) |version| try library.pin(id, version);
+        if (new.release) |release| try library.setRelease(id, release);
         try library.show(library.items.items.len - 1);
     }
 
@@ -340,6 +347,15 @@ pub const Library = struct {
         if (kept.len == 0) return;
         try library.settings.file.set(try Settings.sectionOf(arena, section_kind, installation.id), key.name, kept);
         installation.name = kept;
+    }
+
+    /// Notes the release that the installation `id` is installed from.
+    pub fn setRelease(library: *Library, id: []const u8, release: []const u8) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const kept = try arena.dupe(u8, release);
+        try library.settings.file.set(try Settings.sectionOf(arena, section_kind, installation.id), key.release, kept);
+        installation.release = kept;
     }
 
     /// Notes that the files of the installation `id` are in `folder` now, and which folder that is when the

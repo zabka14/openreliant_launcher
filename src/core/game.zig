@@ -128,6 +128,9 @@ pub const Request = struct {
     /// Whether the media are changed in a drive during the install: once those in `sources` are
     /// installed and free to be taken out, it asks for the others that the release needs.
     asks: bool = false,
+    /// The media that an install which stopped had copied whole, and that aren't in `sources`: the player
+    /// doesn't have to give them again.
+    copied: MediaSet = .empty,
     /// A translation to put over the game's text: the folder that holds its files, or the program that
     /// installs it. The program is read, and never run.
     translation: ?[]const u8 = null,
@@ -156,8 +159,8 @@ pub const Order = struct {
     /// The folder to install in: a full path. It is there, and can be written to. It may hold what an
     /// install that stopped left.
     folder: []const u8,
-    /// The media that such an install had copied whole from the same paths, by their places in the
-    /// game's `media`. The game makes sure of it before it leaves one out.
+    /// The media that such an install had copied whole, from the same paths where they are given again, by
+    /// their places in the game's `media`. The game makes sure of it before it leaves one out.
     whole: []const usize = &.{},
     /// Whether an install that stopped was in the folder, so that a file of the game there may be cut
     /// short.

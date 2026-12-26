@@ -2126,6 +2126,7 @@ pub const Launcher = struct {
     /// Gives up an install that waits.
     pub fn stopWaiting(launcher: *Launcher) void {
         launcher.install_waits = false;
+        launcher.discs.copied = .empty;
     }
 
     /// Starts the install that waits, once it can. One whose engine couldn't be had goes on waiting: the
@@ -2134,12 +2135,14 @@ pub const Launcher = struct {
         if (!launcher.install_waits) return;
         if (try launcher.canInstall()) {
             launcher.install_waits = false;
-            return launcher.prepareInstall();
+            try launcher.prepareInstall();
+            launcher.discs.copied = .empty;
+            return;
         }
         // A disc was found to be wrong, or a second one is needed: the player sees it on the screen.
         const lacks_engine = launcher.usableProgram() == null;
         const checks = launcher.checking != null;
-        if (!launcher.hasInstallNeeds() or !(lacks_engine or checks or launcher.isInstallHeld())) launcher.install_waits = false;
+        if (!launcher.hasInstallNeeds() or !(lacks_engine or checks or launcher.isInstallHeld())) launcher.stopWaiting();
     }
 
     /// Looks at the folder shown again, makes it if it isn't there, and then starts the installer.
@@ -2190,7 +2193,28 @@ pub const Launcher = struct {
         const destination = launcher.destination orelse return;
         if (!shown.incomplete or !std.mem.eql(u8, shown.id, id) or !std.mem.eql(u8, shown.folder, destination.path)) return;
         // It is empty when that install stopped before it wrote anything.
-        if (destination.found == .unfinished or destination.found == .free) try launcher.install();
+        if (destination.found != .unfinished and destination.found != .free) return;
+        if (destination.found == .unfinished) try launcher.passOverCopied(shown);
+        try launcher.install();
+        // The install that starts knows them by now.
+        if (!launcher.install_waits) launcher.discs.copied = .empty;
+    }
+
+    /// Doesn't ask again for the discs that the install of `known` had copied whole, when they aren't where
+    /// they were: in the only drive there is, another one may have taken their place.
+    fn passOverCopied(launcher: *Launcher, known: library.Installation) Allocator.Error!void {
+        var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
+        defer memory.deinit();
+        const arena = memory.allocator();
+        if (try launcher.discs.request(arena) != null) return;
+        const used = launcher.installer() orelse return;
+        const name = try nameOf(arena, used);
+        for (known.whole, 0..) |by, medium| {
+            const holds_it = launcher.discs.status(medium);
+            if (holds_it == .found and holds_it.found == .medium) continue;
+            if (std.mem.eql(u8, by orelse continue, name)) launcher.discs.copied.set(medium);
+        }
+        if (try launcher.discs.request(arena) == null) launcher.discs.copied = .empty;
     }
 
     /// Asks the install to stop. It is over once the installer has.
@@ -2821,7 +2845,7 @@ pub const Launcher = struct {
 
         const shown = launcher.installation();
         command.order.unfinished = prepared.unfinished;
-        const id = launcher.markIncomplete(there, folder, prepared, engine_id, pinned, command.order.request.sources) catch |err| {
+        const id = launcher.markIncomplete(there, folder, prepared, engine_id, pinned, command.order.request) catch |err| {
             launcher.unmark(shown, there);
             if (prepared.made) destinations.discard(launcher.io, folder);
             try launcher.shownChanged();
@@ -2872,14 +2896,19 @@ pub const Launcher = struct {
         return .{
             .game = launcher.game,
             .order = .{ .request = given, .engine = try arena.dupe(u8, used.program), .folder = folder },
-            .engine = try std.fmt.allocPrint(arena, "{s} {f}", .{ used.engine.name, used.version }),
+            .engine = try nameOf(arena, used),
             .logs = if (launcher.settings.folder) |data| try data.join(arena, .logs) else null,
             .completes = completes,
         };
     }
 
-    /// The media in `sources` that the install of `known` which stopped had copied whole: given from the
-    /// same paths, to the same version of the engine.
+    /// An engine with its version, for the log and the settings of an install.
+    fn nameOf(arena: Allocator, used: engines.Installed) Allocator.Error![]const u8 {
+        return std.fmt.allocPrint(arena, "{s} {f}", .{ used.engine.name, used.version });
+    }
+
+    /// The media that the install of `known` which stopped had copied whole, with the same version of the
+    /// engine: those in `request` that are given from the same paths, and those it does without.
     fn wholeOf(launcher: *Launcher, arena: Allocator, known: library.Installation, engine_name: []const u8, request: contract.Request) Allocator.Error![]const usize {
         if (!known.incomplete) return &.{};
         // A translation may have replaced files of theirs. Only another one can go over it.
@@ -2893,12 +2922,15 @@ pub const Launcher = struct {
             const before = known.discs[source.medium] orelse continue;
             if (std.mem.eql(u8, by, engine_name) and std.mem.eql(u8, before, source.path)) try whole.append(arena, source.medium);
         }
+        for (known.whole, 0..) |by, medium| {
+            if (request.copied.isSet(medium) and std.mem.eql(u8, by orelse continue, engine_name)) try whole.append(arena, medium);
+        }
         return whole.items;
     }
 
     /// Puts the installation on the list with its mark, or marks `there`, the one that is in the folder
     /// already, and saves the list, with the discs that the install is given. Returns its id.
-    fn markIncomplete(launcher: *Launcher, there: ?library.Installation, folder: []const u8, prepared: destinations.Prepared, engine_id: ?[]const u8, pinned: ?engines.Version, sources: []const contract.Request.Source) ![]const u8 {
+    fn markIncomplete(launcher: *Launcher, there: ?library.Installation, folder: []const u8, prepared: destinations.Prepared, engine_id: ?[]const u8, pinned: ?engines.Version, request: contract.Request) ![]const u8 {
         if (there) |known| {
             try launcher.library.select(known.id);
             // A folder that was there keeps what is known of who made it.
@@ -2907,7 +2939,8 @@ pub const Launcher = struct {
             try launcher.library.setIncomplete(known.id, true);
         } else try launcher.library.add(.{ .game = launcher.game, .folder = folder, .made = if (prepared.made) prepared.origin else null, .engine = engine_id, .pinned = pinned, .incomplete = true });
         const id = launcher.installation().?.id;
-        try launcher.library.setDiscs(id, sources);
+        if (request.release) |release| try launcher.library.setRelease(id, release.name);
+        try launcher.library.setDiscs(id, request.sources);
         try launcher.library.setInstallOptions(id, &launcher.discs.options);
         try launcher.settings.save(launcher.io);
         return id;
@@ -3004,6 +3037,7 @@ pub const Launcher = struct {
                     .game = original.game,
                     .name = original.name,
                     .folder = folder,
+                    .release = original.release,
                     .made = origin,
                     .engine = original.engine,
                     .options = original.options,
@@ -5863,6 +5897,7 @@ test "the game is installed from its discs, and can be played" {
     try fixture.restart();
     try fixture.expectState(.ready);
     try testing.expect(launcher.installation().?.made != null);
+    try testing.expectEqualStrings(stand_in.releases[0].name, launcher.installation().?.release.?);
 
     // The next one goes beside it.
     try prepareInstall(fixture, &.{"whole"});
@@ -6120,6 +6155,49 @@ test "an install from one drive that is cancelled while it waits for disc 2 asks
     try fixture.settle();
     try testing.expect(launcher.installing.?.flow.phase == .done);
     try fixture.expectState(.ready);
+}
+
+test "an install from one drive goes on without disc 1 once it is copied whole" {
+    // What is in the drive when it is resumed.
+    for ([_]?[]const u8{ "disc 2", null, "disc 1" }) |inside| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        var fake: stand_in.Drives = try .init();
+        defer fake.deinit();
+        const launcher = &fixture.launcher;
+        launcher.drives.mounted = fake.mounted();
+        defer stand_in.script = .{};
+        stand_in.script = .{ .acts = &.{ .make_game, .{ .whole = 0 }, .{ .ask = 1 } } };
+        try prepareInstall(fixture, &.{});
+        try fake.insert("d", "disc 1");
+        launcher.preparing = true;
+        try waitField(fixture, 0, true);
+        try launcher.install();
+        try testing.expectEqual(1, try waitQuestion(fixture));
+        launcher.cancelInstall();
+        try fixture.settle();
+        launcher.preparing = false;
+        if (inside) |text| try fake.insert("d", text) else try fake.eject("d");
+
+        try fixture.restart();
+        launcher.drives.mounted = fake.mounted();
+        // Nothing but the drive holds a disc, so the installer asks only when it lacks disc 2.
+        stand_in.script = .{ .acts = &.{ .tell_request, .make_game } };
+        try launcher.resumeInstall(launcher.installation().?.id, true);
+        launcher.preparing = true;
+        try settleResumed(fixture);
+        launcher.preparing = false;
+        try fixture.settle();
+        try testing.expectEqual(null, launcher.notice);
+        try fixture.expectState(.ready);
+        const lines = launcher.installing.?.flow.lines.items;
+        try testing.expectEqualStrings("medium 0 is there", lines[0]);
+        const given = inside orelse "";
+        try testing.expect(std.mem.startsWith(u8, lines[1], if (std.mem.eql(u8, given, "disc 2")) "1 " else if (given.len > 0) "0 " else "unknown"));
+        try testing.expectEqual(contract.MediaSet.empty, launcher.discs.copied);
+        // The release was known from disc 1.
+        try testing.expectEqualStrings(stand_in.releases[0].name, launcher.installation().?.release.?);
+    }
 }
 
 test "a resumed install is told which discs are copied, unless something else is given" {
