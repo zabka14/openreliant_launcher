@@ -14,18 +14,20 @@ pub fn title(words: []const u8) void {
     label(theme.text_strong, words);
 }
 
-/// The name of a group of controls.
-pub fn heading(words: []const u8) void {
-    fonts.push(.semibold, fonts.size.body);
-    defer fonts.pop();
-    label(theme.text_strong, words);
-}
-
 /// Text that wraps at the slot's width.
 pub fn text(words: []const u8) void {
     c.ImGui_PushTextWrapPos(0);
     defer c.ImGui_PopTextWrapPos();
     label(theme.text_muted, words);
+}
+
+/// The name of a group of controls, or what the text under it is about.
+pub fn heading(words: []const u8) void {
+    fonts.push(.semibold, fonts.size.body);
+    defer fonts.pop();
+    c.ImGui_PushTextWrapPos(0);
+    defer c.ImGui_PopTextWrapPos();
+    label(theme.text_strong, words);
 }
 
 /// What went wrong, in a colour that stands out.
@@ -130,6 +132,57 @@ pub fn choice(options: Choice) bool {
     c.ImGui_SetCursorPos(.{ .x = start.x, .y = start.y + @max(height, gui.px(button_height)) });
     // The gap is an item, since ImGui wants one where the slot ends.
     c.ImGui_Dummy(.{ .x = 0, .y = @max(0, gui.px(20) - c.ImGui_GetStyle().*.ItemSpacing.y) });
+    return pressed;
+}
+
+pub const Row = struct {
+    /// What tells the row from the others.
+    id: []const u8,
+    label: []const u8,
+    /// A word that stands out after the label, such as what makes the row special.
+    mark: ?[]const u8 = null,
+    /// A discreet line under the label.
+    detail: ?[]const u8 = null,
+    buttons: []const Button,
+
+    pub const Button = struct { words: []const u8, enabled: bool = true };
+};
+
+/// A line of a list, with its buttons at the end. Returns which one the player pressed.
+pub fn row(options: Row) ?usize {
+    c.ImGui_PushID(gui.z(options.id));
+    defer c.ImGui_PopID();
+    const style = c.ImGui_GetStyle();
+    var width: f32 = 0;
+    for (options.buttons, 0..) |given, index| {
+        if (index > 0) width += style.*.ItemSpacing.x;
+        width += c.ImGui_CalcTextSize(gui.z(given.words)).x + 2 * style.*.FramePadding.x;
+    }
+    const start = c.ImGui_GetCursorPos();
+    const buttons_x = start.x + c.ImGui_GetContentRegionAvail().x - width;
+
+    c.ImGui_BeginGroup();
+    c.ImGui_PushTextWrapPos(buttons_x - gui.px(24));
+    label(theme.text, options.label);
+    if (options.mark) |words| {
+        c.ImGui_SameLine();
+        label(theme.accent, words);
+    }
+    if (options.detail) |detail| note(detail);
+    c.ImGui_PopTextWrapPos();
+    c.ImGui_EndGroup();
+    const height = c.ImGui_GetItemRectSize().y;
+
+    c.ImGui_SetCursorPos(.{ .x = buttons_x, .y = start.y });
+    var pressed: ?usize = null;
+    for (options.buttons, 0..) |given, index| {
+        if (button(given.words, .{ .enabled = given.enabled })) pressed = index;
+    }
+    // Ends the buttons' line, whose height would move the text that comes next.
+    c.ImGui_NewLine();
+    c.ImGui_SetCursorPos(.{ .x = start.x, .y = start.y + @max(height, gui.px(button_height)) + gui.px(12) });
+    // ImGui takes a place moved to as part of the list only once there is something in it.
+    c.ImGui_Dummy(.{ .x = 0, .y = 0 });
     return pressed;
 }
 
