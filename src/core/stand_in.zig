@@ -237,7 +237,7 @@ pub const game: Game = .{
     .install = install,
     .arguments = arguments,
     .launch_options = &.{ &quick, &more, &level },
-    .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = list }},
+    .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = listThings }},
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
     .mods = &mods,
 };
@@ -450,7 +450,7 @@ fn arguments(arena: Allocator, folder: []const u8, chosen: []const launch_option
     return given.items;
 }
 
-fn list(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
+fn listThings(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
     return arena.dupe([]const u8, &.{ "list", folder });
 }
 
