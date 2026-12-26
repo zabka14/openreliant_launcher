@@ -168,7 +168,7 @@ pub const Versions = struct {
                 if (widgets.button(gui.fill(words, .{ .version = version }), .{ .enabled = launcher.canUpdate() })) view.update_engine = true;
             }
         }
-        if (launcher.offer()) |offer| if (offer.release.pageOf(launcher.game.engine)) |page| {
+        if (launcher.offer()) |offer| if (offer.release.pageOf(launcher.game.engine.repository)) |page| {
             if (widgets.button(strings.update.page, .{})) view.open = .{ .page = page };
         };
         if (launcher.canLook()) {

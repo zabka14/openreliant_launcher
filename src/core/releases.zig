@@ -108,9 +108,9 @@ pub const Release = struct {
         return try release.archive(arena, engine, target) != null and try release.checksums(arena, engine) != null;
     }
 
-    /// Its page, when it is in the repository declared for the engine.
-    pub fn pageOf(release: *const Release, engine: *const Engine) ?[]const u8 {
-        return if (isIn(engine.repository, "/releases/", release.page)) release.page else null;
+    /// Its page, when it is in `repository`, the one declared.
+    pub fn pageOf(release: *const Release, repository: []const u8) ?[]const u8 {
+        return if (isIn(repository, "/releases/", release.page)) release.page else null;
     }
 
     /// The archive for `target`. A release can be out before its files are, and then has none yet.
@@ -222,16 +222,21 @@ fn writePlain(arena: Allocator, text: *std.ArrayList(u8), line: []const u8) Allo
     }
 }
 
+/// The page of `repository` on GitHub, for the player.
+pub fn projectPage(arena: Allocator, repository: []const u8) Allocator.Error![]const u8 {
+    return std.mem.concat(arena, u8, &.{ "https://github.com/", repository });
+}
+
 /// The type GitHub answers with, to ask for.
 pub const media_type = "application/vnd.github+json";
 
 /// More than any answer takes: a release's notes can hold every change since the last one.
 pub const longest_answer = 16 * 1024 * 1024;
 
-/// Where GitHub gives the engine's latest release or, with `prereleases`, its last ones of any kind.
-pub fn address(arena: Allocator, engine: *const Engine, prereleases: bool) Allocator.Error![]const u8 {
+/// Where GitHub gives the latest release of `repository` or, with `prereleases`, its last ones of any kind.
+pub fn address(arena: Allocator, repository: []const u8, prereleases: bool) Allocator.Error![]const u8 {
     const which = if (prereleases) "?per_page=20" else "/latest";
-    return std.fmt.allocPrint(arena, "https://api.github.com/repos/{s}/releases{s}", .{ engine.repository, which });
+    return std.fmt.allocPrint(arena, "https://api.github.com/repos/{s}/releases{s}", .{ repository, which });
 }
 
 /// Where GitHub gives the engine's release `version`, a pre-release or not.
@@ -429,7 +434,7 @@ test "the page of a release is opened only in its repository" {
         .{ "", false },
     }) |case| {
         release.page = case[0];
-        try testing.expectEqual(case[1], release.pageOf(test_engine) != null);
+        try testing.expectEqual(case[1], release.pageOf(test_engine.repository) != null);
     }
 }
 

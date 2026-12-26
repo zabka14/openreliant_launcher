@@ -77,7 +77,7 @@ fn get(job: *Download, order: Order) !Event {
         try job.send(.{ .step = .looking });
         if (order.version) |version| break :asked try updates.askFor(arena, order.network, engine, version) orelse
             return .{ .failed = .{ .release_gone = version } };
-        const found = try updates.ask(arena, io, .{ .network = order.network, .engine = engine, .prereleases = order.prereleases, .kept = order.kept });
+        const found = try updates.ask(arena, io, .{ .network = order.network, .repository = engine.repository, .prereleases = order.prereleases, .kept = order.kept });
         try job.send(.{ .found = found });
         break :asked found orelse return .{ .failed = .no_release };
     };
@@ -219,7 +219,7 @@ test "a release that is known is fetched without asking for it again" {
     defer fixture.destroy();
     _ = try fixture.network.publish(.{});
     const arena = fixture.network.arena();
-    const release = (try updates.ask(arena, testing.io, .{ .network = fixture.network.network(), .engine = &stand_in.engine, .prereleases = false, .kept = null })).?;
+    const release = (try updates.ask(arena, testing.io, .{ .network = fixture.network.network(), .repository = stand_in.engine.repository, .prereleases = false, .kept = null })).?;
     fixture.network.asked.clearRetainingCapacity();
     try fixture.job.start(run, .{Order{ .network = fixture.network.network(), .engine = &stand_in.engine, .store = fixture.store, .release = release }});
     try testing.expectFmt("1.1.0", "{f}", .{(try fixture.finish()).?.added.version});
