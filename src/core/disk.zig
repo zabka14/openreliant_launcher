@@ -87,6 +87,9 @@ pub fn identify(folder: Io.Dir) !Identity {
 /// What tells a folder from every other one there has been, at its path too: its number on its disk,
 /// which a later folder can get, and when it was made. The disk isn't in it, since Linux can give a disk
 /// another number at each start.
+///
+/// Linux counts the time in steps of a few milliseconds, so that a folder which takes the place of another
+/// within one step can't be told from it. No player is that quick.
 pub const Origin = struct {
     folder: u64,
     /// In the system's own count.
@@ -323,6 +326,8 @@ test originOf {
     var seen: [6]Origin = undefined;
     // A folder made in the place of one that is gone can get its number.
     for (&seen, 0..) |*origin, index| {
+        // Longer than the longest step of the system's clock.
+        try io.sleep(.fromMilliseconds(20), .awake);
         try tmp.dir.createDir(io, "one", .default_dir);
         const folder = try tmp.dir.openDir(io, "one", .{});
         defer folder.close(io);
