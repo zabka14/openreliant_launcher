@@ -54,7 +54,7 @@ pub const App = struct {
     fn picked(app: *App, path: []const u8) Allocator.Error!void {
         switch (app.picking) {
             .game_folder => try app.launcher.pickFolder(path),
-            .engine_program => try app.launcher.pickEngine(path),
+            .engine_file => try app.launcher.pickEngine(path),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
         }
@@ -68,6 +68,7 @@ pub const App = struct {
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
         if (view.cancel_download) app.launcher.cancelDownload();
+        if (view.cancel_import) app.launcher.cancelImport();
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.cancel_copy) app.launcher.cancelCopy();
         // An open dialog may be for the installation shown, so that one stays.

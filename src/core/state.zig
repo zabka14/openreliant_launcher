@@ -162,7 +162,7 @@ test "a state says why, and what to do" {
     for ([_]struct { State, []const u8 }{
         .{ .{ .not_found = .{ .missing = "game.dat" } }, "The folder doesn't hold Stand-in Game any more: game.dat is missing. Find where the game is now, or remove it from the list." },
         .{ .{ .not_writable = error.ReadOnlyFileSystem }, "Stand-in Game can't keep its settings and your progress in its folder: the disk is read-only. Copy it to a folder of yours." },
-        .{ .{ .no_engine = null }, "Download Stand-in Engine, or choose a copy already on this computer, to play Stand-in Game." },
+        .{ .{ .no_engine = null }, "Download Stand-in Engine, or choose a copy or an archive of it already on this computer, to play Stand-in Game." },
         .{ .{ .no_engine = .{ .unstartable = error.FileNotFound } }, "/engine can't be started: it isn't there. Choose Stand-in Engine again." },
         .{ .{ .no_engine = .{ .too_old = .{ .major = 1, .minor = 0, .patch = 2 } } }, "Stand-in Engine 1.0.2 is too old for this launcher. Get version 1.1.0-rc.3 or later." },
     }) |example| try testing.expectEqualStrings(example[1], try example[0].words(arena, test_installation, test_engine));

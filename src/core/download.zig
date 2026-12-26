@@ -17,7 +17,7 @@ const StandInNetwork = @import("stand_in_network.zig").Network;
 const store_file = @import("store.zig");
 const Store = store_file.Store;
 
-/// An engine on its way. Only one job may use the store at a time.
+/// An engine on its way. Another job may use the store meanwhile.
 pub const Download = jobs.Job(Event, void);
 
 pub const Event = union(enum) {
