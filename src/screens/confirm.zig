@@ -38,6 +38,7 @@ pub fn closing(launcher: *const Launcher, unfinished: Launcher.Unfinished) ?Answ
             .install => gui.fill(texts.install, .{ .game = launcher.game.name }),
             .copy => gui.fill(texts.copy, .{ .game = launcher.game.name }),
             .delete => gui.fill(texts.delete, .{ .game = launcher.game.name }),
+            .mod => gui.fill(texts.mod, .{ .game = launcher.game.name }),
             .archive => gui.fill(texts.archive, .{ .engine = launcher.game.engine.name }),
             .download => gui.fill(texts.download, .{ .engine = launcher.game.engine.name }),
         });

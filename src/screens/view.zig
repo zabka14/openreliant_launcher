@@ -81,6 +81,14 @@ pub const ModAction = union(enum) {
     move: struct { name: []const u8, to: []const u8 },
     apply,
     cancel,
+    /// Add the mod that was dropped on the window during this frame.
+    add_dropped,
+    /// Remove the mod, once the player has confirmed it, and with `saved` what it saved.
+    remove: struct { name: []const u8, saved: bool },
+    /// Whether the mod that is there already is replaced.
+    answer: bool,
+    /// Stop adding a mod.
+    stop,
 };
 
 pub const Picture = struct {
@@ -130,6 +138,8 @@ pub const Pick = struct {
         install_folder,
         /// The place of the medium that it is for, in the game's `media`.
         disc: usize,
+        /// A mod to add: its archive or its folder.
+        mod,
         /// The path one of the game's settings holds.
         game_setting: *const Setting,
     };

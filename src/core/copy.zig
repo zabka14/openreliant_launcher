@@ -53,9 +53,10 @@ const unfinished = ".partial";
 const inside_first = "unfinished";
 const inside = inside_first ++ std.fs.path.sep_str ++ "copy";
 
-const buffer_size = 1024 * 1024;
+/// What `pour` needs of a buffer.
+pub const buffer_size = 1024 * 1024;
 /// How many bytes are copied between two events.
-const step = 8 * buffer_size;
+pub const step = 8 * buffer_size;
 
 /// Whether the folder `name` of `parent` holds what a copy that isn't whole does, and nothing else.
 pub fn isUnfinished(io: Io, parent: Io.Dir, name: []const u8) !bool {
@@ -76,6 +77,20 @@ pub fn run(job: *Copy, command: Command) Io.Cancelable!void {
         error.NoRoom => {},
         else => |other| try job.send(.{ .failed = .{ .path = work.at, .err = other } }),
     };
+}
+
+/// Copies what `from` holds into `to`. Before the first bytes and after each piece it calls
+/// `context.poured` with how many bytes were copied, which can stop it with an error.
+pub fn pour(io: Io, from: Io.File, to: Io.File, buffer: []u8, context: anytype) !void {
+    try context.poured(0);
+    while (true) {
+        const read = from.readStreaming(io, &.{buffer}) catch |err| switch (err) {
+            error.EndOfStream => return,
+            else => |other| return other,
+        };
+        try to.writeStreamingAll(io, buffer[0..read]);
+        try context.poured(read);
+    }
 }
 
 const Work = struct {
@@ -201,20 +216,18 @@ const Work = struct {
         defer source.close(io);
         var target = try into.createFile(io, file.path, .{ .exclusive = true, .permissions = permissions(file.stat) });
         defer target.close(io);
-        while (true) {
-            try work.job.check();
-            const read = source.readStreaming(io, &.{buffer}) catch |err| switch (err) {
-                error.EndOfStream => break,
-                else => |other| return other,
-            };
-            try target.writeStreamingAll(io, buffer[0..read]);
-            work.progress.done += read;
-            if (work.progress.done - work.told < step) continue;
-            work.told = work.progress.done;
-            try work.job.send(.{ .progress = work.progress });
-        }
+        try pour(io, source, target, buffer, work);
         // The copy is as good without it.
         target.setTimestamps(io, .{ .modify_timestamp = .{ .new = file.stat.mtime } }) catch |err| if (err == error.Canceled) return error.Canceled;
+    }
+
+    /// Called by `pour`.
+    pub fn poured(work: *Work, count: usize) !void {
+        try work.job.check();
+        work.progress.done += count;
+        if (work.progress.done - work.told < step) return;
+        work.told = work.progress.done;
+        try work.job.send(.{ .progress = work.progress });
     }
 
     fn permissions(stat: Io.File.Stat) Io.File.Permissions {

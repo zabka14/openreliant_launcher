@@ -84,6 +84,7 @@ pub const App = struct {
             .copy_folder => try app.launcher.copyTo(path),
             .duplicate_folder => try app.launcher.duplicate(path),
             .install_folder => try app.launcher.pickDestination(path),
+            .mod => try app.launcher.addMod(&.{path}),
             .disc => |index| try app.launcher.pickDisc(index, path),
         }
     }
@@ -114,7 +115,7 @@ pub const App = struct {
             if (screen == .install) try app.launcher.refreshDestination();
             app.screen = screen;
         }
-        if (view.mods) |action| try app.changeMods(action);
+        if (view.mods) |action| try app.changeMods(action, if (dropped) |drop| drop.paths else &.{});
         if (view.answer) |answer| {
             try app.launcher.decide(answer);
             if (app.launcher.close_agreed) app.window.close_asked = true;
@@ -161,11 +162,18 @@ pub const App = struct {
         }
     }
 
-    fn changeMods(app: *App, action: views.ModAction) Allocator.Error!void {
-        if (action == .read) return app.launcher.readMods();
+    fn changeMods(app: *App, action: views.ModAction, dropped: []const []const u8) Allocator.Error!void {
+        switch (action) {
+            .read => return app.launcher.readMods(),
+            .add_dropped => return if (dropped.len > 0) app.launcher.addMod(dropped),
+            .remove => |remove| return app.launcher.removeMod(remove.name, remove.saved),
+            .answer => |replace| return app.launcher.answerMod(replace),
+            .stop => return app.launcher.cancelMod(),
+            else => {},
+        }
         const list = app.launcher.mods() orelse return;
         switch (action) {
-            .read => unreachable,
+            .read, .add_dropped, .remove, .answer, .stop => unreachable,
             .choose => |name| try list.choose(name),
             .toggle => |name| try list.toggle(name),
             .move => |move| try list.moveTo(move.name, move.to),

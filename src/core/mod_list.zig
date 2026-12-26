@@ -34,6 +34,8 @@ pub const ModList = struct {
     listing: mods.Listing = .{},
     /// Why the folder couldn't be read the last time. What was read before stays.
     unread: ?anyerror = null,
+    /// Whether the launcher changed the folder since it was read: a mod shown may be gone.
+    stale: bool = false,
     /// The version of the engine that `statuses` are for.
     version: ?Version = null,
 
@@ -134,11 +136,15 @@ pub const ModList = struct {
                 list.reading = null;
                 list.listing = listing;
                 list.unread = null;
+                list.stale = false;
                 fresh = true;
                 break;
             },
             .checked => unreachable,
-            .failed => |err| list.unread = err,
+            .failed => |err| {
+                list.unread = err;
+                list.stale = false;
+            },
         };
         if (list.reading) |reading| if (reading.isOver()) {
             reading.destroy();

@@ -2,9 +2,11 @@
 //! the ones that won't load. What the player changes waits until they apply it.
 
 const std = @import("std");
+const Io = std.Io;
 const c = @import("c");
 
 const Launcher = @import("../core/launcher.zig").Launcher;
+const mod_change = @import("../core/mod_change.zig");
 const ModList = @import("../core/mod_list.zig").ModList;
 const Item = @import("../core/mod_order.zig").Item;
 const Status = @import("../core/mod_order.zig").Status;
@@ -18,7 +20,9 @@ const Page = @import("../ui/page.zig").Page;
 const theme = @import("../ui/theme.zig");
 const widgets = @import("../ui/widgets.zig");
 const home = @import("home.zig");
-const View = @import("view.zig").View;
+const mod_questions = @import("mod_questions.zig");
+const view_file = @import("view.zig");
+const View = view_file.View;
 
 const list_share = 0.58;
 const column_gap = 20;
@@ -29,17 +33,45 @@ pub const Mods = struct {
     filter: Filter = .all,
     /// What the player looks for, with a NUL after it.
     search: [128]u8 = @splat(0),
+    /// The mod that the player is asked to confirm the removal of, and whether what it saved goes too.
+    removing: ?Name = null,
+    saved: bool = false,
+
+    /// The list is read again while the question is there.
+    const Name = struct {
+        buffer: [Io.Dir.max_name_bytes]u8,
+        length: usize,
+
+        fn of(name: []const u8) Name {
+            var kept: Name = .{ .buffer = undefined, .length = name.len };
+            @memcpy(kept.buffer[0..name.len], name);
+            return kept;
+        }
+    };
 
     const Filter = enum { all, on, off };
 
     pub fn draw(screen: *Mods, view: *View) void {
+        screen.drawPage(view);
+        const list = view.launcher.mods() orelse return;
+        const name = if (screen.removing) |*kept| kept.buffer[0..kept.length] else null;
+        const answer = mod_questions.removal(view, list, name, &screen.saved) orelse return;
+        if (answer == .confirm) view.mods = .{ .remove = .{ .name = gui.frameArena().dupe(u8, name.?) catch @panic("out of memory"), .saved = screen.saved } };
+        screen.removing = null;
+    }
+
+    fn drawPage(screen: *Mods, view: *View) void {
         const launcher = view.launcher;
         const list = launcher.mods();
         // Opened without the home screen, such as from the command line.
         if (list == null and launcher.installation() != null and launcher.game.mods != null) view.mods = .read;
+        // Anywhere on the screen.
+        if (view.drop != null and launcher.canChangeMods()) view.mods = .add_dropped;
         const said = situation(launcher);
         var slots: layout.Slots = .initMany(&.{ .title, .content, .buttons });
         if (said != null) slots.insert(.text);
+        const adding = if (launcher.changing_mods) |changing| changing.what == .adding else false;
+        if (adding) slots.insert(.progress);
         const page: Page = .begin(slots);
         defer page.end();
         {
@@ -57,11 +89,26 @@ pub const Mods = struct {
             defer page.close();
             if (list) |known| if (known.isRead()) screen.drawContent(view, known);
         }
+        if (adding) {
+            page.open(.progress);
+            defer page.close();
+            const copied = launcher.changing_mods.?.progress orelse mod_change.Progress{ .done = 0, .total = 0 };
+            const total: f32 = @floatFromInt(@max(1, copied.total));
+            widgets.progress(@as(f32, @floatFromInt(copied.done)) / total, if (copied.total == 0) "" else gui.fill(words.progress, .{
+                .done = gui.size(copied.done),
+                .total = gui.size(copied.total),
+            }));
+        }
         {
             page.open(.buttons);
             defer page.close();
+            // What runs is over before anything is applied.
+            if (home.drawCancel(view)) {
+                if (widgets.button(strings.common.back, .{})) view.go = .home;
+                return;
+            }
             const changed = if (list) |known| known.hasChanges() else false;
-            if (widgets.button(words.apply, .{ .kind = .main, .enabled = changed and launcher.canSetGame() })) view.mods = .apply;
+            if (widgets.button(words.apply, .{ .kind = .main, .enabled = changed and launcher.canSetGame() and launcher.canApply(list.?) })) view.mods = .apply;
             if (widgets.button(words.cancel, .{ .enabled = changed })) view.mods = .cancel;
             if (widgets.button(words.refresh, .{ .enabled = list != null and list.?.reading == null })) view.mods = .read;
             if (widgets.button(strings.common.back, .{})) view.go = .home;
@@ -70,12 +117,14 @@ pub const Mods = struct {
 
     fn drawContent(screen: *Mods, view: *View, list: *const ModList) void {
         if (list.listing.mods.len == 0) {
+            drawAdd(view);
             if (list.unread == null) widgets.text(gui.fill(words.none, .{ .folder = list.description.folder }));
             return;
         }
         const room = c.ImGui_GetContentRegionAvail();
         const list_width = @round(room.x * list_share);
         _ = c.ImGui_BeginChild("##left", .{ .x = list_width, .y = room.y }, c.ImGuiChildFlags_NavFlattened, 0);
+        drawAdd(view);
         screen.drawFilter();
         _ = c.ImGui_BeginChild("##rows", .{ .x = 0, .y = 0 }, c.ImGuiChildFlags_NavFlattened, 0);
         screen.drawRows(view, list);
@@ -84,8 +133,38 @@ pub const Mods = struct {
         c.ImGui_EndChild();
         c.ImGui_SameLineEx(0, gui.px(column_gap));
         _ = c.ImGui_BeginChild("##details", .{ .x = 0, .y = room.y }, c.ImGuiChildFlags_NavFlattened, 0);
-        if (list.chosenPlace()) |at| drawDetails(view, list, at);
+        if (list.chosenPlace()) |at| {
+            drawDetails(view, list, at);
+            screen.drawRemove(view, list.items[at].name);
+        }
         c.ImGui_EndChild();
+    }
+
+    /// The two ways to choose a mod: the system's dialog shows files or folders, not both.
+    fn drawAdd(view: *View) void {
+        const launcher = view.launcher;
+        const description = launcher.installation().?.game.mods.?;
+        c.ImGui_BeginDisabled(!launcher.canChangeMods());
+        defer c.ImGui_EndDisabled();
+        if (c.ImGui_Button(words.add)) view.pick = .{
+            .what = .mod,
+            .kind = .file,
+            .filters = gui.frameArena().dupe(view_file.Pick.Filter, &.{
+                .{ .name = words.files, .pattern = gui.print("{s};{s}", .{ std.mem.trimStart(u8, description.archive_extension, "."), mod_change.zip_pattern }) },
+                .{ .name = strings.files.all, .pattern = "*" },
+            }) catch @panic("out of memory"),
+        };
+        c.ImGui_SameLine();
+        if (c.ImGui_Button(words.add_folder)) view.pick = .{ .what = .mod, .kind = .folder };
+    }
+
+    fn drawRemove(screen: *Mods, view: *View, name: []const u8) void {
+        c.ImGui_Dummy(.{ .x = 0, .y = gui.px(8) });
+        c.ImGui_BeginDisabled(!view.launcher.canChangeMods());
+        defer c.ImGui_EndDisabled();
+        if (!c.ImGui_Button(words.remove)) return;
+        screen.removing = .of(name);
+        screen.saved = false;
     }
 
     fn drawFilter(screen: *Mods) void {

@@ -226,7 +226,7 @@ pub const Home = struct {
     }
 };
 
-/// The button that stops the copy, the deletion or the archive being added that runs. Returns whether
+/// The button that stops the copy, the deletion, the mod or the archive being added that runs. Returns whether
 /// one does.
 pub fn drawCancel(view: *View) bool {
     if (view.launcher.copying) |copying| {
@@ -237,6 +237,10 @@ pub fn drawCancel(view: *View) bool {
         if (widgets.button(strings.common.cancel, .{ .enabled = !deleting.job.isCanceled() })) view.cancel_delete = true;
         return true;
     }
+    if (view.launcher.changing_mods) |changing| if (changing.what == .adding) {
+        if (widgets.button(strings.common.cancel, .{ .enabled = !changing.job.isCanceled() })) view.mods = .stop;
+        return true;
+    };
     if (view.launcher.checking) |checking| if (checking.unpacking) {
         if (widgets.button(strings.common.cancel, .{ .enabled = !checking.job.isCanceled() })) view.cancel_import = true;
         return true;
@@ -260,6 +264,13 @@ pub fn busy(launcher: *const Launcher) ?[]const u8 {
     }
     if (launcher.deleting) |deleting| {
         return if (deleting.job.isCanceled()) strings.home.canceling else gui.fill(strings.home.deleting, .{ .folder = deleting.folder });
+    }
+    if (launcher.changing_mods) |changing| {
+        if (changing.job.isCanceled()) return strings.home.canceling;
+        return switch (changing.what) {
+            .adding => |path| gui.fill(strings.mods.adding, .{ .file = std.fs.path.basename(path) }),
+            .removing => |name| gui.fill(strings.mods.removing, .{ .name = name }),
+        };
     }
     const checking = launcher.checking orelse return null;
     if (!checking.unpacking) return strings.home.checking;
