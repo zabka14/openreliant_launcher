@@ -141,7 +141,8 @@ pub const App = struct {
         // The places are those of the catalogue that was drawn, which reading it doesn't change at once.
         if (app.screen == .catalogue) try app.launcher.showPictures(view.pictured.items);
         if (view.catalogue) |action| switch (action) {
-            .open => try app.launcher.openCatalogue(),
+            // Not for a picture of the screen, which asks nothing of the network.
+            .open => if (app.launcher.begun) try app.launcher.openCatalogue(),
             .read => try app.launcher.readCatalogue(),
             .choose => |id| try app.launcher.catalogue.choose(id),
             .install => |id| try app.launcher.getMod(id),
