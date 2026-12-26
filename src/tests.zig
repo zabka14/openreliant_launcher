@@ -42,7 +42,14 @@ test {
     _ = @import("core/instance.zig");
     _ = @import("core/pace.zig");
     _ = @import("core/job.zig");
+    _ = @import("core/kept.zig");
+    _ = @import("core/flow.zig");
+    _ = @import("core/install.zig");
+    _ = @import("core/destination.zig");
+    _ = @import("games/installer.zig");
+    _ = @import("screens/installing.zig");
     _ = @import("core/settings.zig");
+    _ = @import("core/sheet.zig");
     _ = @import("core/library.zig");
     _ = @import("core/launch.zig");
     _ = @import("core/problem.zig");
@@ -59,6 +66,7 @@ test {
     _ = @import("games/openreliant.zig");
     _ = @import("games/registry.zig");
     _ = @import("games/starlancer.zig");
+    _ = @import("games/starlancer_settings.zig");
     _ = @import("platform/dialog.zig");
     _ = @import("platform/open.zig");
     _ = @import("platform/user_folder.zig");
