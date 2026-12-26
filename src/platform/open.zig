@@ -17,6 +17,29 @@ pub fn file(arena: Allocator, path: []const u8) Allocator.Error!?[]const u8 {
     return open(arena, try fileAddress(arena, builtin.os.tag, path));
 }
 
+/// Shows the folder at the full path `path` in the system's file manager. Returns why it couldn't, in
+/// the system's words.
+pub fn folder(arena: Allocator, path: []const u8) Allocator.Error!?[]const u8 {
+    return open(arena, try folderAddress(arena, builtin.os.tag, path));
+}
+
+fn folderAddress(arena: Allocator, os: std.Target.Os.Tag, path: []const u8) Allocator.Error![]const u8 {
+    const address = try fileAddress(arena, os, path);
+    // On Windows, without a separator at the end, it could be taken for a program of the same name
+    // beside it, and run it.
+    if (os != .windows or std.mem.endsWith(u8, path, "\\") or std.mem.endsWith(u8, path, "/")) return address;
+    return std.mem.concat(arena, u8, &.{ address, "\\" });
+}
+
+test folderAddress {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    try std.testing.expectEqualStrings("C:\\My Games\\one\\", try folderAddress(arena, .windows, "C:\\My Games\\one"));
+    try std.testing.expectEqualStrings("C:\\", try folderAddress(arena, .windows, "C:\\"));
+    try std.testing.expectEqualStrings("file:///games/one", try folderAddress(arena, .linux, "/games/one"));
+}
+
 /// Windows takes the path as it is, and may misread an address with other letters than ASCII's in
 /// it. The other systems take an address.
 fn fileAddress(arena: Allocator, os: std.Target.Os.Tag, path: []const u8) Allocator.Error![]const u8 {

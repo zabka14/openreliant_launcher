@@ -11,6 +11,11 @@ test {
     _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
     _ = @import("core/stand_in_archive.zig");
+    _ = @import("core/condition.zig");
+    _ = @import("core/copy.zig");
+    _ = @import("core/crash.zig");
+    _ = @import("core/data_folder.zig");
+    _ = @import("core/disk.zig");
     _ = @import("core/engines.zig");
     _ = @import("core/download.zig");
     _ = @import("core/fetch.zig");
@@ -31,6 +36,7 @@ test {
     _ = @import("core/paths.zig");
     _ = @import("core/process.zig");
     _ = @import("core/stand_in.zig");
+    _ = @import("core/state.zig");
     _ = @import("core/stand_in_program.zig");
     _ = @import("core/strings.zig");
     _ = @import("games/openreliant.zig");

@@ -24,6 +24,14 @@ pub const Problem = union(enum) {
     game_failed: ?[]const u8,
     /// The settings can't be written.
     not_kept: anyerror,
+    /// The folder is that of another installation.
+    already_listed: []const u8,
+    /// The disk that holds `folder` lacks room for a copy: both in bytes.
+    no_room: struct { folder: []const u8, needed: u64, free: u64 },
+    /// The game wasn't copied, because of this file or folder.
+    copy_failed: struct { path: []const u8, err: anyerror },
+    /// The folder of a copy that stopped couldn't be removed.
+    copy_left: []const u8,
     /// The system opened no program for this file or page, for this reason of its own.
     not_opened: struct { what: []const u8, why: []const u8 },
     /// The system's dialog didn't open, for this reason of its own.
@@ -59,6 +67,14 @@ pub const Problem = union(enum) {
             else
                 strings.fill(arena, texts.game_failed, .{ .game = game.name }),
             .not_kept => |err| strings.fill(arena, texts.not_kept, .{ .reason = strings.reason(err) }),
+            .already_listed => |folder| strings.fill(arena, texts.already_listed, .{ .folder = folder }),
+            .no_room => |what| strings.fill(arena, texts.no_room, .{
+                .folder = what.folder,
+                .needed = try strings.size(arena, what.needed),
+                .free = try strings.size(arena, what.free),
+            }),
+            .copy_failed => |what| strings.fill(arena, texts.copy_failed, .{ .game = game.name, .path = what.path, .reason = strings.reason(what.err) }),
+            .copy_left => |folder| strings.fill(arena, texts.copy_left, .{ .game = game.name, .folder = folder }),
             .not_opened => |what| strings.fill(arena, texts.not_opened, .{ .what = what.what, .reason = what.why }),
             .no_dialog => |why| strings.fill(arena, texts.no_dialog, .{ .reason = why }),
             .no_thread => |err| strings.fill(arena, texts.no_thread, .{ .reason = strings.reason(err) }),

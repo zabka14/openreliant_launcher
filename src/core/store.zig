@@ -3,11 +3,11 @@
 //! or a file of the player's.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const archives = @import("archive.zig");
+const disk = @import("disk.zig");
 const DataFolder = @import("data_folder.zig").DataFolder;
 const engines = @import("engines.zig");
 const Engine = engines.Engine;
@@ -109,34 +109,16 @@ fn onlyFolder(arena: Allocator, io: Io, dir: Io.Dir) !?[]const u8 {
 /// Moves the folder `from` to `place`. One that is there goes to `aside`, and comes back when `from`
 /// can't take its place.
 fn replace(io: Io, from: []const u8, place: []const u8, aside: []const u8) !void {
-    const had = if (move(io, place, aside)) |_| true else |err| switch (err) {
+    const had = if (disk.move(io, place, aside)) |_| true else |err| switch (err) {
         error.FileNotFound => false,
         else => return err,
     };
-    move(io, from, place) catch |err| {
+    disk.move(io, from, place) catch |err| {
         const protection = io.swapCancelProtection(.blocked);
         defer _ = io.swapCancelProtection(protection);
-        if (had) move(io, aside, place) catch {};
+        if (had) disk.move(io, aside, place) catch {};
         return err;
     };
-}
-
-/// Renames a folder. On Windows, a program that just ran, or that an antivirus looks at, keeps its
-/// folder from being moved for a moment.
-fn move(io: Io, from: []const u8, to: []const u8) !void {
-    const attempts = 30;
-    const pause: Io.Duration = .fromMilliseconds(100);
-    for (1..attempts + 1) |attempt| {
-        return Io.Dir.cwd().rename(from, Io.Dir.cwd(), to, io) catch |err| switch (err) {
-            error.AccessDenied, error.FileBusy, error.AntivirusInterference => {
-                if (builtin.os.tag != .windows or attempt == attempts) return err;
-                try io.sleep(pause, .awake);
-                continue;
-            },
-            else => return err,
-        };
-    }
-    unreachable;
 }
 
 /// A folder for work that isn't finished, in the store's folder of downloads. What the launcher left

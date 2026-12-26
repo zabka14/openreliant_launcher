@@ -81,6 +81,23 @@ pub fn ask(arena: Allocator, io: Io, engine: *const Engine, path: []const u8) (A
     return if (engine.supports(version)) .{ .version = version } else .{ .too_old = version };
 }
 
+/// Whether an engine that is in the list can still be used. An external one is asked again, since the
+/// player may have replaced its program; the launcher looks after a managed one, whose program only
+/// has to be there.
+pub fn askAgain(arena: Allocator, io: Io, installed: Installed) (Allocator.Error || Io.Cancelable)!Answer {
+    switch (installed.kind) {
+        .external => return ask(arena, io, installed.engine, installed.program),
+        .managed => {
+            Io.Dir.cwd().access(io, installed.program, .{}) catch |err| return switch (err) {
+                error.Canceled => |canceled| canceled,
+                else => .{ .unstartable = err },
+            };
+            // The oldest version can be raised by a new launcher.
+            return if (installed.engine.supports(installed.version)) .{ .version = installed.version } else .{ .too_old = installed.version };
+        },
+    }
+}
+
 /// Who looks after an engine's program.
 pub const Kind = enum {
     /// The launcher: it is in the launcher's own folder.
@@ -97,8 +114,15 @@ pub const Installed = struct {
     kind: Kind,
     /// The path of its program.
     program: []const u8,
-    /// As the program gave it when it was added.
+    /// As the program gave it when the launcher last asked.
     version: Version,
+    /// What the program answered since the launcher started, which the settings don't keep. Null
+    /// until it has: an engine is used only once it answered with a version the launcher drives.
+    answer: ?Answer = null,
+
+    pub fn isUsable(installed: Installed) bool {
+        return if (installed.answer) |answer| answer == .version else false;
+    }
 };
 
 /// The engines on this machine. Each is a section of the settings, `[Engine <id>]`. The changes made
@@ -186,6 +210,7 @@ pub const Engines = struct {
             try file.set(section, key.kind, @tagName(kind));
             installed.version = kept;
             installed.kind = kind;
+            installed.answer = .{ .version = kept };
             return installed.*;
         }
         const id = try engines.settings.newId(arena, section_kind, engine.id);
@@ -195,9 +220,35 @@ pub const Engines = struct {
         try file.set(section, key.engine, engine.id);
         try file.set(section, key.kind, @tagName(kind));
         try file.set(section, key.version, text);
-        const installed: Installed = .{ .id = id, .engine = engine, .kind = kind, .program = try arena.dupe(u8, path), .version = kept };
+        const installed: Installed = .{ .id = id, .engine = engine, .kind = kind, .program = try arena.dupe(u8, path), .version = kept, .answer = .{ .version = kept } };
         try engines.items.append(arena, installed);
         return installed;
+    }
+
+    /// Notes what the program of the engine `id` answers now. Returns whether that changed what the
+    /// settings hold: the program was replaced by another version the launcher drives.
+    pub fn answered(engines: *Engines, id: []const u8, answer: Answer) !bool {
+        const installed = for (engines.items.items) |*installed| {
+            if (std.ascii.eqlIgnoreCase(installed.id, id)) break installed;
+        } else return false;
+        const arena = engines.memory.allocator();
+        installed.answer = switch (answer) {
+            .version => |version| .{ .version = try copyOf(arena, version) },
+            .too_old => |version| .{ .too_old = try copyOf(arena, version) },
+            .stranger, .unstartable => answer,
+        };
+        if (answer != .version) return false;
+        const version = installed.answer.?.version;
+        const before = try std.fmt.allocPrint(arena, "{f}", .{installed.version});
+        const now = try std.fmt.allocPrint(arena, "{f}", .{version});
+        installed.version = version;
+        if (std.mem.eql(u8, before, now)) return false;
+        try engines.settings.file.set(try Settings.sectionOf(arena, section_kind, installed.id), key.version, now);
+        return true;
+    }
+
+    fn copyOf(arena: Allocator, version: Version) Allocator.Error!Version {
+        return Version.parse(try std.fmt.allocPrint(arena, "{f}", .{version})) catch unreachable;
     }
 };
 
@@ -284,6 +335,47 @@ test "a program that is already in the list takes its new version" {
     try testing.expectEqual(1, engines.items.items.len);
     try testing.expectFmt("1.1.0", "{f}", .{engines.find(again.id).?.version});
     try testing.expectEqualStrings("1.1.0", settings.file.get("Engine stand-in-engine-1", "Version").?);
+}
+
+test "an engine is asked again, and its new version is kept" {
+    var program: stand_in.Program = try .create("engine");
+    defer program.destroy();
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var engines: Engines = try .load(testing.allocator, &settings, &test_games);
+    defer engines.deinit();
+    const id = (try engines.add(&stand_in.engine, .external, program.path, try .parse("1.1.0-rc.9"))).id;
+    try testing.expect(engines.find(id).?.isUsable());
+
+    // One read from the settings hasn't been asked yet.
+    var again: Engines = try .load(testing.allocator, &settings, &test_games);
+    defer again.deinit();
+    try testing.expect(!again.find(id).?.isUsable());
+    try program.reply("version", .{ .stdout = "engine 1.1.0-rc.9\n" });
+    try testing.expect(!try again.answered(id, try askAgain(program.arena(), testing.io, again.find(id).?)));
+    try testing.expect(again.find(id).?.isUsable());
+    try program.reply("version", .{ .stdout = "engine 1.1.0\n" });
+    try testing.expect(try again.answered(id, try askAgain(program.arena(), testing.io, again.find(id).?)));
+    try testing.expectFmt("1.1.0", "{f}", .{again.find(id).?.version});
+    try testing.expectEqualStrings("1.1.0", settings.file.get("Engine stand-in-engine-1", "Version").?);
+
+    // An old one isn't used, and the settings keep the version that was.
+    try program.reply("version", .{ .stdout = "engine 1.0.2\n" });
+    try testing.expect(!try again.answered(id, try askAgain(program.arena(), testing.io, again.find(id).?)));
+    try testing.expect(!again.find(id).?.isUsable());
+    try testing.expectEqualStrings("1.1.0", settings.file.get("Engine stand-in-engine-1", "Version").?);
+}
+
+test "a managed engine only has to be there" {
+    var program: stand_in.Program = try .create("engine");
+    defer program.destroy();
+    var installed: Installed = .{ .id = "a", .engine = &stand_in.engine, .kind = .managed, .program = program.path, .version = try .parse("1.1.0") };
+    try testing.expectFmt("1.1.0", "{f}", .{(try askAgain(program.arena(), testing.io, installed)).version});
+    try testing.expectError(error.FileNotFound, program.tmp.dir.access(testing.io, "arguments.txt", .{}));
+    installed.version = try .parse("1.0.2");
+    try testing.expect(try askAgain(program.arena(), testing.io, installed) == .too_old);
+    installed.program = try std.fs.path.join(program.arena(), &.{ program.folder, "engine-gone" });
+    try testing.expectEqual(error.FileNotFound, (try askAgain(program.arena(), testing.io, installed)).unstartable);
 }
 
 test "entries this version doesn't understand stay in the settings" {
