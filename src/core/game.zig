@@ -22,24 +22,95 @@ pub const Game = struct {
     name: []const u8,
     /// The program that plays the game. Several games may share one.
     engine: *const Engine,
-    /// Looks at the folder `path` for the installed game, without changing anything in it. The names
-    /// it returns are in `arena`.
-    inspect: *const fn (arena: Allocator, io: Io, path: []const u8) InspectError!Inspection,
+    /// What the game is installed from, in the order the player is asked for it.
+    media: []const Medium,
+    /// The usual extensions of an image of a medium, as `Pick.Filter` takes them: a help to find the
+    /// file, since `inspect` goes by what the file holds.
+    images: []const u8,
+    /// Says what the file or the folder `path` is, without changing anything in it. `engine` is the
+    /// engine's program, whose tools read disc images: without it, only folders are known. What it
+    /// returns is in `arena`.
+    inspect: *const fn (arena: Allocator, io: Io, path: []const u8, engine: ?[]const u8) InspectError!Inspection,
     /// What the engine is given to play the game installed in `folder`.
     arguments: *const fn (arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8,
 };
 
 pub const InspectError = Allocator.Error || Io.Cancelable;
 
-/// What a folder holds.
+/// One of the discs, or of whatever else the game comes on.
+pub const Medium = struct {
+    /// As the player reads it on the medium, such as "Disc 1".
+    name: []const u8,
+
+    /// A medium that `inspect` recognised.
+    pub const Found = struct {
+        /// Its place in the game's `media`.
+        medium: usize,
+        edition: Edition,
+    };
+};
+
+/// The game as it was sold in some countries.
+pub const Release = struct {
+    /// As the player reads it, such as "French release".
+    name: []const u8,
+    /// Whether one medium holds the whole game, so that no other is needed.
+    one_medium: bool = false,
+};
+
+/// What a medium tells of its release.
+pub const Edition = union(enum) {
+    known: *const Release,
+    /// The medium is one that differs between releases, and this one isn't known: the file that
+    /// tells them apart, and its size in bytes.
+    unknown: struct { file: []const u8, size: u64 },
+    /// The medium is one that doesn't tell.
+    untold,
+};
+
+/// What to install the game from: recognised media that are enough for it.
+pub const Request = struct {
+    /// In the order of the game's `media`. Without the media that the release doesn't need.
+    sources: []const Source,
+    release: *const Release,
+
+    pub const Source = struct {
+        /// Its place in the game's `media`.
+        medium: usize,
+        /// The image, or the folder that holds the medium's files.
+        path: []const u8,
+    };
+};
+
+/// What a file or a folder is.
 pub const Inspection = union(enum) {
+    /// An image of a medium, or a folder that holds a medium's files.
+    medium: Medium.Found,
     /// The game is installed in this folder: the one looked at, or one inside it.
     installed: []const u8,
     /// The first of the game's files that the folder lacks.
     missing: []const u8,
-    /// There is no such folder.
+    /// There is nothing at the path.
     no_folder,
     unreadable: anyerror,
+    /// It is a file, and not one to install the game from.
+    nothing: Nothing,
+};
+
+/// Why a file isn't one to install the game from.
+pub const Nothing = union(enum) {
+    /// The launcher can't tell without the engine.
+    no_engine,
+    /// The engine's program that reads disc images can't be run.
+    no_tool: struct { program: []const u8, err: anyerror },
+    /// It isn't a disc image.
+    not_image,
+    /// It only describes a disc, whose data is in another file.
+    description,
+    /// It is an image of a disc of something else.
+    other_disc,
+    /// It is a disc image that can't be read, for this reason in the tool's words.
+    damaged: []const u8,
 };
 
 /// Whether `id` can be a game's `id`.

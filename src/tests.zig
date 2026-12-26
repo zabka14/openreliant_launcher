@@ -15,6 +15,7 @@ test {
     _ = @import("core/copy.zig");
     _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
+    _ = @import("core/discs.zig");
     _ = @import("core/disk.zig");
     _ = @import("core/engines.zig");
     _ = @import("core/download.zig");
@@ -39,6 +40,7 @@ test {
     _ = @import("core/state.zig");
     _ = @import("core/stand_in_program.zig");
     _ = @import("core/strings.zig");
+    _ = @import("games/disc.zig");
     _ = @import("games/openreliant.zig");
     _ = @import("games/registry.zig");
     _ = @import("games/starlancer.zig");
@@ -47,6 +49,7 @@ test {
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
     _ = @import("screens/home.zig");
+    _ = @import("screens/install.zig");
     _ = @import("screens/screens.zig");
     _ = @import("screens/view.zig");
     _ = @import("ui/fonts.zig");

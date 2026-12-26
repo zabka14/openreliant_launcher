@@ -6,6 +6,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const Discs = @import("discs.zig").Discs;
 const downloads = @import("download.zig");
 const condition = @import("condition.zig");
 const copy = @import("copy.zig");
@@ -80,6 +81,8 @@ pub const Launcher = struct {
     /// Whether to download pre-releases too.
     prereleases: bool = false,
     getting: ?Getting = null,
+    /// What the player gave to install the game from.
+    discs: Discs,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
     left_running: ?Pace = null,
     turn: ?Turn = null,
@@ -123,20 +126,24 @@ pub const Launcher = struct {
     pub fn init(gpa: Allocator, io: Io, wake: ?jobs.Wake, settings: *Settings, games: []const *const Game) Allocator.Error!Launcher {
         var known: engines.Engines = try .load(gpa, settings, games);
         errdefer known.deinit();
-        const installations: library.Library = try .load(gpa, settings, games);
+        var installations: library.Library = try .load(gpa, settings, games);
+        errdefer installations.deinit();
+        const game = if (installations.current()) |shown| shown.game else games[0];
+        var discs: Discs = try .init(gpa, io, wake, game);
+        errdefer discs.deinit();
         const left_running = if (settings.folder) |data| isGameHeld(io, data.path) else false;
         var launcher: Launcher = .{
             .gpa = gpa,
             .io = io,
             .wake = wake,
             .settings = settings,
-            .game = if (installations.current()) |shown| shown.game else games[0],
+            .game = game,
             .engines = known,
             .library = installations,
             .left_running = if (left_running) .{} else null,
+            .discs = discs,
             .notice_memory = .init(gpa),
         };
-        errdefer launcher.library.deinit();
         try launcher.startSurvey();
         return launcher;
     }
@@ -149,6 +156,7 @@ pub const Launcher = struct {
         if (launcher.copying) |copying| copying.job.destroy();
         if (launcher.playing) |playing| playing.destroy();
         if (launcher.getting) |getting| getting.job.destroy();
+        launcher.discs.deinit();
         launcher.library.deinit();
         launcher.engines.deinit();
         launcher.notice_memory.deinit();
@@ -341,6 +349,29 @@ pub const Launcher = struct {
         if (launcher.copying) |copying| copying.job.cancel();
     }
 
+    /// The engine's program, when it can be used.
+    fn usableProgram(launcher: *const Launcher) ?[]const u8 {
+        const installed = launcher.engine() orelse return null;
+        return if (installed.isUsable()) installed.program else null;
+    }
+
+    /// Looks at the file or folder `path`, given for the medium `index` of the game.
+    pub fn pickDisc(launcher: *Launcher, index: usize, path: []const u8) Allocator.Error!void {
+        launcher.notice = null;
+        try launcher.discs.pick(index, path, launcher.usableProgram());
+    }
+
+    /// Adds the installed game that was given for the medium `index`, as `pickFolder` does.
+    pub fn addFromDisc(launcher: *Launcher, index: usize) Allocator.Error!void {
+        const folder = switch (launcher.discs.status(index)) {
+            .found => |found| if (found == .installed) found.installed else return,
+            else => return,
+        };
+        if (!launcher.canPick()) return;
+        try launcher.pickFolder(folder);
+        launcher.discs.clear(index);
+    }
+
     /// Asks the program at `path` for its version, and makes it the engine.
     pub fn pickEngine(launcher: *Launcher, path: []const u8) Allocator.Error!void {
         try launcher.startCheck(checkEngine, path, .engine);
@@ -368,7 +399,7 @@ pub const Launcher = struct {
     }
 
     fn lookIn(job: *Check, game: *const Game, path: []const u8) contract.InspectError!Looked {
-        const inspection = try game.inspect(job.arena(), job.io, path);
+        const inspection = try game.inspect(job.arena(), job.io, path, null);
         return .{
             .inspection = inspection,
             .condition = if (inspection == .installed) try condition.look(job.arena(), job.io, game, inspection.installed) else null,
@@ -478,6 +509,7 @@ pub const Launcher = struct {
                 launcher.copying = null;
             }
         }
+        try launcher.discs.update(launcher.usableProgram());
         if (launcher.playing) |playing| {
             while (playing.next()) |event| switch (event) {
                 .started => launcher.turn = .started,
@@ -531,7 +563,9 @@ pub const Launcher = struct {
                 try launcher.keep();
             },
             .missing => |file| try launcher.report(.{ .file_missing = .{ .folder = path, .file = file } }),
-            .no_folder => try launcher.report(.{ .no_folder = path }),
+            .medium => |found| try launcher.report(.{ .disc_files = .{ .folder = path, .medium = launcher.game.media[found.medium].name } }),
+            // A file isn't a folder.
+            .no_folder, .nothing => try launcher.report(.{ .no_folder = path }),
             .unreadable => |err| try launcher.report(.{ .folder_unreadable = .{ .folder = path, .err = err } }),
         }
     }
@@ -650,7 +684,7 @@ const Fixture = struct {
         for (0..2000) |_| {
             try fixture.launcher.update();
             const launcher = &fixture.launcher;
-            if (launcher.canPick() and launcher.surveying == null and launcher.getting == null) return;
+            if (launcher.canPick() and !launcher.discs.isLooking() and launcher.surveying == null and launcher.getting == null) return;
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
         return error.TestTimedOut;
@@ -765,6 +799,29 @@ test "without an engine the launcher downloads it by itself, and Play uses it" {
     try fixture.settle();
     try testing.expect(launcher.canPlay());
     try testing.expectEqual(1, launcher.engines.items.items.len);
+}
+
+test "a disc waits for the engine, and an installed game given for one is added" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc.img", .data = "disc 1" });
+    try launcher.pickDisc(0, try fixture.path("disc.img"));
+    try fixture.settle();
+    try testing.expect(launcher.discs.status(0).found.nothing == .no_engine);
+    try launcher.pickEngine(fixture.program.path);
+    try fixture.settle();
+    try testing.expectEqual(0, launcher.discs.status(0).found.medium.medium);
+
+    const folder = try fixture.makeGame("game");
+    try launcher.pickDisc(1, folder);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.installation());
+    try launcher.addFromDisc(1);
+    try fixture.settle();
+    try testing.expectEqualStrings(folder, launcher.installation().?.folder);
+    try testing.expect(launcher.discs.status(1) == .empty);
+    try testing.expect(launcher.discs.status(0) == .found);
 }
 
 test "a download that fails says why, and can be tried again" {

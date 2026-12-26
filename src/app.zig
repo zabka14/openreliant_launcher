@@ -57,18 +57,29 @@ pub const App = struct {
             .engine_program => try app.launcher.pickEngine(path),
             .moved_folder => try app.launcher.locate(path),
             .copy_folder => try app.launcher.copyTo(path),
+            .disc => |index| try app.launcher.pickDisc(index, path),
         }
     }
 
     /// Draws the current screen, then does what it asked for.
     pub fn frame(app: *App) Allocator.Error!void {
-        var view: views.View = .{ .launcher = app.launcher, .version = app.version };
+        const dropped = app.window.takeDrop();
+        var view: views.View = .{
+            .launcher = app.launcher,
+            .version = app.version,
+            .drop = if (dropped) |drop| .{ .x = drop.x, .y = drop.y } else null,
+        };
         app.screens.draw(app.screen, &view);
         if (view.go) |screen| app.screen = screen;
         if (view.play) try app.launcher.play();
         if (view.download) try app.launcher.download();
         if (view.cancel_download) app.launcher.cancelDownload();
         if (view.pick) |pick| try app.openDialog(pick);
+        if (view.drop_disc) |first| if (dropped) |drop| {
+            const count = app.launcher.game.media.len;
+            for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
+        };
+        if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
         if (view.cancel_copy) app.launcher.cancelCopy();
         // An open dialog may be for the installation shown, so that one stays.
         if (view.remove and !app.dialog.isOpen()) if (app.launcher.installation()) |installation| try app.launcher.remove(installation.id);

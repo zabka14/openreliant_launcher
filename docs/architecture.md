@@ -45,8 +45,9 @@ the network through the `std.Io` it is given.
 game while it runs, and the last problem. The screens show it. `App.update` lets it take in what its
 jobs sent at each frame, and while the window is minimised.
 
-`src/core/game.zig` says what the launcher asks of a game: its name, its engine, whether a folder
-holds it, and what the engine is given to play it. `src/games/` answers for each game.
+`src/core/game.zig` says what the launcher asks of a game: its name, its engine, the media it is
+installed from, what a file or a folder is, and what the engine is given to play it. `src/games/`
+answers for each game.
 
 | File | Holds |
 |---|---|
@@ -54,6 +55,7 @@ holds it, and what the engine is given to play it. `src/games/` answers for each
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
+| `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
 | `src/core/disk.zig` | The room left on a disk, and moving a folder that another program looks at |
 | `src/core/launch.zig` | Starting the game, and how it ended |
@@ -196,6 +198,44 @@ folder of an install that stopped lacks files, the installation is incomplete, n
 - **Finding it** gives the installation another folder and keeps the rest. It then counts as a folder
   the launcher didn't make.
 - **Removing** takes the entry out of the settings and leaves the files alone.
+
+## Recognising a disc
+
+The player gives a file for each medium that the game's description names, with the system's dialog or
+by dropping it on the field. The launcher never searches a folder for images. The game's `inspect`
+says what the file is, in a job of its own (`src/core/game.zig`):
+
+| Answer | What it is |
+|---|---|
+| `medium` | One of the game's media, with its release: known, unknown, or not told by this medium |
+| `installed`, `missing` | A folder with the installed game, or the first file it lacks |
+| `nothing` | No use for an install, and why: not an image, a file that only describes a disc, another disc, a damaged one |
+| `no_folder`, `unreadable` | Nothing is there, or the system can't read it |
+
+`src/games/starlancer.zig` knows a disc by the files on it and the release by the size of one of them,
+as OpenReliant's installer does. `src/games/disc.zig` gets the files from `sltool cd ls`, the tool in
+OpenReliant's archive, which knows an image by what it holds: neither the name nor the extension of the
+file counts. Without an engine an image can't be read. It waits, and is read once there is one.
+
+A folder that holds a disc's files is recognised as well, by the launcher itself.
+
+The extension counts for one thing: when the tool finds no image in a `.cue`, a `.ccd`, a `.sub` or a
+`.mds`, the launcher asks for the data file beside it. This is in `readImage` alone.
+
+`Discs` (`src/core/discs.zig`) holds the fields:
+
+- A second file given to a field takes the place of the first, which stops being read.
+- A disc in the wrong field goes to its own. What was there comes in exchange, or is dropped when it
+  isn't a disc of the game.
+- When its own field holds that disc already, it stays where it is and is said to be given twice.
+- An installed game is offered as one to add to the list.
+
+`Discs.request` gives what an install needs: the path of each medium, and the release. It is null
+while a medium is missing or being read, or when the release isn't known. A release on one disc
+needs no second.
+
+**Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
+that was cut short is recognised, since the tool reads only the disc's folders.
 
 ## Copying a game
 

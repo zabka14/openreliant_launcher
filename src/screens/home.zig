@@ -136,6 +136,9 @@ pub const Home = struct {
                 },
             }
         }
+        if (launcher.installation() == null) {
+            if (widgets.button(strings.install.from_discs, .{})) view.go = .install;
+        }
         if (launcher.getting) |getting| {
             if (widgets.button(strings.home.cancel_download, .{ .enabled = !getting.job.isCanceled() })) view.cancel_download = true;
         }

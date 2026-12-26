@@ -37,6 +37,7 @@ pub const common = struct {
     pub const choose = "Choose";
     pub const change = "Change";
     pub const cancel = "Cancel";
+    pub const back = "Back";
     pub const version = "Version {version}";
 };
 
@@ -61,12 +62,39 @@ pub const home = struct {
     pub const report = "Report";
 };
 
+/// The screen that installs from disc images, `src/screens/install.zig`, and what the launcher says of
+/// the files given there (`src/core/discs.zig`).
+pub const install = struct {
+    pub const title = "Install {game}";
+    pub const about = "Choose an image of each disc, or drop it on its field.";
+    pub const from_discs = "Install from discs";
+    pub const images = "Disc images";
+    pub const none = "None yet";
+    pub const add_installed = "Add installed game";
+
+    pub const looking = "Reading the disc...";
+    pub const known = "{medium}, {release}";
+    pub const unknown = "{medium}, from a release the launcher doesn't know: its {file} is {size} bytes.";
+    pub const twice = "{medium} is given twice. Choose {wanted} here.";
+    pub const installed = "This folder holds {game}, already installed. Add it as an installed game instead.";
+    pub const folder = "This folder holds neither {medium} nor {game}. Choose the disc image itself.";
+    pub const gone = "This file isn't there any more. Choose it again.";
+    pub const unreadable = "This file can't be read: {reason}.";
+    pub const no_engine = "The launcher needs {engine} to read the disc, and reads it once {engine} is there.";
+    pub const no_tool = "The launcher reads discs with {program}, which can't be started: {reason}. Choose {engine} again.";
+    pub const not_image = "This file isn't a disc image. Choose the .bin, .img, .iso or .nrg file of the disc.";
+    pub const description = "This file only describes the disc. Choose the data file beside it, such as a .bin or .img file.";
+    pub const other_disc = "This isn't a {game} disc. Choose another image.";
+    pub const damaged = "This disc image is damaged or incomplete: {reason}. Copy it or make it again.";
+};
+
 /// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
 pub const states = struct {
     pub const ready = "Ready to play.";
     pub const incomplete = "The install of {game} didn't finish, so the game can't be played.";
     pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
     pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
+    pub const disc_files = "The folder holds the files of a disc now, not {game}. Find where the game is now, or remove it from the list.";
     pub const moved = "{game} is in {folder} now. Find it there, or remove it from the list.";
     pub const unreadable = "The folder of {game} can't be read: {reason}. Find where the game is now, or remove it from the list.";
     pub const not_writable = "{game} can't keep its settings and your progress in its folder: {reason}. Copy it to a folder of yours.";
@@ -94,6 +122,7 @@ pub const files = struct {
 pub const problems = struct {
     pub const file_missing = "{folder} doesn't hold {game}: {file} is missing. Choose the folder the game is installed in.";
     pub const no_folder = "{folder} isn't there. Choose the folder {game} is installed in.";
+    pub const disc_files = "{folder} holds the files of {medium}, not the installed {game}. Choose the folder the game is installed in.";
     pub const folder_unreadable = "{folder} can't be read: {reason}.";
     pub const not_engine = "{file} isn't {engine}. Choose the {program} program of one of its releases.";
     pub const engine_too_old = "{engine} {version} is too old for this launcher. Get version {minimum} or later.";
@@ -148,6 +177,7 @@ pub fn reason(err: anyerror) []const u8 {
         error.NoSpaceLeft => "the disk is full",
         error.ReadOnlyFileSystem => "the disk is read-only",
         error.PathAlreadyExists => "something is there already",
+        error.TookTooLong => "it takes too long",
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
         error.NotKept => "the launcher's settings file can't be read",

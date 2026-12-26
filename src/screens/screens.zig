@@ -7,6 +7,7 @@ const View = @import("view.zig").View;
 /// Every screen, with what each keeps from one frame to the next.
 pub const Screens = struct {
     home: @import("home.zig").Home = .{},
+    install: @import("install.zig").Install = .{},
 
     pub fn draw(screens: *Screens, screen: Screen, view: *View) void {
         switch (screen) {
