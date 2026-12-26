@@ -55,6 +55,7 @@ const Sheet = @import("sheet.zig").Sheet;
 const Target = @import("releases.zig").Target;
 const Value = @import("field.zig").Value;
 const stand_in = @import("stand_in.zig");
+const strings = @import("strings.zig");
 const StandInNetwork = @import("stand_in_network.zig").Network;
 const stand_in_archive = @import("stand_in_archive.zig");
 const stores = @import("store.zig");
@@ -170,6 +171,8 @@ pub const Launcher = struct {
     playing: ?*launch.Launch = null,
     /// Where engines are downloaded from. The program sets it; without it nothing is downloaded.
     network: ?fetch.Network = null,
+    /// The version of this system. The program sets it.
+    system: ?u32 = null,
     getting: ?Getting = null,
     /// Looking for a newer engine. The player goes on meanwhile.
     looking: ?struct { job: *updates.Look, prereleases: bool } = null,
@@ -517,9 +520,16 @@ pub const Launcher = struct {
         try launcher.lookForLauncher();
         // A version that an installation stays on is had again only when the player asks.
         if (launcher.engine() == null and launcher.pinnedVersion() == null) {
+            // One that this system can't run is for the player to ask for.
+            if (launcher.newerSystem() != null) return;
             try launcher.download();
             launcher.unasked();
         } else try launcher.lookForUpdates();
+    }
+
+    /// The system that the engine needs, when this one is too old for it.
+    pub fn newerSystem(launcher: *const Launcher) ?[]const u8 {
+        return launcher.game.engine.newerSystem(launcher.system);
     }
 
     /// Notes that the launcher started the download by itself.
@@ -3083,10 +3093,17 @@ pub const Launcher = struct {
         launcher.notice = null;
         _ = launcher.notice_memory.reset(.retain_capacity);
         const arena = launcher.notice_memory.allocator();
+        const unstartable = switch (problem) {
+            .engine_unstartable, .game_unstartable => true,
+            .archive_refused => |what| what.why == .unstartable,
+            else => false,
+        };
+        const words = try problem.words(arena, launcher.game);
+        const needed = if (unstartable) launcher.newerSystem() else null;
         launcher.notice = .{
             .kind = problem,
             .title = try problem.title(arena, launcher.game, if (launcher.engine()) |installed| installed.isUsable() else false),
-            .text = try problem.words(arena, launcher.game),
+            .text = if (needed) |name| try std.mem.concat(arena, u8, &.{ words, " ", try strings.fill(arena, strings.problems.newer_system, .{ .engine = launcher.game.engine.name, .system = name }) }) else words,
             .said = switch (problem) {
                 .install_failed, .completion_failed, .translation_refused => |failure| if (failure.said) |said| try arena.dupe(u8, said) else null,
                 else => null,
@@ -3835,6 +3852,29 @@ test "an update that is downloaded before the game starts by itself only delays 
     try fixture.expectEngine("1.2.0");
     _ = try fixture.waitTurn();
     try testing.expectEqual(Launcher.Turn.ended, try fixture.waitTurn());
+}
+
+test "a system too old for the engine is told, and nothing is downloaded for it unasked" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    _ = try network.publish(.{});
+    const launcher = &fixture.launcher;
+    for ([_]?u32{ 9, 10, null }) |system| {
+        fixture.close();
+        try fixture.open();
+        launcher.network = network.network();
+        launcher.system = system;
+        const needed: ?[]const u8 = if (system == 9) "System 10" else null;
+        try testing.expectEqualDeep(needed, launcher.newerSystem());
+        try launcher.report(.{ .engine_unstartable = .{ .program = "engine", .err = error.InvalidExe } });
+        try testing.expectEqual(needed != null, std.mem.endsWith(u8, launcher.notice.?.text, "Stand-in Engine needs System 10 or later."));
+        launcher.dismiss();
+        try launcher.begin();
+        try fixture.settle();
+        try testing.expectEqual(needed == null, launcher.engine() != null);
+    }
 }
 
 test "pre-releases are looked for as soon as the player wants them" {

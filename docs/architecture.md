@@ -65,6 +65,7 @@ for each game.
 | File | Holds |
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
+| `src/core/system.zig` | The version of the system, for what needs a recent one |
 | `src/core/beside.zig` | The engine that comes with an installed game: finding its program |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
@@ -401,6 +402,11 @@ repository declared for the engine.
 installs the game (`Launcher.canChangeEngines`), and the game can't be started or installed until it is
 over. Going back and removing a version wait for the same. A version that is in the store already is used at once,
 without a download.
+
+`Engine.systems` names the oldest systems that the engine runs on. On an older one the launcher downloads no
+engine by itself when it opens, says which system it needs in place of saying that the engine is missing, and
+again when an engine can't be started. The player can still download it. **Unverified:** on macOS, and on a
+system that is too old.
 
 The launcher never updates without being asked, unless `AutomaticUpdates` is on. Even then it doesn't
 for a player who went back, whatever comes out, and it tries once a start.

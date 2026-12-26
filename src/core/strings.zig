@@ -613,6 +613,7 @@ pub const problems = struct {
     pub const no_folder = "{folder} isn't there. Choose the folder {game} is installed in.";
     pub const disc_files = "{folder} holds the files of {medium}, not the installed {game}. Choose the folder the game is installed in.";
     pub const folder_unreadable = "{folder} can't be read: {reason}.";
+    pub const newer_system = "{engine} needs {system} or later.";
     pub const not_engine = "{file} isn't {engine}. Choose the archive of one of its releases, or the {program} program in it.";
     pub const engine_too_old = "{engine} {version} is too old for this launcher. Get version {minimum} or later.";
     pub const engine_unstartable = "{file} can't be started: {reason}.";

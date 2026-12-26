@@ -62,7 +62,10 @@ pub fn draw(view: *View) void {
         return;
     }
     if (isMissing(launcher)) {
-        widgets.remarkBeforeLinks(gui.fill(texts.missing, .{ .engine = engine.name }));
+        widgets.remarkBeforeLinks(if (launcher.newerSystem()) |system|
+            gui.fill(strings.problems.newer_system, .{ .engine = engine.name, .system = system })
+        else
+            gui.fill(texts.missing, .{ .engine = engine.name }));
         if (widgets.linkAfter(texts.download, launcher.canDownload())) view.download = true;
         drawFile(view);
         return;

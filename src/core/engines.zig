@@ -2,6 +2,7 @@
 //! the list of those the launcher can start on this machine, which it keeps in its settings.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
@@ -12,6 +13,7 @@ const process = @import("process.zig");
 const settings_file = @import("settings.zig");
 const Settings = settings_file.Settings;
 const stand_in = @import("stand_in.zig");
+const system = @import("system.zig");
 
 /// A version of an engine. A pre-release comes before its release, and what follows a `+` doesn't
 /// count.
@@ -30,6 +32,8 @@ pub const Engine = struct {
     repository: []const u8,
     /// The oldest version the launcher can drive.
     minimum: Version,
+    /// The oldest systems it runs on, for those that it needs a recent one of.
+    systems: []const system.Needed = &.{},
     /// The name of the log it writes in the game's folder, afresh at each run.
     log: []const u8,
     /// The page where a player reports a problem with it.
@@ -44,6 +48,12 @@ pub const Engine = struct {
 
     pub fn supports(engine: *const Engine, version: Version) bool {
         return version.order(engine.minimum) != .lt;
+    }
+
+    /// The system that it needs, when `major`, the version of this one (`system.major`), is too old for it.
+    pub fn newerSystem(engine: *const Engine, major: ?u32) ?[]const u8 {
+        for (engine.systems) |needed| if (needed.os == builtin.os.tag and (major orelse return null) < needed.major) return needed.name;
+        return null;
     }
 
     /// The version in what the program answered, or null when it doesn't answer as this engine.

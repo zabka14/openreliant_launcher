@@ -12,6 +12,7 @@ const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
 const Settings = @import("core/settings.zig").Settings;
 const strings = @import("core/strings.zig");
+const system = @import("core/system.zig");
 const games = @import("games/registry.zig");
 const dialog = @import("platform/dialog.zig");
 const drives = @import("platform/drives.zig");
@@ -91,6 +92,7 @@ pub fn main(init: std.process.Init) !u8 {
     var launcher: Launcher = try .init(init.gpa, io, window_file.wake, &settings, &games.all);
     defer launcher.deinit();
     launcher.network = http.network();
+    launcher.system = system.major();
     launcher.drives.mounted = .{ .listFn = mountedDiscs };
     launcher.guarded = try guardedPlaces(arena, io);
     // A picture shows a screen, and does nothing else.
