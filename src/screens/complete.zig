@@ -33,7 +33,7 @@ pub const Complete = struct {
             page.open(.text);
             defer page.close();
             if (launcher.notice) |notice| widgets.problem(notice.text) else widgets.text(home.busy(launcher) orelse
-                if (launcher.getting != null) strings.install.getting else texts.about);
+                if (launcher.getting != null) strings.complete.getting else texts.about);
         }
         // The installation may have changed under the screen, such as when its folder went away.
         const allowed = launcher.allowsCompletion();

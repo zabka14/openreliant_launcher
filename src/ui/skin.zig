@@ -82,12 +82,17 @@ fn panelOver(under: look.Color) theme.Color {
     return theme.over(theme.ground, panel_veil, theme.fromBytes(under));
 }
 
-/// Draws the background of a page that fills the window, and returns where its slots are.
-pub fn begin(width: f32, height: f32, used: layout.Slots) layout.Layout {
-    const plain = layout.neutral(width, height, used);
-    const shown = background orelse return plain;
+/// Draws the background of a page that fills the window, and returns where its slots are. The buttons
+/// have `extra` more height.
+pub fn begin(width: f32, height: f32, used: layout.Slots, extra: f32) layout.Layout {
+    var plain = layout.neutral(width, height, used);
+    const shown = background orelse {
+        layout.raiseButtons(&plain, extra);
+        return plain;
+    };
     const size: [2]f32 = .{ @floatFromInt(shown.texture.width), @floatFromInt(shown.texture.height) };
-    const slots = layout.dressed(width, height, used, size, shown.placement.slots) orelse plain;
+    var slots = layout.dressed(width, height, used, size, shown.placement.slots) orelse plain;
+    layout.raiseButtons(&slots, extra);
 
     const drawing = c.ImGui_GetWindowDrawList();
     const picture = toWindow(layout.whole(width, height, size));

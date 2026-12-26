@@ -36,6 +36,11 @@ pub const Engine = struct {
     /// The page that lists the problems reported with it, where a release it doesn't know is reported.
     issues: []const u8,
 
+    /// The page of all its releases.
+    pub fn releases(engine: *const Engine, arena: Allocator) Allocator.Error![]const u8 {
+        return std.fmt.allocPrint(arena, "https://github.com/{s}/releases", .{engine.repository});
+    }
+
     pub fn supports(engine: *const Engine, version: Version) bool {
         return version.order(engine.minimum) != .lt;
     }

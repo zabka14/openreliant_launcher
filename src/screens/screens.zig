@@ -3,6 +3,8 @@
 const std = @import("std");
 
 const mod_questions = @import("mod_questions.zig");
+const pages = @import("../ui/page.zig");
+const problem = @import("problem.zig");
 const unapplied = @import("unapplied.zig");
 const View = @import("view.zig").View;
 
@@ -25,8 +27,15 @@ pub const Screens = struct {
     listing: @import("listing.zig").Listing = .{},
 
     pub fn draw(screens: *Screens, screen: Screen, view: *View) void {
-        switch (screen) {
-            inline else => |which| @field(screens, @tagName(which)).draw(view),
+        const stopped = if (view.launcher.notice) |notice| if (notice.title != null) notice else null else null;
+        if (stopped) |notice| {
+            pages.shown = "##problem";
+            problem.draw(view, notice);
+        } else switch (screen) {
+            inline else => |which| {
+                pages.shown = "##" ++ @tagName(which);
+                @field(screens, @tagName(which)).draw(view);
+            },
         }
         unapplied.draw(view);
         mod_questions.drawReplace(view);

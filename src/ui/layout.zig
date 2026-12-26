@@ -60,6 +60,22 @@ pub fn neutral(width: f32, height: f32, used: Slots) Layout {
     return layout;
 }
 
+/// Gives the buttons `extra` more height, at the cost of what is above them.
+pub fn raiseButtons(layout: *Layout, extra: f32) void {
+    if (extra == 0) return;
+    const buttons = layout.getPtr(.buttons);
+    buttons.y -= extra;
+    buttons.height += extra;
+    const progress = layout.getPtr(.progress);
+    if (progress.height > 0) progress.y = @min(progress.y, buttons.y - gap - progress.height);
+    for ([_]Slot{ .text, .content }) |slot| {
+        const rect = layout.getPtr(slot);
+        // A look may have the progress above the rest.
+        const end = if (progress.height > 0 and progress.y >= rect.y) progress.y else buttons.y;
+        rect.height = @max(0, @min(rect.height, end - gap - rect.y));
+    }
+}
+
 /// Where a picture of `size` goes in a window `width` by `height` design pixels: whole, as large as it
 /// can be, in the middle.
 pub fn whole(width: f32, height: f32, size: [2]f32) Rect {

@@ -31,6 +31,25 @@ pub const launcher = struct {
     ;
 };
 
+/// The question of the first start, `src/screens/first.zig`.
+pub const first = struct {
+    pub const title = "Where is your game?";
+    pub const images = "Disc images";
+    pub const images_what = "Files made from the {game} discs";
+    pub const drive = "Discs in a drive";
+    pub const drive_what = "The {game} discs themselves";
+    pub const folder = "A game already installed";
+    pub const folder_what = "The folder {game} is in, which stays where it is";
+};
+
+/// The line about the engine, `src/screens/engine_line.zig`.
+pub const engine_line = struct {
+    pub const missing = "The game needs {engine}.";
+    pub const ready = "{engine} {version} is ready.";
+    pub const download = "Download it";
+    pub const use_file = "Use a file I have";
+};
+
 /// Words that several screens share.
 pub const common = struct {
     pub const play = "Play";
@@ -59,6 +78,7 @@ pub const home = struct {
     pub const none = "None yet";
     pub const getting = "You can play as soon as the download is over.";
     pub const cancel_download = "Cancel download";
+    pub const again = "Play again";
     /// Under the engine, to switch to another one.
     pub const use_kept = "Use the launcher's version {version}";
     pub const use_own = "Use your copy in {folder}, version {version}";
@@ -79,7 +99,6 @@ pub const home = struct {
     pub const progress = "{done} of {total}";
     pub const show_install = "Show install";
     pub const mods_waiting = "Ready to play. The changes to the mods aren't applied yet.";
-    /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
 };
@@ -162,7 +181,10 @@ pub const install = struct {
     pub const images = "Disc images";
     pub const none = "None yet";
     pub const start = "Install";
-    pub const getting = "You can install as soon as the download is over.";
+    pub const about_images = "Choose an image of each disc, or drop it on its field.";
+    pub const about_drive = "Put the first disc in a drive. It shows here by itself.";
+    pub const waits = "The install starts by itself once {engine} is there.";
+    pub const starts_soon = "The install starts in a moment.";
     pub const resuming = "Reading the discs again to resume the install...";
     pub const discs_needed = "To resume the install, choose any disc that is missing and start it again.";
 
@@ -239,6 +261,7 @@ pub const complete = struct {
     pub const open = "Discs and text";
     pub const title = "Add to {game}";
     pub const about = "Your settings, mods and saved games stay as they are.";
+    pub const getting = "You can add it as soon as the download is over.";
     pub const discs = "Discs";
     pub const text = "Text";
     pub const missing = "Not installed yet";
@@ -622,7 +645,7 @@ pub const problems = struct {
     pub const download_failed = "{engine} can't be downloaded: {reason}. Try again, or choose a copy of {engine} already on this computer.";
     pub const no_release = "No release of {engine} is out yet. Choose a copy already on this computer.";
     pub const release_gone = "{engine} {version} isn't among the releases any more. Follow updates again, or choose an archive of that version.";
-    pub const release_too_old = "No release of {engine} recent enough is out yet: the latest is {version}, and this launcher needs {minimum} or later.";
+    pub const release_too_old = "No release of {engine} recent enough is out yet: the latest is {version}, and this launcher needs {minimum} or later. Choose the archive of a later one if you have it, or open the launcher again once it is out.";
     pub const release_unready = "{engine} {version} is out, but its files for this computer aren't there yet. Try again later.";
     pub const digest_wrong = "{file} doesn't match its checksum, and was deleted. Download it again.";
     pub const version_not_removed = "{engine} {version} can't be removed: {reason}. Try again.";
@@ -633,6 +656,23 @@ pub const problems = struct {
     pub const archive_holds = "{engine} wasn't added: the folder of this version holds {path}, which isn't part of it. Move that to another folder, and add {engine} again.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
+};
+
+/// The screen of a problem that stops the player, `src/screens/problem.zig`.
+pub const problem = struct {
+    pub const titles = struct {
+        pub const engine = "{engine} is missing";
+        pub const install = "{game} isn't installed";
+        pub const complete = "Nothing was added to {game}";
+        pub const crash = "{game} crashed";
+        pub const start = "{game} can't be played";
+        pub const copy = "The copy stopped";
+        pub const delete = "Deleting stopped";
+    };
+    /// After the game stopped with an error, whose reason the player may not understand.
+    pub const crash_advice = "Play again. If it stops again, read the log, or report it to {engine} with the log.";
+    pub const releases = "See releases";
+    pub const not_now = "Not now";
 };
 
 /// Why what the player gave isn't added to the mods (`src/core/mod_change.zig`), and what to do.

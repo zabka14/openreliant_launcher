@@ -148,12 +148,18 @@ pub const App = struct {
         if (app.screen == .mods) view.picture = app.modPicture();
         if (app.screen == .catalogue) view.thumbnails = try app.modThumbnails();
         app.screens.draw(if (app.launcher.starting != null) .starting else app.screen, &view);
+        // First, so that a problem with what the player asks for instead is told.
+        if (view.dismiss) app.launcher.dismiss();
         if (view.go) |screen| {
             // The file may have changed since the launcher read it.
             if (screen == .settings) try app.launcher.readGameSettings();
             if (screen == .mods or screen == .catalogue) try app.launcher.readMods();
             if (screen == .catalogue) try app.launcher.openCatalogue();
             if (screen == .install) try app.launcher.refreshDestination();
+            // The options are a part of the install.
+            if (screen == .install and app.screen != .options) app.screens.install.source = view.source;
+            // An install waits on its own screen.
+            if (app.screen == .install) app.launcher.stopWaiting();
             app.screen = screen;
         }
         if (view.mods) |action| try app.changeMods(action, if (dropped) |drop| drop.paths else &.{});
@@ -200,7 +206,7 @@ pub const App = struct {
         if (view.go_back) try app.launcher.goBack();
         if (view.remove_engine) |remove| try app.launcher.removeEngine(remove.id, remove.confirmed);
         if (view.cancel_download) app.launcher.cancelDownload();
-        if (view.cancel_import) app.launcher.cancelImport();
+        if (view.cancel_check) app.launcher.cancelCheck();
         if (view.pick) |pick| try app.openDialog(pick);
         if (view.drop_disc) |first| if (dropped) |drop| {
             const count = app.launcher.discs.game.media.len;
@@ -219,6 +225,7 @@ pub const App = struct {
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
         if (view.set_option) |change| try app.launcher.setOption(change.index, change.value);
         if (view.install) try app.launcher.install();
+        if (view.stop_waiting) app.launcher.stopWaiting();
         if (view.add_from_destination) try app.launcher.addFromDestination();
         if (view.cancel_install) app.launcher.cancelInstall();
         if (view.cancel_copy) app.launcher.cancelCopy();

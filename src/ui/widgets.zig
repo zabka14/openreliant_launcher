@@ -53,6 +53,14 @@ pub fn noteBeforeLinks(words: []const u8) void {
     note(words);
 }
 
+/// The same for something the player has to do something about, with the links.
+pub fn remarkBeforeLinks(words: []const u8) void {
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = 0, .y = gui.px(2) });
+    defer c.ImGui_PopStyleVar();
+    c.ImGui_AlignTextToFramePadding();
+    remark(words, true);
+}
+
 /// A discreet line that wraps at the slot's width.
 pub fn wrappedNote(words: []const u8) void {
     c.ImGui_PushTextWrapPos(0);
@@ -95,7 +103,7 @@ pub fn label(color: theme.Color, words: []const u8) void {
 /// discreet line.
 pub fn progress(fraction: f32, words: []const u8) void {
     c.ImGui_ProgressBar(fraction, .{ .x = -std.math.floatMin(f32), .y = gui.px(8) }, "");
-    note(words);
+    noteBeforeLinks(words);
 }
 
 /// A step of a long operation: what it does, and a word on where it is, in `color`.
@@ -161,7 +169,8 @@ pub fn choices(options: Choice) ?usize {
     const height = c.ImGui_GetItemRectSize().y;
 
     c.ImGui_SetCursorPos(.{ .x = button_x, .y = start.y });
-    var pressed: ?usize = if (button(options.button, .{ .enabled = options.enabled, .width = button_width })) 0 else null;
+    // The words change once something is chosen, and the keyboard stays on the button.
+    var pressed: ?usize = if (button(gui.print("{s}###0", .{options.button}), .{ .enabled = options.enabled, .width = button_width })) 0 else null;
     for (options.more, 1..) |words, index| {
         if (button(words, .{ .enabled = options.enabled, .width = button_width })) pressed = index;
     }
@@ -282,6 +291,39 @@ pub fn link(words: []const u8, options: LinkOptions) bool {
     return c.ImGui_ButtonEx(shown, .{ .x = @min(width, options.width), .y = 0 });
 }
 
+/// A link on the line of what was drawn before it.
+pub fn linkAfter(words: []const u8, enabled: bool) bool {
+    c.ImGui_SameLine();
+    return link(words, .{ .enabled = enabled, .width = c.ImGui_GetContentRegionAvail().x });
+}
+
+/// An answer to a question, as a button across the slot, with a discreet line on what it is. Whether the
+/// player pressed it.
+pub fn answer(words: []const u8, what: []const u8, enabled: bool) bool {
+    c.ImGui_PushID(gui.z(words));
+    defer c.ImGui_PopID();
+    c.ImGui_BeginDisabled(!enabled);
+    defer c.ImGui_EndDisabled();
+    const pad: c.ImVec2 = .{ .x = gui.px(16), .y = gui.px(9) };
+    const start = c.ImGui_GetCursorScreenPos();
+    const body = gui.px(fonts.size.body);
+    const small = gui.px(fonts.size.small);
+    const line = 1.3;
+    const pressed = c.ImGui_ButtonEx("##answer", .{ .x = c.ImGui_GetContentRegionAvail().x, .y = @round((body + small) * line + 2 * pad.y) });
+    // Drawn over the button, so that they aren't controls of their own.
+    const list = c.ImGui_GetWindowDrawList();
+    for ([_]struct { []const u8, fonts.Weight, f32, f32, theme.Color }{
+        .{ words, .semibold, fonts.size.body, 0, if (enabled) theme.text_strong else theme.text_off },
+        .{ what, .regular, fonts.size.small, body * line, if (enabled) theme.text_muted else theme.text_off },
+    }) |part| {
+        const said, const weight, const size, const down, const color = part;
+        fonts.push(weight, size);
+        defer fonts.pop();
+        c.ImDrawList_AddTextEx(list, .{ .x = start.x + pad.x, .y = @round(start.y + pad.y + down) }, color, said.ptr, said.ptr + said.len);
+    }
+    return pressed;
+}
+
 const tab_height = 36;
 
 /// The names of the parts of a screen, side by side, with `current` marked. The one the player
@@ -308,6 +350,8 @@ pub fn tabs(names: []const []const u8, current: usize) ?usize {
 }
 
 pub const button_height = 44;
+/// From a line of buttons to the one under it.
+pub const button_line = button_height + 8;
 
 pub const ButtonKind = enum {
     /// The one action the screen is for.
@@ -318,25 +362,33 @@ pub const ButtonKind = enum {
 pub const ButtonOptions = struct {
     kind: ButtonKind = .other,
     enabled: bool = true,
-    /// In the design's pixels. By default the main button has its own, and another fits its words.
+    /// In the design's pixels. By default a button fits its words, and the main one is never small.
     width: ?f32 = null,
+    /// Whether Enter presses it as soon as the screen is there, before the player goes from control to
+    /// control. For what is safe to do by accident.
+    enter: bool = false,
     /// Tells apart the buttons of a slot that have the same words.
     id: usize = 0,
 };
 
 /// A button, and whether the player pressed it. Buttons drawn one after the other stand side by
-/// side in the slot.
+/// side in the slot, and go on under the line when it is full.
 pub fn button(words: []const u8, options: ButtonOptions) bool {
     c.ImGui_PushIDInt(@intCast(options.id));
     defer c.ImGui_PopID();
     c.ImGui_BeginDisabled(!options.enabled);
     defer c.ImGui_EndDisabled();
-    const width = options.width orelse if (options.kind == .main) @as(f32, 160) else 0;
     const shown = gui.z(words);
-    // ImGui makes one without a width fit its words the same way.
-    const fitted = if (width > 0) gui.px(width) else c.ImGui_CalcTextSize(shown).x + 2 * c.ImGui_GetStyle().*.FramePadding.x;
+    const fitted = c.ImGui_CalcTextSizeEx(shown, null, true, -1).x + 2 * c.ImGui_GetStyle().*.FramePadding.x;
+    const width = if (options.width) |given| gui.px(given) else switch (options.kind) {
+        .main => @max(gui.px(160), fitted),
+        .other => fitted,
+    };
+    // A pixel more is what rounding makes of a button placed at the end of its line.
+    const is_first = c.ImGui_GetCursorPosX() <= c.ImGui_GetCursorStartPos().x;
+    if (!is_first and width > c.ImGui_GetContentRegionAvail().x + 1) c.ImGui_NewLine();
     const main = options.kind == .main and options.enabled;
-    const dress: skin.Dress = .begin(.{ .x = fitted, .y = gui.px(button_height) }, options.enabled, main);
+    const dress: skin.Dress = .begin(.{ .x = width, .y = gui.px(button_height) }, options.enabled, main);
     defer dress.end();
     const colored = main and !dress.worn;
     if (colored) {
@@ -346,8 +398,13 @@ pub fn button(words: []const u8, options: ButtonOptions) bool {
         c.ImGui_PushStyleColor(c.ImGuiCol_Text, theme.on_accent);
     }
     defer if (colored) c.ImGui_PopStyleColorEx(4);
-    const pressed = c.ImGui_ButtonEx(shown, .{ .x = gui.px(width), .y = gui.px(button_height) });
+    const pressed = c.ImGui_ButtonEx(shown, .{ .x = width, .y = gui.px(button_height) });
+    if (main) c.ImGui_SetItemDefaultFocus();
     if (pressed) skin.notePress();
     c.ImGui_SameLine();
-    return pressed;
+    if (pressed or !options.enter or !options.enabled) return pressed;
+    // Once the keyboard's mark is shown, ImGui presses the control that has it.
+    const entered = !c.ImGui_GetIO().*.NavVisible and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Enter, false);
+    if (entered) skin.notePress();
+    return entered;
 }

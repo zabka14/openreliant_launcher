@@ -64,8 +64,8 @@ pub const View = struct {
     remove_engine: ?RemoveEngine = null,
     /// Set to stop the download.
     cancel_download: bool = false,
-    /// Set to stop adding the archive that the player picked.
-    cancel_import: bool = false,
+    /// Set to stop looking at what the player picked, or adding the archive that it is.
+    cancel_check: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
     /// What the player dropped on the window during this frame, and where: in ImGui's pixels.
@@ -91,8 +91,14 @@ pub const View = struct {
     add_from_disc: ?usize = null,
     /// Set to change the option at this place in the game's install options.
     set_option: ?struct { index: usize, value: Value } = null,
+    /// With `go` to the install screen: what the player said they have.
+    source: Source = .any,
     /// Set to install the game from the discs given.
     install: bool = false,
+    /// Set to give up an install that waits for the engine.
+    stop_waiting: bool = false,
+    /// Set once the player has read the problem that stops them.
+    dismiss: bool = false,
     /// Set to stop the install that runs.
     cancel_install: bool = false,
     /// Set to take up the install of the installation `id`. With `starts`, it starts by itself when
@@ -127,6 +133,9 @@ pub const View = struct {
     /// Set, when the player clicked for it alone, to open something outside the launcher.
     open: ?Open = null,
 };
+
+/// What the player installs the game from, as far as they said. The install screen takes either.
+pub const Source = enum { any, images, drive };
 
 /// A mod is named as in its folder.
 pub const ModAction = union(enum) {

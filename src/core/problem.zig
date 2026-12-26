@@ -182,6 +182,57 @@ pub const Problem = union(enum) {
         };
     }
 
+    /// The title of the screen that tells the problem, when it stops the player: something they asked for
+    /// or need ended without being done, and the screen they are on doesn't help. Null for the others,
+    /// such as a folder that isn't the game's: the player is where another one is picked. `has_engine`
+    /// tells whether the game can be played without what was being downloaded.
+    pub fn title(problem: Problem, arena: Allocator, game: *const Game, has_engine: bool) Allocator.Error!?[]const u8 {
+        const texts = strings.problem.titles;
+        return try strings.fill(arena, switch (problem) {
+            .download_failed, .no_release, .release_gone, .release_too_old, .release_unready, .digest_wrong => if (has_engine) return null else texts.engine,
+            .install_failed, .install_unkept => texts.install,
+            .completion_failed => texts.complete,
+            .game_failed => texts.crash,
+            .game_unstartable => texts.start,
+            .copy_failed, .no_room => texts.copy,
+            .delete_failed => texts.delete,
+            .file_missing,
+            .no_folder,
+            .disc_files,
+            .folder_unreadable,
+            .not_engine,
+            .engine_too_old,
+            .engine_unstartable,
+            .not_kept,
+            .game_settings_unread,
+            .game_settings_not_kept,
+            .already_listed,
+            .copy_left,
+            .delete_refused,
+            .delete_unkept,
+            .not_opened,
+            .no_dialog,
+            .no_thread,
+            .version_not_removed,
+            .version_elsewhere,
+            .version_holds,
+            // The game can be played, and the screen of the install says so.
+            .translation_refused,
+            .no_room_to_add,
+            .no_folder_to_add,
+            .one_mod_at_a_time,
+            .mod_refused,
+            .mod_not_fetched,
+            .mod_not_added,
+            .mod_not_removed,
+            .mod_has_folders,
+            .mod_left,
+            .archive_refused,
+            .import_failed,
+            => return null,
+        }, .{ .game = game.name, .engine = game.engine.name });
+    }
+
     fn refusal(arena: Allocator, game: *const Game, why: Refusal) Allocator.Error![]const u8 {
         const texts = strings.refusals;
         return switch (why) {
@@ -271,7 +322,7 @@ test "a problem says what happened, why, and what to do" {
     );
     const none: Problem = .{ .release_too_old = try .parse("1.0.2") };
     try std.testing.expectEqualStrings(
-        "No release of Stand-in Engine recent enough is out yet: the latest is 1.0.2, and this launcher needs 1.1.0-rc.3 or later.",
+        "No release of Stand-in Engine recent enough is out yet: the latest is 1.0.2, and this launcher needs 1.1.0-rc.3 or later. Choose the archive of a later one if you have it, or open the launcher again once it is out.",
         try none.words(arena, &stand_in.game),
     );
     const offline: Problem = .{ .download_failed = error.NoNetwork };

@@ -5,7 +5,8 @@
 const Launcher = @import("../core/launcher.zig").Launcher;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
-const Page = @import("../ui/page.zig").Page;
+const pages = @import("../ui/page.zig");
+const Page = pages.Page;
 const widgets = @import("../ui/widgets.zig");
 
 pub const Answer = enum {
@@ -21,6 +22,7 @@ pub fn draw(launcher: *const Launcher) ?Answer {
     const found = launcher.beside.?;
     const engine = launcher.game.engine;
     const usable = found.answer == .version;
+    pages.shown = "##beside";
     const page: Page = .begin(.initMany(&.{ .title, .text, .content, .buttons }));
     defer page.end();
     {

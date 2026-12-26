@@ -358,6 +358,18 @@ pub const Discs = struct {
         };
     }
 
+    /// Whether every medium that is needed was given, or will be asked for, and nothing was found wrong so
+    /// far. Some may still have to be read, by an engine that isn't there yet.
+    pub fn arePromising(discs: *const Discs) bool {
+        for (discs.fields, 0..) |field, index| {
+            if (!discs.needs(index)) continue;
+            if (field == null and !discs.isAskedLater(index)) return false;
+            const found = discs.status(index);
+            if (discs.isWrong(index) or (found == .found and found.found == .installed)) return false;
+        }
+        return true;
+    }
+
     /// Whether the field `index` holds a medium of a release the launcher doesn't know.
     pub fn isUnknown(discs: *const Discs, index: usize) bool {
         const status_ = discs.status(index);

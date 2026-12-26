@@ -31,7 +31,8 @@ the network through the `std.Io` it is given.
   a struct that keeps its state between frames, with a `draw` that takes a `View`: what the program
   gives a screen, and where a screen asks for what it can't do itself, such as opening another one.
 - **A way to add an installation** is a field of `Add` (`src/screens/add.zig`), with its words and what
-  it asks for. Every screen that offers the ways has its button then.
+  it asks for. Every screen that offers the ways has its button then. The first screen asks for them as
+  answers to its question, and doesn't compile until one of its answers leads there (`src/screens/first.zig`).
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
 - **A setting of a game** is a line in the list its description gives, with the section and the key the
   game's file has it under. The settings screen draws it as it is. For StarLancer the list is in
@@ -46,7 +47,7 @@ the network through the `std.Io` it is given.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
 - **Something that can go wrong** is a field in `Problem` (`src/core/problem.zig`), with its text in
-  `strings.problems`.
+  `strings.problems`. `Problem.title` says whether it stops the player ("What goes wrong").
 - **Words** go in the group of their screen in `src/core/strings.zig`. A value in a text has a named
   place, such as `{version}`, which `strings.fill` puts in.
 
@@ -122,6 +123,55 @@ answers anything else, or a version older than the oldest the launcher drives.
 
 Nothing is changed in the folder the player picks. When it doesn't hold the game and a folder
 directly in it does, the launcher takes that one.
+
+## The first start
+
+Until there is an installation, the home screen asks one question, where the game is
+(`src/screens/first.zig`). The answers are disc images, discs in a drive, and a game that is already
+installed. The first two open the install screen, which then speaks of what the player has, and the third
+opens the system's dialog. Each leads to Play without coming back to the question.
+
+The engine is prepared meanwhile. `src/screens/engine_line.zig` tells it in one line, here, on the install
+screen and on the home screen: how far the download is, or that the engine is missing, with links to use a
+file the player has, to download it, and to cancel.
+
+The player doesn't have to wait for it. `Launcher.installStart` says whether an install can start `now`,
+`later`, once what is on its way is there, or `never`, when something is missing that only the player can
+give. `Launcher.install` then waits (`install_waits`), and `Launcher.update` starts it as soon as it can.
+It also waits for the discs to be read. It stops waiting when a disc turns out wrong, when the player
+cancels or leaves the screen, or when another installation is shown. A download that failed doesn't stop
+the wait: the player can still give the engine.
+
+At later starts the home screen shows the installation and Play. The versions, the folder, the launcher's
+settings and About are links in one line (`first.drawFooter`).
+
+## What goes wrong
+
+`Launcher.report` makes a `Notice` of a `Problem`. A problem that stops the player has a title
+(`Problem.title`), and `src/screens/problem.zig` then takes the place of the current screen. It says what
+happened and why, gives a button for each thing the player can do, and has the log and the page to report
+it where there is one. Escape, or its last button, goes back to the screen that was there.
+
+| Stops the player | What they can do |
+|---|---|
+| The engine can't be downloaded, and there is none to use | Try again, or choose a file. When no release is recent enough: choose a file, or see the releases |
+| The version the installation stays on is gone, and it isn't on the computer | Choose a file, or follow updates again |
+| The install failed, or nothing could be added to the game | Try again |
+| The game ended with an error | Play again |
+| The game's program can't be started | Choose the engine, or download it |
+| A copy or a deletion failed | Go back |
+
+The others have no title, and the current screen shows their text: a folder that isn't the game's, for
+one, since the player is where another is picked.
+
+The engine's download has no log.
+
+## The keyboard
+
+Each page is an ImGui window of its own (`shown` in `src/ui/page.zig`), so that the keyboard starts at the
+top of a screen that was just opened, or on its main button. Before the player goes from control to
+control, Enter presses the button that has `ButtonOptions.enter`: Play, and the first button of a problem.
+A button that takes something away never has it.
 
 ## The installation shown
 
@@ -444,7 +494,7 @@ What the engine writes to its standard error goes to a file, since the reason a 
 always in the engine's log. When the game ends with anything but success, the launcher shows the
 engine's reason and sets one file aside in `logs/`: how the game ended, the last 64 KiB of its
 standard error, and its log, of which it takes the last 8 MiB. It keeps the last 10 of these files.
-A log older than the run is left out. The home screen then has a button that opens the file, and one
+A log older than the run is left out. The screen that says so has a button that opens the file, and one
 that opens the page to report a problem, both from the engine's description. Nothing outside the
 launcher opens without a click.
 
@@ -869,7 +919,8 @@ of the launcher until it does.
 
 ## Installing the game
 
-`Launcher.install` installs the game shown from what `Discs.request` gives, in `Launcher.destination`:
+`Launcher.install` installs the game shown from what `Discs.request` gives, in `Launcher.destination`.
+It may wait first ("The first start").
 
 1. `src/core/destination.zig` looks at the folder again, and makes it if it isn't there. It refuses a
    folder that holds the game, that is in the launcher's own data, that can't be written to, or whose disk
@@ -1134,6 +1185,9 @@ A screen starts a `Page` (`src/ui/page.zig`) with the slots it uses, and puts it
 | `progress` | How far a long operation is |
 | `buttons` | What the player can do |
 
+Buttons that don't fit on a line go on under it. The page keeps how many lines they took, and gives the
+slot that much height at the next frame, at the cost of what is above it (`layout.raiseButtons`).
+
 The screen never places a control in the window. `src/ui/layout.zig` gives each slot its rectangle in
 the neutral look, in the design's pixels, and another look can give its own (below). The design is for
 a window of 960 by 600. `gui.px` scales the design's pixels to the display.
@@ -1223,6 +1277,10 @@ What takes time runs in a `Job` (`src/core/job.zig`), on a thread of its own:
 - the work sends events, which the interface reads at each frame with `next`;
 - work that needs an answer waits in `ask` until the interface calls `answer`;
 - `cancel` returns at once, and makes the call the work is waiting in return `error.Canceled`.
+
+A look at a folder or a file the player picked is short, and shows no way to stop it. One that takes more
+than a second (`Launcher.isCheckLong`), as on a disk that sleeps or a network that is gone, can be
+cancelled (`Launcher.cancelCheck`). A folder that was made for an install is then removed again.
 
 The window waits for the system's events when nothing happens. `window.wake`, given to a job, makes
 it draw a frame when the job has something to say.

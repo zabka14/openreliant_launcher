@@ -105,6 +105,9 @@ test {
     _ = @import("screens/chosen_options.zig");
     _ = @import("screens/confirm.zig");
     _ = @import("screens/home.zig");
+    _ = @import("screens/first.zig");
+    _ = @import("screens/engine_line.zig");
+    _ = @import("screens/problem.zig");
     _ = @import("screens/install.zig");
     _ = @import("screens/library.zig");
     _ = @import("screens/preferences.zig");

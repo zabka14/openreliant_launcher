@@ -7,19 +7,27 @@ const driveWords = @import("../core/discs.zig").driveWords;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const strings = @import("../core/strings.zig");
 const gui = @import("../ui/gui.zig");
+const Slots = @import("../ui/layout.zig").Slots;
 const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
+const engine_line = @import("engine_line.zig");
 const home = @import("home.zig");
 const pin = @import("pin.zig");
 const view_file = @import("view.zig");
 const View = view_file.View;
 
 pub const Install = struct {
-    pub fn draw(_: *Install, view: *View) void {
+    /// What the player said they have.
+    source: view_file.Source = .any,
+
+    pub fn draw(screen: *Install, view: *View) void {
         const launcher = view.launcher;
         // The folder was made ready, and the installer started.
         if (launcher.installRuns()) view.go = .installing;
-        const page: Page = .begin(.initMany(&.{ .title, .text, .content, .buttons }));
+        var slots: Slots = .initMany(&.{ .title, .text, .content, .buttons });
+        const engine_waits = engine_line.isNeeded(launcher);
+        if (engine_waits) slots.insert(.progress);
+        const page: Page = .begin(slots);
         defer page.end();
         {
             page.open(.title);
@@ -29,7 +37,7 @@ pub const Install = struct {
         {
             page.open(.text);
             defer page.close();
-            if (launcher.notice) |notice| widgets.problem(notice.text) else widgets.text(situation(launcher));
+            if (launcher.notice) |notice| widgets.problem(notice.text) else widgets.text(screen.situation(launcher));
         }
         {
             page.open(.content);
@@ -39,22 +47,40 @@ pub const Install = struct {
             drawDestination(view);
             if (launcher.discs.options.list.len > 0 or pin.row(launcher, .next_install, "") != null) drawOptions(view);
         }
+        if (engine_waits) {
+            page.open(.progress);
+            defer page.close();
+            engine_line.draw(view);
+        }
         {
             page.open(.buttons);
             defer page.close();
-            const ready = launcher.canInstall() catch @panic("out of memory");
-            if (widgets.button(strings.install.start, .{ .kind = .main, .enabled = ready })) view.install = true;
+            if (launcher.install_waits) {
+                if (widgets.button(strings.common.cancel, .{ .kind = .main })) view.stop_waiting = true;
+            } else {
+                const start = launcher.installStart() catch @panic("out of memory");
+                if (widgets.button(strings.install.start, .{ .kind = .main, .enabled = start != .never })) view.install = true;
+            }
             if (widgets.button(strings.common.back, .{})) view.go = .home;
         }
     }
 
-    fn situation(launcher: *const Launcher) []const u8 {
+    fn situation(screen: *const Install, launcher: *const Launcher) []const u8 {
         const texts = strings.install;
+        if (launcher.install_waits) {
+            const engine = launcher.game.engine;
+            return if (engine_line.isNeeded(launcher)) gui.fill(texts.waits, .{ .engine = engine.name }) else texts.starts_soon;
+        }
+        // The engine's line tells a long check already.
+        const busy = if (launcher.isCheckLong()) null else home.busy(launcher);
         if (launcher.resuming != null) return texts.resuming;
-        if (home.busy(launcher)) |words| return words;
-        if (launcher.getting != null) return texts.getting;
-        const resumes = if (launcher.destination) |place| place.found == .unfinished else false;
-        return if (resumes) texts.discs_needed else texts.about;
+        if (busy) |words| return words;
+        if (launcher.destination) |place| if (place.found == .unfinished) return texts.discs_needed;
+        return switch (screen.source) {
+            .any => texts.about,
+            .images => texts.about_images,
+            .drive => texts.about_drive,
+        };
     }
 
     fn drawField(view: *View, index: usize) void {
