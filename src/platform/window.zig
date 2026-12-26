@@ -52,7 +52,7 @@ pub const Window = struct {
     close_asked: bool = false,
     /// Whether the player came back to the window since `takeReturn`.
     returned: bool = false,
-    /// Whether it was minimized by `stepAside`.
+    /// Whether it was minimised by `stepAside`.
     aside: bool = false,
     /// Whether it was taken away by `goAway`.
     away: bool = false,
@@ -193,7 +193,7 @@ pub const Window = struct {
     }
 
     /// Reads the system's events, waiting for one when nothing has happened for a few frames. False
-    /// while the window is minimized or away, when there is nothing to draw.
+    /// while the window is minimised or away, when there is nothing to draw.
     pub fn readEvents(window: *Window) bool {
         var event: c.SDL_Event = undefined;
         if (window.busy_frames == 0 or window.isMinimized() or window.away) {
@@ -247,7 +247,7 @@ pub const Window = struct {
         return window.dropping.take();
     }
 
-    /// Minimizes the window, until `comeBack`.
+    /// Minimises the window, until `comeBack`.
     pub fn stepAside(window: *Window) void {
         window.aside = c.SDL_MinimizeWindow(window.handle);
         if (!window.aside) logError("SDL_MinimizeWindow");
@@ -265,7 +265,7 @@ pub const Window = struct {
         if (window.aside or window.away or window.isMinimized()) window.show();
     }
 
-    /// Brings the window to the front, minimized, away or not. Some systems only make it ask for attention.
+    /// Brings the window to the front, minimised, away or not. Some systems only make it ask for attention.
     pub fn show(window: *Window) void {
         window.aside = false;
         if (window.away and !c.SDL_ShowWindow(window.handle)) logError("SDL_ShowWindow");

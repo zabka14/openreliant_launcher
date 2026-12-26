@@ -21,6 +21,7 @@ const Said = @import("mods.zig").Said;
 const View = @import("view.zig").View;
 
 const name_width = 220;
+const field_pad = 12;
 
 pub const Repositories = struct {
     /// What the player types, with a NUL after it.
@@ -118,13 +119,13 @@ pub const Repositories = struct {
             if (repository_list.find(shown.listed, typed.name) != null) screen.* = .{};
         }
         widgets.heading(words.add_title);
-        c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = gui.px(12), .y = (gui.px(widgets.button_height) - c.ImGui_GetFontSize()) / 2 });
+        c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = gui.px(field_pad), .y = (gui.px(widgets.button_height) - c.ImGui_GetFontSize()) / 2 });
         c.ImGui_BeginDisabled(!shown.enabled);
         const add_width = c.ImGui_CalcTextSize(words.add).x + 2 * c.ImGui_GetStyle().*.FramePadding.x;
         c.ImGui_SetNextItemWidth(gui.px(name_width));
         var entered = c.ImGui_InputTextWithHint("##name", words.name, &screen.name, screen.name.len, c.ImGuiInputTextFlags_EnterReturnsTrue);
         c.ImGui_SameLine();
-        c.ImGui_SetNextItemWidth(@max(gui.px(80), c.ImGui_GetContentRegionAvail().x - add_width - c.ImGui_GetStyle().*.ItemSpacing.x));
+        c.ImGui_SetNextItemWidth(@max(gui.px(widgets.least_field), c.ImGui_GetContentRegionAvail().x - add_width - c.ImGui_GetStyle().*.ItemSpacing.x));
         if (c.ImGui_InputTextWithHint("##address", words.address, &screen.address, screen.address.len, c.ImGuiInputTextFlags_EnterReturnsTrue)) entered = true;
         c.ImGui_SameLine();
         c.ImGui_EndDisabled();

@@ -613,11 +613,7 @@ const Fixture = struct {
         var found: std.ArrayList([]const u8) = .empty;
         var entries = folder.iterate();
         while (try entries.next(testing.io)) |entry| try found.append(arena, try arena.dupe(u8, entry.name));
-        std.mem.sort([]const u8, found.items, {}, struct {
-            fn isBefore(_: void, a: []const u8, b: []const u8) bool {
-                return std.mem.lessThan(u8, a, b);
-            }
-        }.isBefore);
+        std.mem.sort([]const u8, found.items, {}, paths.isBefore);
         try testing.expectEqualStrings(try std.mem.join(arena, " ", expected orelse return error.TestExpectedNoFolder), try std.mem.join(arena, " ", found.items));
     }
 };

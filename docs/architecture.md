@@ -486,7 +486,7 @@ isn't started again. It never does so when a game runs already, even once that o
 starts no other game and changes neither the folder nor the engine. Whatever writes the game's files
 or changes an engine asks it first.
 
-The window minimizes once the game has started, and comes back when it ends. With the preference
+The window is minimised once the game has started, and comes back when it ends. With the preference
 `WhilePlaying` it can also stay, or close. The launcher learns of both moments from `Launcher.takeTurn`.
 
 "Close" takes the window away, and the launcher goes on without it until the game ends. When the game ends

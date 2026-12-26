@@ -13,6 +13,7 @@ const Page = @import("../ui/page.zig").Page;
 const widgets = @import("../ui/widgets.zig");
 const busy = @import("busy.zig");
 const home = @import("home.zig");
+const Pick = @import("view.zig").Pick;
 const View = @import("view.zig").View;
 
 const texts = strings.complete;
@@ -103,10 +104,7 @@ pub const Complete = struct {
         })) |button| view.pick = .{
             .what = .{ .added_disc = index },
             .kind = if (button == 0) .file else .folder,
-            .filters = if (button == 0) gui.frameArena().dupe(@import("view.zig").Pick.Filter, &.{
-                .{ .name = strings.install.images, .pattern = launcher.game.images },
-                .{ .name = strings.files.all, .pattern = "*" },
-            }) catch @panic("out of memory") else &.{},
+            .filters = if (button == 0) Pick.imageFilters(launcher.game.images) else &.{},
             .start = if (path) |given| std.fs.path.dirname(given) else null,
         };
         if (view.drop) |drop| if (area.holds(drop.x, drop.y)) {

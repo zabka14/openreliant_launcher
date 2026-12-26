@@ -89,7 +89,7 @@ pub const App = struct {
         if (app.window.close_asked and unfinished) {
             app.window.close_asked = false;
             app.closing = true;
-            // It may be minimized, and the question unseen.
+            // It may be minimised, and the question unseen.
             app.window.show();
         }
         // The changes to the mods are asked about once nothing would stop halfway.

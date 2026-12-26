@@ -125,51 +125,67 @@ pub const Home = struct {
             if (action == .change_settings and launcher.game.settings == null) continue;
             if (action == .delete and !launcher.installation().?.isDeletable()) continue;
             if (action == .change_mods and launcher.game.mods == null) continue;
-            const words = switch (action) {
-                .play => strings.common.play,
-                .change_settings => strings.actions.change_settings,
-                .resume_install => strings.actions.resume_install,
-                .delete => strings.library.delete,
-                .change_mods => strings.actions.change_mods,
-                .locate => strings.actions.locate,
-                .copy => strings.actions.copy,
-                .download_engine => if (launcher.pinnedVersion()) |version|
-                    gui.fill(strings.actions.get_version, .{ .version = gui.print("{f}", .{version}) })
-                else
-                    gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name }),
-                .follow_updates => strings.actions.follow_updates,
-                .choose_engine => gui.fill(strings.actions.choose_engine, .{ .engine = launcher.game.engine.name }),
-                .remove => strings.actions.remove,
-                .open_folder, .complete => unreachable,
-            };
-            const enabled = switch (action) {
-                .play => launcher.canPlay(),
-                .download_engine => launcher.canDownload(),
-                .change_settings, .change_mods => true,
-                .resume_install, .delete, .locate, .copy, .follow_updates, .choose_engine, .remove => launcher.canPick(),
-                .open_folder, .complete => unreachable,
-            };
-            // An update stands next to Play.
-            defer if (action == .play) drawUpdate(view);
-            const main = index == 0;
-            if (!widgets.button(words, .{ .kind = if (main) .main else .other, .enabled = enabled, .enter = action == .play })) continue;
-            const folder = if (launcher.installation()) |installed| installed.folder else null;
+            const button: ActionButton = .{ .is_main = index == 0, .can_pick = launcher.canPick() };
             switch (action) {
-                .play => view.play = true,
-                .change_settings => view.go = .settings,
-                .resume_install => view.resume_install = .{ .id = launcher.installation().?.id, .starts = true },
-                .delete => home.confirming = true,
-                .change_mods => view.go = .mods,
-                .locate => view.pick = .{ .what = .moved_folder, .kind = .folder, .start = if (folder) |path| std.fs.path.dirname(path) else null },
-                .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
-                .download_engine => view.download = true,
-                .follow_updates => view.manage_engine = true,
-                .choose_engine => view.pick = engine_line.pick(launcher),
-                .remove => view.remove = true,
+                .play => {
+                    if (button.pressed(strings.common.play, .{ .enabled = launcher.canPlay(), .enter = true })) view.play = true;
+                    // An update stands next to Play.
+                    drawUpdate(view);
+                },
+                .change_settings => if (button.pressed(strings.actions.change_settings, .{})) {
+                    view.go = .settings;
+                },
+                .change_mods => if (button.pressed(strings.actions.change_mods, .{})) {
+                    view.go = .mods;
+                },
+                .resume_install => if (button.picked(strings.actions.resume_install)) {
+                    view.resume_install = .{ .id = launcher.installation().?.id, .starts = true };
+                },
+                .delete => if (button.picked(strings.library.delete)) {
+                    home.confirming = true;
+                },
+                .locate => if (button.picked(strings.actions.locate)) {
+                    view.pick = .{ .what = .moved_folder, .kind = .folder, .start = std.fs.path.dirname(launcher.installation().?.folder) };
+                },
+                .copy => if (button.picked(strings.actions.copy)) {
+                    view.pick = .{ .what = .copy_folder, .kind = .folder };
+                },
+                .download_engine => {
+                    const words = if (launcher.pinnedVersion()) |version|
+                        gui.fill(strings.actions.get_version, .{ .version = gui.print("{f}", .{version}) })
+                    else
+                        gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name });
+                    if (button.pressed(words, .{ .enabled = launcher.canDownload() })) view.download = true;
+                },
+                .follow_updates => if (button.picked(strings.actions.follow_updates)) {
+                    view.manage_engine = true;
+                },
+                .choose_engine => if (button.picked(gui.fill(strings.actions.choose_engine, .{ .engine = launcher.game.engine.name }))) {
+                    view.pick = engine_line.pick(launcher);
+                },
+                .remove => if (button.picked(strings.actions.remove)) {
+                    view.remove = true;
+                },
                 .open_folder, .complete => unreachable,
             }
         }
     }
+
+    const ActionButton = struct {
+        is_main: bool,
+        can_pick: bool,
+
+        fn pressed(button: ActionButton, words: []const u8, options: widgets.ButtonOptions) bool {
+            var own = options;
+            own.kind = if (button.is_main) .main else .other;
+            return widgets.button(words, own);
+        }
+
+        /// For what changes the installation, which waits for what runs.
+        fn picked(button: ActionButton, words: []const u8) bool {
+            return button.pressed(words, .{ .enabled = button.can_pick });
+        }
+    };
 
     /// The button of a newer engine.
     fn drawUpdate(view: *View) void {

@@ -1,13 +1,14 @@
 # OpenReliant Launcher
 
 A launcher for [OpenReliant](https://github.com/OpenReliant/openreliant), the open-source
-reimplementation of StarLancer's engine. It will get OpenReliant, install the game from your own
-discs, and start it.
+reimplementation of StarLancer's engine. It gets OpenReliant, installs the game from your own
+discs, and starts it.
 
-**Status:** the launcher downloads OpenReliant, or takes a copy that is already on the machine
-(1.1.0-rc.3 or later), starts a game that is already installed, and sets its volumes. OpenReliant 1.1
-isn't out yet, and until then the download finds no release recent enough. The launcher doesn't install
-the game yet: the [issues](../../issues) hold the plan.
+It also sets the game's options, adds and updates its mods, and keeps OpenReliant up to date.
+
+**Status:** not released yet. It works with OpenReliant 1.1.0-rc.3 or later, and OpenReliant 1.1 isn't
+out: until then its download finds no release that is recent enough, and you give the launcher a copy of
+OpenReliant yourself. The [issues](../../issues) hold what is left.
 
 The launcher ships nothing of the game: you need your own copy of StarLancer.
 

@@ -36,6 +36,11 @@ pub const Event = union(enum) {
 
 const pad = 10;
 const box = 24;
+const arrow_gap = 4;
+/// Beside the words: from the box, and to the arrows.
+const text_gap = 12;
+const end_gap = 8;
+const mark_width = 3;
 const dragged = "##mod";
 /// How near an end of the list a dragged row makes it scroll, and by how much each frame.
 const edge = 28;
@@ -53,7 +58,7 @@ pub fn draw(row: Row) ?Event {
     const width = c.ImGui_GetContentRegionAvail().x;
     const height = line + small_line + 2 * gui.px(pad);
 
-    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_ItemSpacing, .{ .x = gui.px(4), .y = 0 });
+    c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_ItemSpacing, .{ .x = gui.px(arrow_gap), .y = 0 });
     defer c.ImGui_PopStyleVar();
     // The controls come first, so that they take the mouse before the row that is under them.
     const drawing = c.ImGui_GetWindowDrawList();
@@ -69,7 +74,7 @@ pub fn draw(row: Row) ?Event {
     c.ImGui_EndDisabled();
     c.ImGui_PopStyleVar();
 
-    const arrows_x = start.x + width - gui.px(pad) - 2 * box_size - gui.px(4);
+    const arrows_x = start.x + width - gui.px(pad) - 2 * box_size - gui.px(arrow_gap);
     if (row.can_change) {
         c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = (box_size - c.ImGui_GetFontSize()) / 2, .y = (box_size - c.ImGui_GetFontSize()) / 2 });
         defer c.ImGui_PopStyleVar();
@@ -78,7 +83,7 @@ pub fn draw(row: Row) ?Event {
             .{ "##sink", c.ImGuiDir_Down, row.can_sink, .sink },
         }, 0..) |arrow, index| {
             const at: f32 = @floatFromInt(index);
-            c.ImGui_SetCursorPos(.{ .x = arrows_x + at * (box_size + gui.px(4)), .y = box_y });
+            c.ImGui_SetCursorPos(.{ .x = arrows_x + at * (box_size + gui.px(arrow_gap)), .y = box_y });
             c.ImGui_BeginDisabled(!arrow[2]);
             if (c.ImGui_ArrowButton(arrow[0], arrow[1])) event = arrow[3];
             c.ImGui_EndDisabled();
@@ -91,7 +96,7 @@ pub fn draw(row: Row) ?Event {
     const end = c.ImGui_GetCursorPos();
     const from = c.ImGui_GetItemRectMin();
     const to = c.ImGui_GetItemRectMax();
-    if (row.selected) c.ImDrawList_AddRectFilled(drawing, from, .{ .x = from.x + gui.px(3), .y = to.y }, theme.accent);
+    if (row.selected) c.ImDrawList_AddRectFilled(drawing, from, .{ .x = from.x + gui.px(mark_width), .y = to.y }, theme.accent);
     if (row.can_change) {
         if (c.ImGui_BeginDragDropSource(0)) {
             _ = c.ImGui_SetDragDropPayload(dragged, row.id.ptr, row.id.len, 0);
@@ -107,8 +112,8 @@ pub fn draw(row: Row) ?Event {
 
     c.ImDrawList_ChannelsMerge(drawing);
 
-    const text_x = gui.px(pad) + box_size + gui.px(12);
-    c.ImGui_PushClipRect(.{ .x = from.x + text_x, .y = from.y }, .{ .x = from.x + arrows_x - start.x - gui.px(8), .y = to.y }, true);
+    const text_x = gui.px(pad) + box_size + gui.px(text_gap);
+    c.ImGui_PushClipRect(.{ .x = from.x + text_x, .y = from.y }, .{ .x = from.x + arrows_x - start.x - gui.px(end_gap), .y = to.y }, true);
     c.ImGui_SetCursorPos(.{ .x = start.x + text_x, .y = start.y + gui.px(pad) });
     widgets.label(if (row.on) (if (row.selected) theme.text_strong else theme.text) else theme.text_muted, row.name);
     c.ImGui_SetCursorPos(.{ .x = start.x + text_x, .y = start.y + gui.px(pad) + line });

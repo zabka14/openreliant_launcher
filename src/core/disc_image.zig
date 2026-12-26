@@ -57,6 +57,15 @@ pub const Source = union(enum) {
 };
 
 /// The sectors of an image.
+/// Where a raw sector says which form it has, and where its data starts in each.
+const form_at = 15;
+const form1_data = 16;
+/// In the second form 8 more bytes come before the data. One of them has a bit for the sectors that
+/// have sound or video in its place.
+const form2_data = 24;
+const form2_flags_at = 18;
+const no_data = 0x20;
+
 const Sectors = struct {
     source: Source,
     start: u64 = 0,
@@ -87,11 +96,9 @@ const Sectors = struct {
             for (0..taken) |index| {
                 const sector = batch[index * raw_size ..][0..raw_size];
                 if (!std.mem.eql(u8, sector[0..sync.len], &sync)) return error.Damaged;
-                const data: usize = switch (sector[15]) {
-                    1 => 16,
-                    // With 8 more bytes before the data, one of which tells the sectors that have
-                    // sound or video in its place.
-                    2 => if (sector[18] & 0x20 != 0) return error.Damaged else 24,
+                const data: usize = switch (sector[form_at]) {
+                    1 => form1_data,
+                    2 => if (sector[form2_flags_at] & no_data != 0) return error.Damaged else form2_data,
                     else => return error.Damaged,
                 };
                 @memcpy(out[(done + index) * block_size ..][0..block_size], sector[data..][0..block_size]);
@@ -128,7 +135,8 @@ fn neroTrack(source: Source, length: u64) !?Sectors {
         const wide = std.mem.eql(u8, name, "DAOX");
         if (!wide and !std.mem.eql(u8, name, "DAOI")) continue;
         // The disc's own part, then one for each track.
-        var tracks = body[@min(22, body.len)..];
+        const disc_part = 22;
+        var tracks = body[@min(disc_part, body.len)..];
         const track_size: usize = if (wide) 42 else 30;
         while (tracks.len >= track_size) : (tracks = tracks[track_size..]) {
             const music = 7;
@@ -152,10 +160,12 @@ pub fn readFile(arena: Allocator, source: Source, name: []const u8, most: usize)
     const root = for (first_descriptor..first_descriptor + most_descriptors) |place| {
         sectors.read(place, &block) catch |err| return if (err == error.Damaged) error.NotAnImage else err;
         if (!std.mem.eql(u8, block[1..6], "CD001")) return error.NotAnImage;
+        const with_names = 1;
+        const last = 255;
         switch (block[0]) {
             // The names in capitals that every disc has.
-            1 => break block[156..190],
-            255 => return error.NotAnImage,
+            with_names => break block[156..190],
+            last => return error.NotAnImage,
             else => {},
         }
     } else return error.NotAnImage;

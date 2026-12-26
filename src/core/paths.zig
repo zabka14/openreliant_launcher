@@ -4,6 +4,11 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 
+/// The order of names by their bytes, for a sort.
+pub fn isBefore(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
+
 /// Whether two full paths are written for the same place: whatever their separators, and on Windows
 /// in any case. It doesn't read the disk, so a link and what it points at are two places.
 pub fn same(gpa: Allocator, a: []const u8, b: []const u8) Allocator.Error!bool {

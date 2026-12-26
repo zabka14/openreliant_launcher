@@ -15,6 +15,8 @@ const LaunchOption = @import("../core/launch_options.zig").Option;
 const RepositoryEdit = @import("../core/repository_list.zig").Edit;
 const sheets = @import("../core/sheet.zig");
 const catalogue_row = @import("../ui/catalogue_row.zig");
+const gui = @import("../ui/gui.zig");
+const strings = @import("../core/strings.zig");
 const pin = @import("pin.zig");
 const Screen = @import("screens.zig").Screen;
 
@@ -242,4 +244,12 @@ pub const Pick = struct {
         /// Extensions without their dots, split by semicolons, or `*` for every file.
         pattern: []const u8,
     };
+
+    /// The filters of a dialog for a medium, whose images have the endings `images`.
+    pub fn imageFilters(images: []const u8) []const Filter {
+        return gui.frameArena().dupe(Filter, &.{
+            .{ .name = strings.install.images, .pattern = images },
+            .{ .name = strings.files.all, .pattern = "*" },
+        }) catch @panic("out of memory");
+    }
 };

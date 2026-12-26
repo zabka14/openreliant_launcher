@@ -15,6 +15,7 @@ const Io = std.Io;
 const deleteOwn = @import("delete.zig").deleteOwn;
 const disk = @import("disk.zig");
 const mods = @import("mods.zig");
+const paths = @import("paths.zig");
 const Description = mods.Description;
 const Digest = mods.Digest;
 const stand_in = @import("stand_in.zig");
@@ -326,8 +327,8 @@ const Fixture = struct {
     }
 
     /// Writes files, each with its path as its text.
-    fn write(fixture: *Fixture, paths: []const []const u8) !void {
-        for (paths) |path| {
+    fn write(fixture: *Fixture, files: []const []const u8) !void {
+        for (files) |path| {
             if (std.fs.path.dirnamePosix(path)) |folder| try fixture.tmp.dir.createDirPath(testing.io, folder);
             try fixture.tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = path });
         }
@@ -375,11 +376,7 @@ const Fixture = struct {
             try found.append(arena, if (std.mem.eql(u8, text, path)) path else try std.mem.concat(arena, u8, &.{ path, "=", std.mem.trimEnd(u8, text, "\n") }));
         }
         const wanted = try arena.dupe([]const u8, expected);
-        for ([_][][]const u8{ wanted, found.items }) |list| std.mem.sort([]const u8, list, {}, struct {
-            fn isBefore(_: void, a: []const u8, b: []const u8) bool {
-                return std.mem.lessThan(u8, a, b);
-            }
-        }.isBefore);
+        for ([_][][]const u8{ wanted, found.items }) |list| std.mem.sort([]const u8, list, {}, paths.isBefore);
         try testing.expectEqualStrings(try std.mem.join(arena, "\n", wanted), try std.mem.join(arena, "\n", found.items));
     }
 };

@@ -49,16 +49,12 @@ fn removeOldest(arena: Allocator, io: Io, folder: Io.Dir, kind: []const u8) !voi
         if (entry.kind == .file and isKept(entry.name, kind)) try names.append(arena, try arena.dupe(u8, entry.name));
     }
     if (names.items.len < most) return;
-    std.mem.sort([]const u8, names.items, {}, isBefore);
+    std.mem.sort([]const u8, names.items, {}, paths.isBefore);
     for (names.items[0 .. names.items.len - most + 1]) |name| folder.deleteFile(io, name) catch |err| switch (err) {
         error.Canceled => |canceled| return canceled,
         // It may be open in another program, and goes the next time.
         else => {},
     };
-}
-
-fn isBefore(_: void, a: []const u8, b: []const u8) bool {
-    return std.mem.lessThan(u8, a, b);
 }
 
 /// Whether `name` is one that `Moment.fileName` makes. Other files of the folder are left alone.
@@ -74,6 +70,8 @@ fn isKept(name: []const u8, kind: []const u8) bool {
 }
 
 /// A time of the system's clock, in UTC.
+const paths = @import("paths.zig");
+
 pub const Moment = struct {
     year: u16,
     month: u8,

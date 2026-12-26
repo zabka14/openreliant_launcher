@@ -22,6 +22,10 @@ pub const Row = struct {
     selected: bool,
 };
 
+/// Beside the words: from the picture, and to the state.
+const text_gap = 12;
+const end_gap = 8;
+const mark_width = 2;
 const pad = 8;
 const picture_width = 64;
 const picture_height = 48;
@@ -45,17 +49,17 @@ pub fn draw(row: Row) struct { pressed: bool, seen: bool } {
     const drawing = c.ImGui_GetWindowDrawList();
     // The row starts a little out of sight.
     const left = c.ImGui_GetWindowPos().x;
-    if (row.selected) c.ImDrawList_AddRectFilled(drawing, .{ .x = left, .y = from.y }, .{ .x = left + gui.px(2), .y = to.y }, theme.accent);
+    if (row.selected) c.ImDrawList_AddRectFilled(drawing, .{ .x = left, .y = from.y }, .{ .x = left + gui.px(mark_width), .y = to.y }, theme.accent);
     drawPicture(row.picture, .{ .x = start.x + gui.px(pad), .y = start.y + gui.px(pad) }, gui.px(picture_width), gui.px(picture_height));
 
     fonts.push(.regular, fonts.size.small);
     const small_line = c.ImGui_GetTextLineHeight();
     const state_width = c.ImGui_CalcTextSizeEx(row.state.ptr, row.state.ptr + row.state.len, false, -1).x;
     fonts.pop();
-    const text_x = gui.px(pad + picture_width + 12);
+    const text_x = gui.px(pad + picture_width + text_gap);
     const top = start.y + (gui.px(height) - c.ImGui_GetTextLineHeight() - small_line) / 2;
     const state_x = width - gui.px(pad) - state_width;
-    c.ImGui_PushClipRect(.{ .x = left + text_x, .y = from.y }, .{ .x = left + state_x - gui.px(8), .y = to.y }, true);
+    c.ImGui_PushClipRect(.{ .x = left + text_x, .y = from.y }, .{ .x = left + state_x - gui.px(end_gap), .y = to.y }, true);
     c.ImGui_SetCursorPos(.{ .x = start.x + text_x, .y = top });
     widgets.label(if (row.selected) theme.text_strong else theme.text, row.name);
     c.ImGui_SetCursorPos(.{ .x = start.x + text_x, .y = top + c.ImGui_GetTextLineHeight() });

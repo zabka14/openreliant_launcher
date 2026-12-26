@@ -21,6 +21,7 @@ const mods = @import("mods.zig");
 const Mod = mods.Mod;
 const parseVersion = manifests.parseVersion;
 const profile = @import("profile.zig");
+const replaceFile = @import("settings.zig").replaceFile;
 const stand_in = @import("stand_in.zig");
 const StandInNetwork = @import("stand_in_network.zig").Network;
 const Version = @import("engines.zig").Version;
@@ -274,7 +275,10 @@ fn plain(arena: Allocator, text: ?[]const u8, most: usize, kind: enum { line, li
     while (characters.nextCodepointSlice()) |character| switch (std.unicode.utf8Decode(character) catch unreachable) {
         '\n' => kept.appendAssumeCapacity(if (kind == .lines) '\n' else ' '),
         '\t' => kept.appendAssumeCapacity(' '),
-        0...'\t' - 1, '\n' + 1...0x1f, 0x7f...0x9f, 0x200e...0x200f, 0x2028...0x202e, 0x2066...0x2069 => {},
+        // The controls of ASCII, then those of Latin-1.
+        0...'\t' - 1, '\n' + 1...0x1f, 0x7f...0x9f => {},
+        // The marks that turn the text around them, and the ends of lines and of paragraphs.
+        0x200e...0x200f, 0x2028...0x202e, 0x2066...0x2069 => {},
         else => kept.appendSliceAssumeCapacity(character),
     };
     const words = std.mem.trim(u8, kept.items, " \n");
@@ -403,19 +407,12 @@ pub const thumbnails = struct {
             .within = small_time,
         });
         const picture = try png.read(job.arena(), bytes, max_pixels);
-        if (file) |path| keep(job.io, path, bytes) catch |err| switch (err) {
+        if (file) |path| replaceFile(job.io, .cwd(), path, bytes) catch |err| switch (err) {
             error.Canceled => |canceled| return canceled,
             // It is fetched again the next time.
             else => std.log.warn("can't keep the picture of a mod: {t}", .{err}),
         };
         return picture;
-    }
-
-    fn keep(io: Io, path: []const u8, bytes: []const u8) !void {
-        var atomic = try Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
-        defer atomic.deinit(io);
-        try atomic.file.writeStreamingAll(io, bytes);
-        try atomic.replace(io);
     }
 
     /// The name that the picture of `entry` is kept under. Another version of the mod can have another

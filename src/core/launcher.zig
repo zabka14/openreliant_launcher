@@ -164,7 +164,8 @@ pub const Launcher = struct {
     checking: ?Checking = null,
     copying: ?Copying = null,
     deleting: ?Deleting = null,
-    /// What copies that were stopped with the launcher left, while it is deleted.
+    /// What copies and additions to a game left when they were stopped with the launcher, while it is
+    /// deleted.
     cleaning: std.ArrayList(Cleaning) = .empty,
     /// Files and folders that the launcher must never delete, whatever its settings say: the program
     /// gives those of the user and its own. The launcher adds the ones it knows (`keptPlaces`).
@@ -514,8 +515,8 @@ pub const Launcher = struct {
         }
     }
 
-    /// What the launcher does by itself when it opens: it deletes what copies left, and starts the game
-    /// if the player wants that. If the player lets it go on the network, it looks for a newer version
+    /// What the launcher does by itself when it opens: it deletes what copies and additions
+    /// to a game left, and starts the game if the player wants that. If the player lets it go on the network, it looks for a newer version
     /// of itself, gets the engine when it has none, and looks for a newer one otherwise.
     pub fn begin(launcher: *Launcher) Allocator.Error!void {
         launcher.begun = true;
@@ -1144,10 +1145,7 @@ pub const Launcher = struct {
         // Nothing of the folder may be open.
         if (launcher.mods()) |list| list.rest();
         const order: mod_change.Order = .{ .description = installed.game.mods.?, .game = try job.arena().dupe(u8, installed.folder) };
-        job.start(work, .{order} ++ args) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        if (!try launcher.started(job, work, .{order} ++ args)) return;
         launcher.changing_mods = .{ .job = job, .id = try job.arena().dupe(u8, installed.id), .what = what };
     }
 
@@ -1656,7 +1654,7 @@ pub const Launcher = struct {
         const prereleases = launcher.preferences().prereleases;
         const job: *downloads.Download = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
-        job.start(downloads.run, .{downloads.Order{
+        if (!try launcher.started(job, downloads.run, .{downloads.Order{
             .network = launcher.network.?,
             .engine = launcher.game.engine,
             .store = try .in(folder, job.arena()),
@@ -1665,10 +1663,7 @@ pub const Launcher = struct {
             // The library's memory holds it, which lives longer than the job.
             .version = if (wanted == .version) wanted.version else null,
             .kept = try updates.Question.keptIn(job.arena(), folder, launcher.game.engine.id, prereleases),
-        }}) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        }})) return;
         launcher.getting = .{ .job = job, .prereleases = prereleases, .version = if (wanted == .version) wanted.version else null, .id = if (launcher.installation()) |shown| shown.id else null };
     }
 
@@ -1691,10 +1686,7 @@ pub const Launcher = struct {
         if (launcher.engine()) |shown| for (programs) |*program| {
             if (std.mem.eql(u8, program.id, shown.id)) std.mem.swap(engines.Installed, &programs[0], program);
         };
-        job.start(survey, .{ launcher.game, folders, programs }) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        if (!try launcher.started(job, survey, .{ launcher.game, folders, programs })) return;
         launcher.surveying = job;
     }
 
@@ -1812,10 +1804,7 @@ pub const Launcher = struct {
             // The game may be at the root of a disc, which has no name.
             .name = if (name.len > 0) name else installed.game.id,
         };
-        job.start(copy.run, .{command}) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        if (!try launcher.started(job, copy.run, .{command})) return;
         launcher.copying = .{ .job = job, .id = installed.id, .purpose = purpose, .parent = command.parent };
     }
 
@@ -1835,13 +1824,10 @@ pub const Launcher = struct {
         errdefer job.destroy();
         // Nothing of the folder may be open.
         for (launcher.mod_lists.items) |list| if (std.mem.eql(u8, list.id, installed.id)) list.rest();
-        job.start(deletion.run, .{deletion.Order{
+        if (!try launcher.started(job, deletion.run, .{deletion.Order{
             .what = .{ .installation = installed },
             .kept = try launcher.keptPlaces(job.arena(), installed.id),
-        }}) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        }})) return;
         launcher.deleting = .{ .job = job, .id = installed.id, .folder = installed.folder, .incomplete = installed.incomplete };
     }
 
@@ -1904,7 +1890,7 @@ pub const Launcher = struct {
         try launcher.keep();
     }
 
-    /// Takes in what came of deleting what a copy left.
+    /// Takes in what came of deleting what a copy or an addition left.
     fn tookCleaning(launcher: *Launcher, cleaning: Cleaning, event: deletion.Event) Allocator.Error!void {
         switch (event) {
             .ready => cleaning.job.answer(true),
@@ -2360,10 +2346,7 @@ pub const Launcher = struct {
         const path = try job.arena().dupe(u8, given);
         // What a folder to install in is looked at with, or else the game alone.
         const about = if (@typeInfo(@TypeOf(work)).@"fn".param_types[1].? == destinations.Question) try launcher.questionFor(job.arena()) else launcher.game;
-        job.start(work, .{ about, path } ++ more) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        if (!try launcher.started(job, work, .{ about, path } ++ more)) return;
         launcher.checking = .{ .job = job, .path = path, .purpose = purpose, .since = .now(launcher.io, .awake) };
     }
 
@@ -2468,10 +2451,7 @@ pub const Launcher = struct {
         const program = try arena.dupe(u8, launcher.engine().?.program);
         const folder = try arena.dupe(u8, launcher.installation().?.folder);
         const argv = try std.mem.concat(arena, []const u8, &.{ &.{program}, try what.arguments(arena, folder) });
-        job.start(listings.run, .{argv}) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        if (!try launcher.started(job, listings.run, .{argv})) return;
         launcher.listing = .{ .job = job, .what = what };
     }
 
@@ -2519,10 +2499,7 @@ pub const Launcher = struct {
                 .engine = try std.fmt.allocPrint(arena, "{s} {f}", .{ chosen.engine.name, chosen.version }),
             };
         }
-        job.start(launch.run, .{command}) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        if (!try launcher.started(job, launch.run, .{command})) return;
         launcher.playing = job;
     }
 
@@ -2746,11 +2723,7 @@ pub const Launcher = struct {
             .progress => |progress| copying.progress = progress,
             .making => |folder| {
                 // The work waits for the answer, so its memory is free to use.
-                copying.noted = leftovers.note(launcher.settings, copying.job.arena(), folder) catch |err| noted: {
-                    if (err == error.OutOfMemory) return error.OutOfMemory;
-                    break :noted null;
-                };
-                try launcher.keep();
+                copying.noted = try launcher.noteMaking(copying.job.arena(), folder);
                 copying.job.answer({});
             },
             .done => |made| try launcher.tookCopy(copying.*, made.folder, made.origin),
@@ -2944,10 +2917,7 @@ pub const Launcher = struct {
     fn runInstall(launcher: *Launcher, job: *installs.Install, command: installs.Command, id: []const u8) Allocator.Error!void {
         const kept = try job.arena().dupe(u8, id);
         launcher.forgetInstall();
-        job.start(installs.run, .{command}) catch |err| {
-            try launcher.report(.{ .no_thread = err });
-            return job.destroy();
-        };
+        if (!try launcher.started(job, installs.run, .{command})) return;
         if (command.completes) try launcher.note(strings.launcher_log.completing, .{ .folder = command.order.folder }) else try launcher.note(strings.launcher_log.installing, .{ .folder = command.order.folder });
         launcher.installing = .{ .job = job, .flow = .{ .gpa = launcher.gpa }, .id = kept, .folder = command.order.folder, .completes = command.completes, .engine = command.engine };
     }
@@ -3036,11 +3006,7 @@ pub const Launcher = struct {
             switch (event) {
                 .making => |folder| {
                     // The work waits for the answer, so its memory is free to use.
-                    installing.noted = leftovers.note(launcher.settings, installing.job.arena(), folder) catch |err| noted: {
-                        if (err == error.OutOfMemory) return error.OutOfMemory;
-                        break :noted null;
-                    };
-                    try launcher.keep();
+                    installing.noted = try launcher.noteMaking(installing.job.arena(), folder);
                     installing.job.answer(.noted);
                 },
                 .held => |folder| {
@@ -3209,6 +3175,28 @@ pub const Launcher = struct {
         var memory: std.heap.ArenaAllocator = .init(launcher.gpa);
         defer memory.deinit();
         log.add(try strings.fill(memory.allocator(), text, values));
+    }
+
+    /// Starts `job` with `work`. Without a thread for it, the player is told, the job is gone, and it
+    /// returns false.
+    fn started(launcher: *Launcher, job: anytype, comptime work: anytype, args: anytype) Allocator.Error!bool {
+        job.start(work, args) catch |err| {
+            try launcher.report(.{ .no_thread = err });
+            job.destroy();
+            return false;
+        };
+        return true;
+    }
+
+    /// Names the folder that a job is about to make in the settings, so that a launcher that is stopped
+    /// deletes it at the next start. Returns its id there, or null when it can't be named.
+    fn noteMaking(launcher: *Launcher, arena: Allocator, folder: []const u8) Allocator.Error!?[]const u8 {
+        const id = leftovers.note(launcher.settings, arena, folder) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            return null;
+        };
+        try launcher.keep();
+        return id;
     }
 
     /// The same, of the engine in `version`, or in the latest there is.

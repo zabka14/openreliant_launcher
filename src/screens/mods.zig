@@ -195,7 +195,7 @@ pub const Mods = struct {
             if (widgets.smallButton(@field(words.filters, @tagName(filter)))) screen.filter = filter;
             c.ImGui_SameLine();
         }
-        c.ImGui_SetNextItemWidth(@max(gui.px(80), c.ImGui_GetContentRegionAvail().x));
+        c.ImGui_SetNextItemWidth(@max(gui.px(widgets.least_field), c.ImGui_GetContentRegionAvail().x));
         _ = c.ImGui_InputTextWithHint("##search", words.search, &screen.search, screen.search.len, c.ImGuiInputTextFlags_EscapeClearsAll);
     }
 

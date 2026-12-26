@@ -327,6 +327,9 @@ pub fn answer(words: []const u8, what: []const u8, enabled: bool) bool {
     return pressed;
 }
 
+/// The least width of a field that takes what is left of its line.
+pub const least_field = 80;
+
 const tab_height = 36;
 
 /// The names of the parts of a screen, side by side, with `current` marked. The one the player

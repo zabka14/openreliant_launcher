@@ -1,4 +1,4 @@
-//! The folders of copies that aren't whole yet, which the settings name from before each is made
+//! The folders of copies, and of what is added to a game, that aren't whole yet, which the settings name from before each is made
 //! until it is gone. One that is still named as the launcher starts was left by a launcher that was
 //! stopped, or couldn't be removed.
 

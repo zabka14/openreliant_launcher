@@ -15,6 +15,30 @@ pub const Error = error{
 const most_entries = 4096;
 const most_visited = 64 * 1024;
 
+/// Where the start of a program says where its own header is, and the size of that start.
+const header_at = 60;
+const start_size = 64;
+/// The header, up to the optional one, whose size depends on the kind of program.
+const header_size = 24;
+/// The directories in the optional header, by the program's kind: after what a 32-bit and a 64-bit one
+/// have before. Their count is right before them.
+const Kind = enum(u16) {
+    bits32 = 0x10b,
+    bits64 = 0x20b,
+    _,
+
+    fn directories(kind: Kind) ?usize {
+        return switch (kind) {
+            .bits32 => 96,
+            .bits64 => 112,
+            _ => null,
+        };
+    }
+};
+/// Each directory is a place and a size. That of the resources is the third.
+const directory_size = 8;
+const resources_directory = 2;
+
 pub const Resources = struct {
     file: []const u8,
     /// The place in the file of the lists of the resources. Places in them count from here.
@@ -23,23 +47,20 @@ pub const Resources = struct {
 
     /// The resources of the program `file`, or null when it has none.
     pub fn open(file: []const u8) Error!?Resources {
-        if (file.len < 64 or !std.mem.eql(u8, file[0..2], "MZ")) return error.NotAProgram;
-        const start = std.mem.readInt(u32, file[60..64], .little);
-        const head = slice(file, start, 24) orelse return error.NotAProgram;
+        if (file.len < start_size or !std.mem.eql(u8, file[0..2], "MZ")) return error.NotAProgram;
+        const start = std.mem.readInt(u32, file[header_at..start_size], .little);
+        const head = slice(file, start, header_size) orelse return error.NotAProgram;
         if (!std.mem.eql(u8, head[0..4], "PE\x00\x00")) return error.NotAProgram;
         const section_count = std.mem.readInt(u16, head[6..8], .little);
         const optional_size = std.mem.readInt(u16, head[20..22], .little);
-        const optional = slice(file, @as(u64, start) + 24, optional_size) orelse return error.Damaged;
-        const sections = slice(file, @as(u64, start) + 24 + optional_size, @as(u64, section_count) * section_size) orelse return error.Damaged;
+        const optional = slice(file, @as(u64, start) + header_size, optional_size) orelse return error.Damaged;
+        const sections = slice(file, @as(u64, start) + header_size + optional_size, @as(u64, section_count) * section_size) orelse return error.Damaged;
         if (optional.len < 2) return error.Damaged;
-        const directories: usize = switch (std.mem.readInt(u16, optional[0..2], .little)) {
-            0x10b => 96,
-            0x20b => 112,
-            else => return error.NotAProgram,
-        };
-        // The third directory, of two numbers of 4 bytes each.
-        const directory = slice(optional, directories + 2 * 8, 8) orelse return null;
-        if (std.mem.readInt(u32, optional[directories - 4 ..][0..4], .little) < 3) return null;
+        const kind: Kind = @fromBackingInt(@intCast(std.mem.readInt(u16, optional[0..2], .little)));
+        const directories = kind.directories() orelse return error.NotAProgram;
+        const directory = slice(optional, directories + resources_directory * directory_size, directory_size) orelse return null;
+        const count = std.mem.readInt(u32, optional[directories - 4 ..][0..4], .little);
+        if (count <= resources_directory) return null;
         const place = std.mem.readInt(u32, directory[0..4], .little);
         if (place == 0) return null;
         var resources: Resources = .{ .file = file, .base = 0, .sections = sections };

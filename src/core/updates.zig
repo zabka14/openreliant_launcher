@@ -13,6 +13,7 @@ const DataFolder = @import("data_folder.zig").DataFolder;
 const fetch = @import("fetch.zig");
 const jobs = @import("job.zig");
 const releases = @import("releases.zig");
+const replaceFile = @import("settings.zig").replaceFile;
 const Release = releases.Release;
 const stand_in = @import("stand_in.zig");
 const StandInNetwork = @import("stand_in_network.zig").Network;
@@ -47,7 +48,7 @@ pub fn ask(arena: Allocator, io: Io, question: Question) !?Release {
         else => |other| other,
     };
     const release = try releases.newest(arena, answer, question.prereleases);
-    if (question.kept) |path| keep(io, path, answer) catch |err| switch (err) {
+    if (question.kept) |path| replaceFile(io, .cwd(), path, answer) catch |err| switch (err) {
         error.Canceled => |canceled| return canceled,
         // It is only missed when GitHub can't be reached.
         else => std.log.warn("can't keep the answer about releases: {t}", .{err}),
@@ -68,13 +69,6 @@ pub fn askFor(arena: Allocator, network: fetch.Network, engine: *const Engine, v
     };
     const release = try releases.newest(arena, answer, true) orelse return null;
     return if (release.version.order(version) == .eq) release else error.BadAnswer;
-}
-
-fn keep(io: Io, path: []const u8, answer: []const u8) !void {
-    var atomic = try Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
-    defer atomic.deinit(io);
-    try atomic.file.writeStreamingAll(io, answer);
-    try atomic.replace(io);
 }
 
 /// The newest release in the answer that `ask` kept last. Null when there is none that can be read.

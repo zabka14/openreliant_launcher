@@ -102,7 +102,7 @@ pub const Install = struct {
         if (pressed) |button| view.pick = .{
             .what = .{ .disc = index },
             .kind = if (button == 0) .file else .folder,
-            .filters = if (button == 0) filters(launcher.discs.game.images) else &.{},
+            .filters = if (button == 0) view_file.Pick.imageFilters(launcher.discs.game.images) else &.{},
             .start = folderFor(view, index),
         };
         if (discs.isUnknown(index)) {
@@ -202,13 +202,6 @@ pub const Install = struct {
             }
             widgets.endLine();
         };
-    }
-
-    fn filters(images: []const u8) []const view_file.Pick.Filter {
-        return gui.frameArena().dupe(view_file.Pick.Filter, &.{
-            .{ .name = strings.install.images, .pattern = images },
-            .{ .name = strings.files.all, .pattern = "*" },
-        }) catch @panic("out of memory");
     }
 
     /// The images of a game are often side by side: the dialog opens where the last one was.
