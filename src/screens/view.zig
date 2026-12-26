@@ -2,10 +2,12 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const Version = @import("../core/engines.zig").Version;
 const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const sheets = @import("../core/sheet.zig");
+const pin = @import("pin.zig");
 const Screen = @import("screens.zig").Screen;
 
 pub const View = struct {
@@ -29,8 +31,13 @@ pub const View = struct {
     look_for_updates: bool = false,
     /// Set to play with the engine that has this id.
     use_engine: ?[]const u8 = null,
-    /// Set to have the launcher look after the engine of the installation shown.
+    /// Set to have the launcher look after the engine of the installation shown, which then follows
+    /// updates.
     manage_engine: bool = false,
+    /// Set to have the installation shown stay on this version of the engine.
+    stay_on: ?Version = null,
+    /// Set to choose the version that the next install uses and stays on, or none.
+    install_with: ?pin.Choice = null,
     /// Set to play with the version before the one in use.
     go_back: bool = false,
     /// Set to remove an engine.

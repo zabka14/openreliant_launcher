@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const Condition = @import("condition.zig").Condition;
+const Version = @import("engines.zig").Version;
 const Game = @import("game.zig").Game;
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
@@ -25,6 +26,9 @@ pub const Installation = struct {
     /// The id of the external engine that was chosen for it (`engines.Installed.id`), which may be
     /// gone. Null when it follows the version in use: `Launcher.engineOf` says which engine plays it.
     engine: ?[]const u8,
+    /// The managed version that the player had it stay on, which may be gone. Null when it follows the
+    /// version in use, or has an external engine.
+    pinned: ?Version = null,
     /// Whether an install into the folder started and didn't end well. The settings keep it from
     /// before the install starts until it has succeeded, so that a launcher that stops in between
     /// leaves it.
@@ -65,6 +69,7 @@ pub const Library = struct {
         const name = "Name";
         const made = "Made";
         const engine = "Engine";
+        const version = "Version";
         const incomplete = "Incomplete";
     };
     /// In the launcher's own section: the installation shown, and the one played last.
@@ -113,6 +118,7 @@ pub const Library = struct {
             .name = try arena.dupe(u8, file.get(section, key.name) orelse game.name),
             .made = std.ascii.eqlIgnoreCase(file.get(section, key.made) orelse no, yes),
             .engine = if (file.get(section, key.engine)) |engine| try arena.dupe(u8, engine) else null,
+            .pinned = if (file.get(section, key.version)) |version| Version.parse(try arena.dupe(u8, version)) catch null else null,
             .incomplete = std.ascii.eqlIgnoreCase(file.get(section, key.incomplete) orelse no, yes),
         };
     }
@@ -163,6 +169,8 @@ pub const Library = struct {
         folder: []const u8,
         made: bool,
         engine: ?[]const u8,
+        /// The version it stays on, in place of an engine of its own.
+        pinned: ?Version = null,
         incomplete: bool = false,
     };
 
@@ -191,6 +199,7 @@ pub const Library = struct {
             .engine = if (new.engine) |engine| try arena.dupe(u8, engine) else null,
             .incomplete = new.incomplete,
         });
+        if (new.pinned) |version| try library.pin(id, version);
         try library.show(library.items.items.len - 1);
     }
 
@@ -287,13 +296,27 @@ pub const Library = struct {
         installation.condition = try condition.dupe(library.memory.allocator());
     }
 
-    /// Gives the installation `id` the engine whose id is `engine`, or none of its own.
+    /// Gives the installation `id` the engine whose id is `engine`, or none of its own. It doesn't stay
+    /// on a version any more.
     pub fn setEngine(library: *Library, id: []const u8, engine: ?[]const u8) !void {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         const arena = library.memory.allocator();
         const section = try Settings.sectionOf(arena, section_kind, installation.id);
         if (engine) |given| try library.settings.file.set(section, key.engine, given) else try library.settings.file.remove(section, key.engine);
         installation.engine = if (engine) |given| try arena.dupe(u8, given) else null;
+        try library.settings.file.remove(section, key.version);
+        installation.pinned = null;
+    }
+
+    /// Has the installation `id` stay on the managed version `version`, in place of an engine of its own.
+    /// The version is kept and not the engine's id, so that it is known once that engine is gone.
+    pub fn pin(library: *Library, id: []const u8, version: Version) !void {
+        const installation = &library.items.items[library.indexOf(id) orelse return];
+        const arena = library.memory.allocator();
+        const text = try std.fmt.allocPrint(arena, "{f}", .{version});
+        try library.setEngine(id, null);
+        try library.settings.file.set(try Settings.sectionOf(arena, section_kind, installation.id), key.version, text);
+        installation.pinned = Version.parse(text) catch unreachable;
     }
 
     /// Takes the engine `id` from every installation that has it.
@@ -523,6 +546,34 @@ test "the engine is given to one installation alone" {
     try library.setEngine("stand-in-2", null);
     try testing.expectEqual(null, library.current().?.engine);
     try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Engine"));
+}
+
+test "an installation stays on a version, or has an engine of its own" {
+    var settings: Settings = try .load(testing.allocator, testing.io, null);
+    defer settings.deinit();
+    var library: Library = try .load(testing.allocator, &settings, &test_games);
+    defer library.deinit();
+    try library.add(.{ .game = &stand_in.game, .folder = "/games/one", .made = false, .engine = "engine-1" });
+    try library.pin("stand-in-1", try .parse("1.1.0-rc.9"));
+    try library.add(.{ .game = &stand_in.game, .folder = "/games/two", .made = false, .engine = null, .pinned = try .parse("1.2.0") });
+    // Written by hand.
+    try library.add(newInstallation("/games/three"));
+    try settings.file.set("Installation stand-in-3", "Version", "latest");
+    {
+        var again: Library = try .load(testing.allocator, &settings, &test_games);
+        defer again.deinit();
+        for ([_]Library{ library, again }) |list| {
+            try testing.expectEqual(null, list.items.items[0].engine);
+            try testing.expectFmt("1.1.0-rc.9", "{f}", .{list.items.items[0].pinned.?});
+            try testing.expectFmt("1.2.0", "{f}", .{list.items.items[1].pinned.?});
+            try testing.expectEqual(null, list.items.items[2].pinned);
+        }
+    }
+    try library.setEngine("stand-in-1", "engine-1");
+    try library.setEngine("stand-in-2", null);
+    for (library.items.items) |installation| try testing.expectEqual(null, installation.pinned);
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-1", "Version"));
+    try testing.expectEqual(null, settings.file.get("Installation stand-in-2", "Version"));
 }
 
 test "an engine that is gone is taken from every installation that has it" {

@@ -234,6 +234,11 @@ pub fn address(arena: Allocator, engine: *const Engine, prereleases: bool) Alloc
     return std.fmt.allocPrint(arena, "https://api.github.com/repos/{s}/releases{s}", .{ engine.repository, which });
 }
 
+/// Where GitHub gives the engine's release `version`, a pre-release or not.
+pub fn addressOf(arena: Allocator, engine: *const Engine, version: Version) Allocator.Error![]const u8 {
+    return std.fmt.allocPrint(arena, "https://api.github.com/repos/{s}/releases/tags/v{f}", .{ engine.repository, version });
+}
+
 /// The newest release in GitHub's answer, one release or a list of them. Pre-releases count only
 /// with `prereleases`. Null when there is none. What it returns is in `arena`, or in `answer`.
 pub fn newest(arena: Allocator, answer: []const u8, prereleases: bool) error{ OutOfMemory, BadAnswer }!?Release {

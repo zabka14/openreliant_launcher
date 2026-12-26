@@ -51,6 +51,8 @@ pub const Order = struct {
     prereleases: bool = false,
     /// The release to get, when it is known: GitHub is asked otherwise.
     release: ?releases.Release = null,
+    /// The version to get in place of the latest one, when `release` is null.
+    version: ?Version = null,
     /// The file that keeps GitHub's answer.
     kept: ?[]const u8 = null,
 };
@@ -73,6 +75,8 @@ fn get(job: *Download, order: Order) !Event {
     const engine = order.engine;
     const release = order.release orelse asked: {
         try job.send(.{ .step = .looking });
+        if (order.version) |version| break :asked try updates.askFor(arena, order.network, engine, version) orelse
+            return .{ .failed = .{ .release_gone = version } };
         const found = try updates.ask(arena, io, .{ .network = order.network, .engine = engine, .prereleases = order.prereleases, .kept = order.kept });
         try job.send(.{ .found = found });
         break :asked found orelse return .{ .failed = .no_release };
@@ -233,6 +237,18 @@ test "a pre-release is taken only when asked for" {
         const last = (try fixture.finish()).?;
         if (asked) try testing.expectFmt("1.1.0-rc.9", "{f}", .{last.added.version}) else try testing.expect(last.failed == .no_release);
     }
+}
+
+test "one version is fetched when it is asked for, whatever the latest is" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    _ = try fixture.network.publish(.{ .version = "1.1.0-rc.9", .prerelease = true });
+    _ = try fixture.network.publish(.{ .version = "1.2.0" });
+    try fixture.job.start(run, .{Order{ .network = fixture.network.network(), .engine = &stand_in.engine, .store = fixture.store, .version = try .parse("1.1.0-rc.9") }});
+    try testing.expectFmt("1.1.0-rc.9", "{f}", .{(try fixture.finish()).?.added.version});
+    // It says nothing of the latest one.
+    try testing.expect(!fixture.asked);
+    try testing.expectEqualStrings("https://api.github.com/repos/stand-in/engine/releases/tags/v1.1.0-rc.9", fixture.network.asked.items[0]);
 }
 
 test "an archive whose digest isn't the release's is deleted" {

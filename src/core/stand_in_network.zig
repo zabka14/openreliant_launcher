@@ -118,6 +118,7 @@ pub const Network = struct {
         }
         const listed = try std.fmt.allocPrint(memory, "{{\"tag_name\":\"v{s}\",\"prerelease\":{},\"body\":\"{s}\",\"assets\":[{s}]}}", .{ release.version, release.prerelease, release.notes, files.items });
         try self.put(try releases.address(memory, engine, true), .{ .bytes = try std.fmt.allocPrint(memory, "[{s}]", .{listed}) });
+        try self.put(try releases.addressOf(memory, engine, name.version), .{ .bytes = listed });
         // GitHub's latest release is never a pre-release.
         if (!release.prerelease) try self.put(try releases.address(memory, engine, false), .{ .bytes = listed });
         return .{ .archive = archive_url, .checksums = sums_url };

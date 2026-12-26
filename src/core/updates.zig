@@ -52,6 +52,21 @@ pub fn ask(arena: Allocator, io: Io, question: Question) !?Release {
     return release;
 }
 
+/// Asks GitHub for the release `version` of `engine`. Null when it isn't out, or not any more. What it
+/// returns is in `arena`.
+pub fn askFor(arena: Allocator, network: fetch.Network, engine: *const Engine, version: Version) !?Release {
+    const answer = network.read(arena, .{
+        .url = try releases.addressOf(arena, engine, version),
+        .accept = releases.media_type,
+        .limit = releases.longest_answer,
+    }) catch |err| return switch (err) {
+        error.NotFound => null,
+        else => |other| other,
+    };
+    const release = try releases.newest(arena, answer, true) orelse return null;
+    return if (release.version.order(version) == .eq) release else error.BadAnswer;
+}
+
 fn keep(io: Io, path: []const u8, answer: []const u8) !void {
     var atomic = try Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
     defer atomic.deinit(io);
@@ -143,6 +158,8 @@ pub const News = struct {
 pub const Offer = struct {
     release: Release,
     kind: Kind,
+    /// The version it is newer than.
+    current: Version,
 
     pub const Kind = enum {
         /// The launcher can install it.
@@ -158,10 +175,10 @@ pub const Offer = struct {
     pub fn of(news: *const News, installed: engines.Installed, left: ?Version) ?Offer {
         const release = news.release orelse return null;
         if (release.version.order(installed.version) != .gt) return null;
-        if (installed.kind == .external) return .{ .release = release, .kind = .external };
+        if (installed.kind == .external) return .{ .release = release, .kind = .external, .current = installed.version };
         if (!news.ready) return null;
         const went_back = if (left) |version| release.version.order(version) != .gt else false;
-        return .{ .release = release, .kind = if (went_back) .left else .update };
+        return .{ .release = release, .kind = if (went_back) .left else .update, .current = installed.version };
     }
 };
 
