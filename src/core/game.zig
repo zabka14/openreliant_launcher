@@ -14,7 +14,9 @@ const Io = std.Io;
 
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
+const Listing = @import("listing.zig").Description;
 const Mods = @import("mods.zig").Description;
+const launch_options = @import("launch_options.zig");
 const Option = @import("options.zig").Option;
 const SettingsFile = @import("game_settings.zig").Description;
 
@@ -45,8 +47,13 @@ pub const Game = struct {
     /// checked that the folder holds what was asked for. When the job is cancelled it stops whatever
     /// it started, and passes `error.Canceled` on.
     install: *const fn (run: *installs.Run, order: Order) InspectError!installs.Outcome,
-    /// What the engine is given to play the game installed in `folder`.
-    arguments: *const fn (arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8,
+    /// What the engine is given to play the game installed in `folder` with `chosen`, which are
+    /// options of the game's own that its `refuse` took.
+    arguments: *const fn (arena: Allocator, folder: []const u8, chosen: []const launch_options.Chosen) Allocator.Error![]const []const u8,
+    /// What the player can start the game with. Those that last as long come together.
+    launch_options: []const *const launch_options.Option = &.{},
+    /// What the engine can list for the player.
+    listings: []const Listing = &.{},
     /// The game's settings the player can change here, for a game that keeps them in a file the
     /// launcher can write.
     settings: ?SettingsFile = null,

@@ -61,6 +61,9 @@ test {
     _ = @import("core/updates.zig");
     _ = @import("core/library.zig");
     _ = @import("core/launch.zig");
+    _ = @import("core/listing.zig");
+    _ = @import("core/launch_options.zig");
+    _ = @import("core/words.zig");
     _ = @import("core/options.zig");
     _ = @import("screens/options.zig");
     _ = @import("core/problem.zig");
@@ -85,6 +88,7 @@ test {
     _ = @import("platform/window.zig");
     _ = @import("screens/add.zig");
     _ = @import("screens/beside.zig");
+    _ = @import("screens/chosen_options.zig");
     _ = @import("screens/confirm.zig");
     _ = @import("screens/home.zig");
     _ = @import("screens/install.zig");
@@ -92,6 +96,8 @@ test {
     _ = @import("screens/preferences.zig");
     _ = @import("screens/about.zig");
     _ = @import("screens/starting.zig");
+    _ = @import("screens/listing.zig");
+    _ = @import("screens/launch_options.zig");
     _ = @import("screens/mods.zig");
     _ = @import("screens/mod_questions.zig");
     _ = @import("screens/unapplied.zig");

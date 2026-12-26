@@ -309,6 +309,38 @@ pub const about = struct {
     pub const release_page = "Release page";
 };
 
+/// The options an installation is started with: their screen, `src/screens/launch_options.zig`, and how the
+/// home screen recalls them.
+pub const launch_options = struct {
+    pub const title = "Launch options";
+    pub const about = "For {name}. The ones under \"" ++ every_start ++ "\" are saved. The others are forgotten once the game has started, or when the launcher closes.";
+    pub const no_game = "Choose the folder {game} is installed in first.";
+    /// The headings: how long the options under them last.
+    pub const every_start = "Every start";
+    pub const next_start = "Next start only";
+    pub const refused = "{option} can't be used like this: {reason}";
+    /// About the mods that the options name.
+    pub const missing_mods = "Not in the {folder} folder, so {engine} would skip: {names}.";
+    /// On the home screen, before the options.
+    pub const every_start_with = "Every start with: {options}";
+    pub const next_start_with = "Next start only, with: {options}";
+    pub const between = ", ";
+    pub const set = "{option}: {value}";
+    pub const off = "{option}: off";
+    pub const more = "...";
+};
+
+/// The screen of what the engine lists, `src/screens/listing.zig`.
+pub const listing = struct {
+    pub const title = "Checks";
+    pub const running = "Asking {engine}...";
+    pub const failed = "{engine} can't answer: {reason}.";
+    pub const partial = "{engine} stopped before the end, so this may not be all.";
+    pub const nothing = "{engine} answered nothing.";
+    pub const copy = "Copy";
+    pub const again = "Check again";
+};
+
 /// The screen of the installations, `src/screens/library.zig`.
 pub const library = struct {
     pub const title = "Installations";
@@ -586,6 +618,7 @@ pub fn reason(err: anyerror) []const u8 {
         error.ReadOnlyFileSystem => "the disk is read-only",
         error.PathAlreadyExists => "something is there already",
         error.TookTooLong => "it takes too long",
+        error.StreamTooLong => "it writes too much",
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
         error.NotOurs => "something else has the name .launcher in the folder of the mods",

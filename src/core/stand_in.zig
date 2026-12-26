@@ -11,6 +11,7 @@ const Game = contract.Game;
 const drives = @import("drives.zig");
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
+const launch_options = @import("launch_options.zig");
 const Option = @import("options.zig").Option;
 const Setting = @import("game_settings.zig").Setting;
 const Mods = @import("mods.zig").Description;
@@ -240,6 +241,8 @@ pub const game: Game = .{
     .room = room,
     .install = install,
     .arguments = arguments,
+    .launch_options = &.{ &quick, &more, &level, &only },
+    .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = listThings }},
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
     .mods = &mods,
 };
@@ -305,6 +308,32 @@ pub const fast: Setting = .{
     .key = "Fast",
     .field = .{ .id = "fast", .group = "Look", .label = "Fast", .kind = .{ .toggle = false } },
 };
+
+pub const quick: launch_options.Option = .{
+    .lasts = .installation,
+    .field = .{ .id = "quick", .group = launch_options.Lasts.installation.heading(), .label = "Quick start", .kind = .{ .toggle = false } },
+};
+pub const more: launch_options.Option = .{
+    .lasts = .installation,
+    .field = .{ .id = "more", .group = launch_options.Lasts.installation.heading(), .label = "More", .kind = .{ .text = "" } },
+};
+/// Takes no text but a number.
+pub const level: launch_options.Option = .{
+    .lasts = .start,
+    .field = .{ .id = "level", .group = launch_options.Lasts.start.heading(), .label = "Level", .kind = .{ .text = "" } },
+    .refuse = refuseLevel,
+};
+
+/// Names mods.
+pub const only: launch_options.Option = .{
+    .lasts = .start,
+    .names_mods = true,
+    .field = .{ .id = "only", .group = launch_options.Lasts.start.heading(), .label = "Only", .kind = .{ .text = "" } },
+};
+
+fn refuseLevel(text: []const u8) ?[]const u8 {
+    return if (std.fmt.parseInt(u16, text, 10)) |_| null else |_| "It takes a number.";
+}
 
 pub const releases = [_]contract.Release{
     .{ .name = "First release" },
@@ -427,8 +456,16 @@ fn inspect(arena: Allocator, io: Io, path: []const u8, program: ?[]const u8) con
     return .{ .installed = try arena.dupe(u8, path) };
 }
 
-fn arguments(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
-    return arena.dupe([]const u8, &.{ "--play", folder });
+/// Each option chosen is given by its id, then its value.
+fn arguments(arena: Allocator, folder: []const u8, chosen: []const launch_options.Chosen) Allocator.Error![]const []const u8 {
+    var given: std.ArrayList([]const u8) = .empty;
+    try given.appendSlice(arena, &.{ "--play", folder });
+    for (chosen) |one| try given.appendSlice(arena, &.{ one.option.field.id, try launch_options.Option.write(arena, one.value) });
+    return given.items;
+}
+
+fn listThings(arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8 {
+    return arena.dupe([]const u8, &.{ "list", folder });
 }
 
 test game {
