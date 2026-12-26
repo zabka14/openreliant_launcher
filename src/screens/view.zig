@@ -22,6 +22,16 @@ pub const View = struct {
     set: ?sheets.Sheet.Wish = null,
     /// Set to download the engine.
     download: bool = false,
+    /// Set to install the newer engine that `Launcher.offer` gives, when `Launcher.canUpdate`.
+    update_engine: bool = false,
+    /// Set to have GitHub asked for a newer engine.
+    look_for_updates: bool = false,
+    /// Set to play with the engine that has this id.
+    use_engine: ?[]const u8 = null,
+    /// Set to play with the version before the one in use.
+    go_back: bool = false,
+    /// Set to remove an engine.
+    remove_engine: ?RemoveEngine = null,
     /// Set to stop the download.
     cancel_download: bool = false,
     /// Set to stop adding the archive that the player picked.
@@ -78,6 +88,12 @@ pub const Picture = struct {
     texture: u64,
     width: u32,
     height: u32,
+};
+
+pub const RemoveEngine = struct {
+    id: []const u8,
+    /// Whether the player confirmed it, which one in use needs.
+    confirmed: bool,
 };
 
 pub const Drop = struct { x: f32, y: f32 };

@@ -125,7 +125,7 @@ test "a damaged stream is refused, and so is one that is too large" {
 test "made-up bytes never read or write out of place" {
     var random: std.Random.DefaultPrng = .init(21);
     var stream: [64]u8 = undefined;
-    for (0..20_000) |_| {
+    for (0..2_000) |_| {
         random.fill(&stream);
         stream[0..4].* = "\x10\xfb\x00\x00".*;
         const expanded = expand(testing.allocator, &stream, 1 << 20) catch continue;

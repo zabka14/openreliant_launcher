@@ -232,6 +232,11 @@ pub const Window = struct {
         return window.returned;
     }
 
+    /// Takes the window away for good, while the program ends what it was doing.
+    pub fn hide(window: *Window) void {
+        if (!c.SDL_HideWindow(window.handle)) logError("SDL_HideWindow");
+    }
+
     /// What was dropped since the last call. It lives until the window reads its events again.
     pub fn takeDrop(window: *Window) ?Drop {
         return window.dropping.take();

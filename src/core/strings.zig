@@ -71,6 +71,42 @@ pub const home = struct {
     pub const report = "Report";
 };
 
+/// A newer version of the engine, next to Play (`src/core/updates.zig`).
+pub const update = struct {
+    pub const available = "{engine} {version} is available";
+    pub const left = "You went back to {engine} {current}. {version} is still available.";
+    pub const external = "{engine} {version} is available. The launcher doesn't update the copy you chose.";
+    pub const install = "Update to {version}";
+    pub const install_left = "Use {version} again";
+    pub const page = "Release page";
+};
+
+/// The screen of the engine's versions, `src/screens/versions.zig`.
+pub const versions = struct {
+    pub const open = "Versions";
+    pub const title = "{engine} versions";
+    pub const about = "The versions on this computer. Games are played with the one in use.";
+    pub const none = "No version is on this computer yet.";
+    pub const in_use = "In use";
+    pub const external = "Your own copy: {file}";
+    pub const too_old = "Too old for this launcher";
+    pub const unusable = "Can't be started: {reason}";
+    pub const stranger = "Isn't {engine} any more";
+    pub const use = "Use";
+    pub const remove = "Remove";
+    pub const forget = "Remove from list";
+    pub const go_back = "Go back to {version}";
+    pub const check = "Check for updates";
+    pub const checking = "Looking for a newer version...";
+    pub const check_failed = "Newer versions can't be looked for: {reason}.";
+    pub const latest = "No newer version is out.";
+    pub const removing = "Removing...";
+    pub const confirm = "{engine} {version} is in use. Without it, {game} is played with version {next}.";
+    pub const confirm_last = "{engine} {version} is in use. Without it, {game} can't be played until you get another version.";
+    pub const remove_anyway = "Remove anyway";
+    pub const keep = "Keep it";
+};
+
 /// The screen that installs from disc images, `src/screens/install.zig`, and what the launcher says of
 /// the files given there (`src/core/discs.zig`).
 pub const install = struct {
@@ -292,6 +328,8 @@ pub const problems = struct {
     pub const release_too_old = "No release of {engine} recent enough is out yet: the latest is {version}, and this launcher needs {minimum} or later.";
     pub const release_unready = "{engine} {version} is out, but its files for this computer aren't there yet. Try again later.";
     pub const digest_wrong = "{file} doesn't match its checksum, and was deleted. Download it again.";
+    pub const version_not_removed = "{engine} {version} can't be removed: {reason}. Try again.";
+    pub const version_elsewhere = "{file} isn't in the launcher's folder. It was taken off the list, and its files were left alone.";
     pub const import_failed = "{file} can't be added: {reason}.";
     pub const archive_not_engine = "{file} isn't an archive of {engine}.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
