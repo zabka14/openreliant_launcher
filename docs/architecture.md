@@ -59,6 +59,7 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | File | Holds |
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
+| `src/core/beside.zig` | The engine that comes with an installed game: finding its program |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
 | `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
 | `src/core/profile.zig` | The form of that file, with the game's own rules |
@@ -74,6 +75,7 @@ player can change, and how it keeps its mods. `src/games/` answers for each game
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
 | `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
 | `src/core/options.zig` | The options of an install, as data, and what the player set them to |
+| `src/core/drives.zig` | The game's discs that are in the machine's drives |
 | `src/core/destination.zig` | The folder to install a game in: what is there, whether it can be written to, the room on its disk |
 | `src/core/install.zig` | An install as a job: what a game's description tells of it, and its log |
 | `src/core/flow.zig` | The course of an install, made from those events alone |
@@ -221,6 +223,42 @@ have chosen an external engine for it, whose id is then in its entry. Otherwise 
 and the installation follows the version in use: one managed version for each engine, which
 `Engines.use` sets and `[Versions <engine>]` keeps. So an update, or going back, is for every
 installation that follows. A version that is only added to the list doesn't become the one in use.
+
+The home screen shows the engine of the installation, and under it a link to each engine that it can
+be switched to at once, from `Launcher.otherEngines`: the version in use, for an installation with an
+external engine, and the external engines that can be used. When the launcher keeps no version, the
+link of the first is `Launcher.manageEngine`, which downloads the latest.
+
+### An engine that comes with a game
+
+OpenReliant's installation guide has the player unpack the archive, and install the game in a folder
+inside it. When the player adds an installed game, `beside.find` looks for a file with the engine's
+exact name in the game's folder, and in the one above. The first that can be used counts, or else the
+first there is.
+
+A program that is found is run to ask for its version, on the same terms as one picked by hand. It is
+left alone, and nothing is said of it, when:
+
+- it is on a CD or a DVD, or on an image of one that the system shows as a disk;
+- the game's folder is itself inside the folder of an installed game, since what is there came with a
+  mod.
+
+The installation is added first, as any other. `Launcher.beside` then holds what was found, and the
+program shows a question (`src/screens/beside.zig`) in place of the current screen:
+
+| The player's choice | What it does |
+|---|---|
+| The launcher does it, which is recommended | `Launcher.manageEngine`: the installation follows the version in use, and the launcher downloads the latest when it has none. The program that is there isn't touched, and isn't on the list |
+| The one that is there | `Launcher.useBeside`: it becomes the installation's external engine, where it is |
+
+A program that is too old, isn't the engine or can't be started leaves the first choice alone, with
+the reason. A player who closes the launcher without an answer has an installation without a choice,
+and isn't asked again.
+
+Nothing is asked when the installation is played with that program already, when the launcher keeps
+that program itself, or when the program is of no use and an external engine plays the installation.
+A game that is on the list already, or is found again in another folder, is asked about only when its
+engine can't be used.
 
 ### Looking for a newer version
 
@@ -516,10 +554,54 @@ holds the image, and shows its path. When the image isn't there, the field says 
 
 `Discs.request` gives what an install needs: the path of each medium, and the release. It is null
 while a medium is missing or being read, or when the release isn't known and the player didn't accept
-that. A release on one disc needs no second, and a medium the player leaves out isn't in it.
+that. A release on one disc needs no second, and a medium the player leaves out isn't in it. With a disc
+in a drive, a medium that is missing is asked for during the install (`Request.asks`), unless the release
+or the player needs none.
 
 **Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
 that was cut short is recognised, since the tool reads only the disc's folders.
+
+## Discs in a drive
+
+`src/platform/drives.zig` lists the places where the system shows a disc, each with a number that tells
+one disc from the next in the same drive:
+
+| System | What counts | What tells the disc |
+|---|---|---|
+| Windows | Drives of the type CD-ROM with a disc in them. A disc image that Windows mounts is one too | Its serial number and label |
+| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A disc that isn't mounted isn't found | The date of its root and the names there |
+| macOS | The folders in `/Volumes` | The same |
+
+`Drives` (`src/core/drives.zig`) asks for that list every 2 seconds, in a job of its own, and gives each new
+disc to the game's `inspect`, as a folder. That is done once, or up to 3 times when it can't be read,
+and nothing on the disc stays open between two looks. It looks while the install screen, its options or
+the screen that completes an installation are shown and while an install waits for a disc, and at no other time. An install starts once the looking has
+stopped.
+
+On the install screen, a disc of the game goes in its field when that is empty, and leaves it with the
+drive. What the player chose stays, and the drives that no field holds are listed with a button to use them.
+
+With the first disc in a drive and no second one, the second field says that it is asked for later:
+
+1. The installer runs with disc 1 alone. OpenReliant's installer never asks for a disc without a
+   terminal.
+2. Once it has ended, nothing holds disc 1. The install asks for disc 2 through `Run.medium`, and the
+   launcher shows the screen that asks and makes its window call for attention.
+3. `Launcher.updateDrives` answers when a drive holds disc 2, and the installer runs again with it alone.
+   The player can also go on without it, which is a success with a warning.
+4. A translation goes to the last run, without a disc: OpenReliant leaves it out, without a word, when it
+   adds disc 2 to a game.
+
+The options of an install count here too. An unknown release that the player accepts is installed from its
+drive, and its disc 2 is asked for. A disc that the player leaves out isn't asked for, and one that is in
+another drive isn't listed. The root of a drive that is given as a folder counts as the disc in it.
+
+The installation keeps its mark until the end. When the player goes on without disc 2, or left it out,
+where an install had stopped, the archive that it left is deleted, since it may be cut short.
+
+**Unverified:** the drives were tried with images that Windows mounts, and on Linux with an image mounted
+by hand, not with real discs. macOS wasn't tried. A drive that is slow to answer can hold back the closing
+of the launcher until it does.
 
 ## Installing the game
 
@@ -554,6 +636,7 @@ it does, and returns how it ended.
 | `progress` | How far that part is, in bytes |
 | `line` | A line of the log, which also goes to the file |
 | `medium` | The install waits for a medium. `Launcher.answerInstall` gives it, or passes over it |
+| `passed` | A step that isn't done, since the player passed over its medium |
 | `warning` | Something the player should know, which stops nothing |
 | `making`, `left` | A folder is about to be made, for the settings to name it, or couldn't be removed |
 | `missing` | The media whose part the folder lacks at the end |
@@ -586,17 +669,16 @@ For a release the launcher doesn't know, the field shows the size it found, with
 list of issues of the engine (`Engine.issues`).
 
 OpenReliant reads the program of a translation and never runs it, and the launcher only passes its path
-on. OpenReliant adds the translation last, so the launcher looks at a translation's folder before the
-install starts: one that lacks a file is refused then. A program that OpenReliant can't read is refused
-only at the end, after the discs were copied. The launcher adds the translation with a run of the
-installer of its own, so the game is then installed all the same with its own text, and the player is
-told why the translation isn't there (`Warning.without_translation`). They can add one later.
+on. It is added last, so the launcher looks at a translation's folder before the install starts: one that
+lacks a file is refused then. A program that OpenReliant can't read is refused only at the end, after the
+discs were copied. The game is then installed all the same with its own text, and the player is told why
+the translation isn't there (`Warning.without_translation`). They can add one later.
 
 ### OpenReliant's installer
 
 `src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes.
-It adds `--force` for an unknown release. A translation is a second run, `openreliant install --translation
-<path> <folder>`.
+It adds `--force` for an unknown release. A translation always has a last run of its own,
+`openreliant install --translation <path> <folder>`.
 
 - It writes a line for each file, once the file is whole. The line that announces disc 2's archive comes
   only when that archive is copied, so the line `CD1.HOG` starts that step.
@@ -625,8 +707,11 @@ left out, a translation, or the game's own text. A game that allows it says how 
 screen, `src/screens/complete.zig`, opens from "Add the movies" on the home screen, and from "Discs
 and text" in the list of installations. A disc whose part is there can be given again, to repair it.
 
-It runs as an install does, with the same events, log and screen, but the installation can be played
-throughout, so **it never gets the mark `Incomplete`**, and whatever stops it leaves the game as it was:
+A disc in a drive goes in its field by itself only when the installation lacks its part, or when the original
+text is asked for.
+
+It runs as an install does, with the same events, log and screen, but the installation stays one that can be
+played, so **it never gets the mark `Incomplete`**, and whatever stops it leaves the game as it was:
 
 1. The launcher looks at the folder again: the game has to be there, the folder writable, and the disk
    needs the room of what is added and the margin of an install.

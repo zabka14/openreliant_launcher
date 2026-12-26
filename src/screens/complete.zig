@@ -96,7 +96,7 @@ pub const Complete = struct {
             .value = discs.words(gui.frameArena(), index) catch @panic("out of memory"),
             .wrong = discs.isWrong(index),
             .none = if (wanted) texts.needed else if (missing) texts.missing else texts.installed,
-            .detail = path,
+            .detail = if (discs.isInDrive(index)) gui.fill(strings.drives.drive, .{ .drive = path.? }) else path,
             .button = strings.common.file,
             .more = &.{strings.common.folder},
         })) |button| view.pick = .{

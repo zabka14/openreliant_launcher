@@ -7,9 +7,13 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const archives = @import("archive.zig");
+const besides = @import("beside.zig");
 const Discs = @import("discs.zig").Discs;
 const downloads = @import("download.zig");
 const Completion = @import("completion.zig").Completion;
+const drive_list = @import("drives.zig");
+const Drive = drive_list.Drive;
+const Drives = drive_list.Drives;
 const condition = @import("condition.zig");
 const disk = @import("disk.zig");
 const copy = @import("copy.zig");
@@ -32,6 +36,7 @@ const leftovers = @import("leftovers.zig");
 const ModList = @import("mod_list.zig").ModList;
 const library = @import("library.zig");
 const Pace = @import("pace.zig").Pace;
+const paths = @import("paths.zig");
 const Problem = @import("problem.zig").Problem;
 const Settings = @import("settings.zig").Settings;
 const Sheet = @import("sheet.zig").Sheet;
@@ -71,6 +76,8 @@ const Looked = struct {
     condition: ?condition.Condition,
     /// The media whose part it lacks.
     missing: contract.MediaSet = .empty,
+    /// The engine that comes with that game.
+    beside: ?besides.Beside,
 };
 
 /// Whether something can be added to the game in a folder now.
@@ -152,9 +159,23 @@ pub const Launcher = struct {
     discs: Discs,
     /// What the player gave to add to the installation shown.
     completion: Completion,
+    /// The discs in the machine's drives. The program gives it the system's.
+    drives: Drives,
+    /// Whether the player prepares an install, so that the launcher looks in the drives. The window sets
+    /// it.
+    preparing: bool = false,
+    /// The same, while the player chooses what to add to the installation shown.
+    adding: bool = false,
     /// Where the game goes. Null until the launcher has a folder to propose, or the player chose one.
     destination: ?Destination = null,
     destination_memory: std.heap.ArenaAllocator,
+    /// The engine that came with the installation just added, until the player says whether to use it:
+    /// `useBeside` or `manageEngine`. The installation is played as any other meanwhile.
+    beside: ?besides.Beside = null,
+    beside_memory: std.heap.ArenaAllocator,
+    /// Whether the player asked for an engine that the launcher looks after, which is still to be
+    /// downloaded.
+    managed_due: bool = false,
     /// The install that runs, or the last one that did.
     installing: ?Installing = null,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
@@ -199,6 +220,11 @@ pub const Launcher = struct {
         purpose: Purpose,
         /// Whether it is an archive of the engine, on its way to the store.
         unpacking: bool = false,
+
+        /// Whether an install or a completion starts after it, which may read the drives.
+        fn startsInstaller(checking: *const Checking) bool {
+            return checking.purpose == .install or checking.purpose == .complete;
+        }
     };
 
     /// The game of an installation while it is copied.
@@ -300,7 +326,9 @@ pub const Launcher = struct {
             .left_running = if (left_running) .{} else null,
             .discs = discs,
             .completion = completion,
+            .drives = .init(gpa, io, wake, game),
             .destination_memory = .init(gpa),
+            .beside_memory = .init(gpa),
             .notice_memory = .init(gpa),
             .news = .init(gpa),
         };
@@ -327,6 +355,7 @@ pub const Launcher = struct {
         launcher.mod_lists.deinit(launcher.gpa);
         if (launcher.game_settings) |*file| file.deinit();
         if (launcher.getting) |getting| getting.job.destroy();
+        launcher.drives.deinit();
         if (launcher.looking) |looking| looking.job.destroy();
         if (launcher.removing) |removing| removing.job.destroy();
         launcher.news.deinit();
@@ -335,6 +364,7 @@ pub const Launcher = struct {
         launcher.library.deinit();
         launcher.engines.deinit();
         launcher.destination_memory.deinit();
+        launcher.beside_memory.deinit();
         launcher.notice_memory.deinit();
         launcher.* = undefined;
     }
@@ -643,7 +673,10 @@ pub const Launcher = struct {
 
     /// Downloads the latest release of the engine, and makes it the engine.
     pub fn download(launcher: *Launcher) Allocator.Error!void {
-        if (!launcher.canDownload()) return;
+        if (launcher.canDownload()) try launcher.getLatest();
+    }
+
+    fn getLatest(launcher: *Launcher) Allocator.Error!void {
         try launcher.get(if (launcher.news.ready and launcher.isWanted(launcher.news.release.?)) launcher.news.release else null);
     }
 
@@ -729,6 +762,48 @@ pub const Launcher = struct {
         }
         launcher.putInUse(installed, if (launcher.installation()) |shown| shown.id else null) catch |err| return launcher.report(.{ .not_kept = err });
         try launcher.keep();
+    }
+
+    /// The engines that the installation shown can be switched to at once with `useVersion`, for a screen
+    /// that shows its engine: the version the launcher keeps, and the player's own copies. The one that
+    /// plays it isn't among them. In `arena`.
+    pub fn otherEngines(launcher: *const Launcher, arena: Allocator) Allocator.Error![]const engines.Installed {
+        const playing = launcher.engine() orelse return &.{};
+        var others: std.ArrayList(engines.Installed) = .empty;
+        if (playing.kind == .external) if (launcher.engines.inUse(playing.engine)) |kept| {
+            if (kept.isUsable()) try others.append(arena, kept);
+        };
+        for (launcher.engines.items.items) |installed| {
+            if (installed.kind != .external or installed.engine != playing.engine or !installed.isUsable()) continue;
+            if (!std.mem.eql(u8, installed.id, playing.id)) try others.append(arena, installed);
+        }
+        return others.items;
+    }
+
+    /// Has the launcher look after the engine of the installation shown, which follows the version in
+    /// use from then on. Without one the launcher downloads the latest. The player's own copy stays as
+    /// it is.
+    pub fn manageEngine(launcher: *Launcher) Allocator.Error!void {
+        if (!launcher.canPick()) return;
+        launcher.beside = null;
+        launcher.notice = null;
+        const shown = launcher.installation();
+        const id = if (shown) |installed| installed.id else null;
+        const kept = launcher.engines.inUse(launcher.game.engine);
+        // One that wasn't asked yet may be fine.
+        if (kept) |installed| if (installed.answer == null or installed.isUsable()) {
+            launcher.putInUse(installed, id) catch |err| return launcher.report(.{ .not_kept = err });
+            return launcher.keep();
+        };
+        if (id) |given| launcher.library.setEngine(given, null) catch |err| return launcher.report(.{ .not_kept = err });
+        try launcher.keep();
+        launcher.managed_due = !launcher.mayGet();
+    }
+
+    /// Plays the installation shown with the engine that came with it, where it is.
+    pub fn useBeside(launcher: *Launcher) Allocator.Error!void {
+        const found = launcher.beside orelse return;
+        if (launcher.canPick() and found.answer == .version) try launcher.chose(.external, found.program, found.answer.version);
     }
 
     /// The version that `goBack` puts in use. Null when there is none, or when an external engine
@@ -917,6 +992,7 @@ pub const Launcher = struct {
         if (launcher.installation()) |shown| launcher.game = shown.game;
         // It was for the one shown before.
         try launcher.completion.reset();
+        launcher.beside = null;
         launcher.forgetMods();
         // Those the launcher has are read again: the folder may be another one.
         if (launcher.mods() != null) try launcher.readMods() else try launcher.readGameSettings();
@@ -1105,6 +1181,11 @@ pub const Launcher = struct {
     /// Looks at the file or folder `path`, given for the medium `index` of the game.
     pub fn pickDisc(launcher: *Launcher, index: usize, path: []const u8) Allocator.Error!void {
         launcher.notice = null;
+        // The folder of a drive is the disc in it, so that the install can ask for the one that follows.
+        for (launcher.drives.found orelse &.{}) |drive| if (std.mem.eql(u8, drive.path, path)) switch (drive.found) {
+            .medium => |found| if (launcher.discs.needs(found.medium)) return launcher.discs.take(drive),
+            .unreadable => {},
+        };
         try launcher.discs.pick(index, path, launcher.usableProgram());
     }
 
@@ -1160,6 +1241,59 @@ pub const Launcher = struct {
         }
         const free = try disk.free(job.gpa, path) orelse return .yes;
         return if (free < needed) .{ .no_room = .{ .needed = needed, .free = free } } else .yes;
+    }
+
+    /// Empties the field of the medium `index`.
+    pub fn clearDisc(launcher: *Launcher, index: usize) void {
+        launcher.discs.clear(index);
+    }
+
+    /// Takes the disc in a drive, by its place in what the drives hold, for the field of its medium.
+    pub fn takeDrive(launcher: *Launcher, index: usize) Allocator.Error!void {
+        const found = launcher.drives.found orelse return;
+        if (index < found.len) try launcher.discs.take(found[index]);
+    }
+
+    /// The medium that the install waits for, by its place in the game's `media`.
+    pub fn awaited(launcher: *const Launcher) ?usize {
+        const installing = launcher.installing orelse return null;
+        if (installing.over or installing.job.isCanceled()) return null;
+        return if (installing.flow.phase == .waiting) installing.flow.phase.waiting else null;
+    }
+
+    /// Looks in the drives while the player prepares an install, or while one waits for a disc, and at no
+    /// other time: an install may be reading them.
+    fn updateDrives(launcher: *Launcher) Allocator.Error!void {
+        const waited = launcher.awaited();
+        const starts = if (launcher.checking) |checking| checking.startsInstaller() else false;
+        const prepares = (launcher.preparing or launcher.adding) and !starts and !launcher.installRuns();
+        // What they held the last time may be gone.
+        if (prepares and launcher.drives.isStopped() and launcher.drives.mounted != null) try launcher.offerDrives(&.{});
+        if (!try launcher.drives.update(waited != null or prepares)) return;
+        if (waited) |medium| {
+            if (launcher.drives.pathOf(medium)) |path| try launcher.answerInstall(.{ .path = path });
+        } else if (prepares) try launcher.offerDrives(launcher.drives.found orelse &.{});
+    }
+
+    fn offerDrives(launcher: *Launcher, found: []const Drive) Allocator.Error!void {
+        if (launcher.preparing) return launcher.discs.offer(found);
+        // A disc that is in its drive by chance isn't one the player wants to add again.
+        const missing = if (launcher.installation()) |shown| shown.missing else return;
+        var wanted: std.ArrayList(Drive) = .empty;
+        defer wanted.deinit(launcher.gpa);
+        for (found) |drive| {
+            if (drive.found != .medium) continue;
+            const medium = drive.found.medium.medium;
+            const has_text = if (launcher.game.completion) |completion| completion.text_medium == medium else false;
+            if (missing.isSet(medium) or (has_text and launcher.completion.text == .original)) try wanted.append(launcher.gpa, drive);
+        }
+        try launcher.completion.discs.offer(wanted.items);
+    }
+
+    /// Says what becomes of the text of the installation shown.
+    pub fn setText(launcher: *Launcher, text: Completion.Text) Allocator.Error!void {
+        launcher.completion.text = text;
+        if (launcher.adding) if (launcher.drives.found) |found| try launcher.offerDrives(found);
     }
 
     /// Adds the installed game that was given for the medium `index`, as `pickFolder` does.
@@ -1321,11 +1455,12 @@ pub const Launcher = struct {
 
     fn lookIn(job: *Check, game: *const Game, path: []const u8) contract.InspectError!Looked {
         const inspection = try game.inspect(job.arena(), job.io, path, null);
-        if (inspection != .installed) return .{ .inspection = inspection, .condition = null };
+        if (inspection != .installed) return .{ .inspection = inspection, .condition = null, .beside = null };
         return .{
             .inspection = inspection,
             .condition = try condition.look(job.arena(), job.io, game, inspection.installed),
             .missing = try missingIn(job.io, game, inspection.installed),
+            .beside = try besides.find(job.arena(), job.io, game, inspection.installed),
         };
     }
 
@@ -1434,8 +1569,8 @@ pub const Launcher = struct {
             if (try list.update() or !same) try launcher.followMods();
         }
         if (launcher.checking) |*checking| {
-            // What the events point at is the job's.
-            while (checking.job.next()) |event| switch (event) {
+            // What the events point at is the job's. An install starts once nothing else reads the drives.
+            while (if (checking.startsInstaller() and !launcher.drives.isStopped()) null else checking.job.next()) |event| switch (event) {
                 .unpacking => checking.unpacking = true,
                 .archive => |outcome| if (!checking.job.isCanceled()) try launcher.tookArchive(checking.path, outcome),
                 .archive_failed => |err| if (!checking.job.isCanceled()) {
@@ -1545,6 +1680,10 @@ pub const Launcher = struct {
                 launcher.removing = null;
             }
         }
+        if (launcher.managed_due and launcher.canGet()) {
+            launcher.managed_due = false;
+            try launcher.getLatest();
+        }
         // Not while the older version still reads a disc.
         if (launcher.tidy_due and launcher.canChangeEngines()) {
             launcher.tidy_due = false;
@@ -1582,6 +1721,7 @@ pub const Launcher = struct {
                 launcher.copying = null;
             }
         }
+        try launcher.updateDrives();
         if (launcher.deleting) |deleting| {
             while (deleting.job.next()) |event| try launcher.tookDelete(deleting, event);
             if (deleting.job.isOver()) {
@@ -1667,6 +1807,7 @@ pub const Launcher = struct {
                 if (looked.condition) |found| try launcher.library.setCondition(id, found);
                 launcher.library.setMissing(id, looked.missing);
                 try launcher.keep();
+                if (looked.beside) |found| try launcher.noticeBeside(found, there == null and purpose != .locate);
             },
             .missing => |file| try launcher.report(.{ .file_missing = .{ .folder = path, .file = file } }),
             .medium => |found| try launcher.report(.{ .disc_files = .{ .folder = path, .medium = launcher.game.media[found.medium].name } }),
@@ -1674,6 +1815,25 @@ pub const Launcher = struct {
             .no_folder, .nothing => try launcher.report(.{ .no_folder = path }),
             .unreadable => |err| try launcher.report(.{ .folder_unreadable = .{ .folder = path, .err = err } }),
         }
+    }
+
+    /// Has the player asked about the engine that came with the installation shown, which is `new` to the
+    /// list or not. One that has an engine already isn't asked about again.
+    fn noticeBeside(launcher: *Launcher, found: besides.Beside, new: bool) Allocator.Error!void {
+        if (launcher.engine()) |playing| {
+            if (!new and (playing.answer == null or playing.isUsable())) return;
+            if (playing.isUsable()) {
+                if (try paths.same(launcher.gpa, playing.program, found.program)) return;
+                // It is of no use, and the player's own copy is.
+                if (playing.kind == .external and found.answer != .version) return;
+            }
+        }
+        // The launcher looks after this one already.
+        for (launcher.engines.items.items) |known| {
+            if (known.kind == .managed and try paths.same(launcher.gpa, known.program, found.program)) return;
+        }
+        _ = launcher.beside_memory.reset(.retain_capacity);
+        launcher.beside = try found.dupe(launcher.beside_memory.allocator());
     }
 
     fn tookPlace(launcher: *Launcher, path: []const u8, chosen: bool, found: destinations.Found) Allocator.Error!void {
@@ -1692,11 +1852,12 @@ pub const Launcher = struct {
         const job: *installs.Install = try .create(launcher.gpa, launcher.io, launcher.wake);
         errdefer job.destroy();
         const arena = job.arena();
-        const command = try launcher.commandFor(arena, request, path, false);
+        var command = try launcher.commandFor(arena, request, path, false);
         const folder = command.order.folder;
 
         const shown = launcher.installation();
         const there = try launcher.library.at(launcher.game, folder);
+        if (there) |known| command.order.unfinished = known.incomplete;
         const id = launcher.markIncomplete(there, folder, made, switch (used.kind) {
             .external => used.id,
             // It follows the version in use.
@@ -1845,6 +2006,7 @@ pub const Launcher = struct {
         const shown = if (launcher.installation()) |installed| installed.id else null;
         launcher.useEngine(kind, program, version, shown) catch |err| return launcher.report(.{ .not_kept = err });
         launcher.cancelDownload();
+        launcher.beside = null;
         // A download may have failed meanwhile, which doesn't matter any more.
         launcher.notice = null;
         try launcher.keep();
@@ -1858,6 +2020,7 @@ pub const Launcher = struct {
     /// Makes `installed` the engine of the installation `id` and of new ones. A managed one becomes
     /// the version in use, which the installation follows from then on.
     fn putInUse(launcher: *Launcher, installed: engines.Installed, id: ?[]const u8) !void {
+        launcher.managed_due = false;
         try launcher.engines.choose(installed.id);
         if (installed.kind == .managed) try launcher.engines.use(installed.id);
         if (id) |given| try launcher.library.setEngine(given, switch (installed.kind) {
@@ -2453,6 +2616,164 @@ test "an engine used where it is is never updated nor deleted" {
     try testing.expectEqual(null, launcher.engine());
     try testing.expectEqual(null, launcher.installation().?.engine);
     try fixture.program.tmp.dir.access(testing.io, std.fs.path.basename(fixture.program.path), .{});
+}
+
+test "the engine that comes with a game is offered, and used where it is" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    // As the engine's archive leaves it, with the game installed inside.
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    const found = launcher.beside.?;
+    try testing.expectEqualStrings(fixture.program.path, found.program);
+    try testing.expectFmt("1.1.0-rc.9", "{f}", .{found.answer.version});
+    // Nothing is used until the player says so.
+    try testing.expectEqual(null, launcher.engine());
+    try launcher.useBeside();
+    try testing.expectEqual(null, launcher.beside);
+    try testing.expect(launcher.canPlay());
+    const engine = launcher.engine().?;
+    try testing.expectEqual(engines.Kind.external, engine.kind);
+    try testing.expectEqualStrings(fixture.program.path, engine.program);
+    try fixture.restart();
+    try testing.expectEqualStrings(fixture.program.path, launcher.engine().?.program);
+
+    // Another game beside it is played with it already, and one on the list has its engine.
+    try launcher.pickFolder(try fixture.makeGame("second"));
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.beside);
+    try testing.expect(launcher.canPlay());
+}
+
+test "the launcher looks after the engine of a game that comes with one" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    _ = try network.publish(.{ .version = "1.2.0" });
+    const launcher = &fixture.launcher;
+    launcher.network = network.network();
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try testing.expect(launcher.beside != null);
+    try launcher.manageEngine();
+    try testing.expectEqual(null, launcher.beside);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try fixture.expectEngine("1.2.0");
+    try testing.expectEqual(engines.Kind.managed, launcher.engine().?.kind);
+    // The one that is there is neither on the list nor touched.
+    try fixture.expectManaged(&.{"1.2.0"});
+    try fixture.program.tmp.dir.access(testing.io, std.fs.path.basename(fixture.program.path), .{});
+
+    // The next one takes the version that is there, without a download.
+    const asked = network.asked.items.len;
+    try launcher.pickFolder(try fixture.makeGame("second"));
+    try fixture.settle();
+    try testing.expect(launcher.beside != null);
+    try launcher.manageEngine();
+    try fixture.settle();
+    try testing.expectEqual(asked, network.asked.items.len);
+    try fixture.expectEngine("1.2.0");
+
+    // The player said so once: the folder picked again isn't asked about.
+    try launcher.pickFolder(try fixture.path("game"));
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.beside);
+}
+
+test "an engine that comes with a game and can't be used leaves the launcher's" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.program.reply("version", .{ .stdout = "engine 1.0.2\n" });
+    try launcher.pickFolder(try fixture.makeGame("game"));
+    try fixture.settle();
+    try testing.expectFmt("1.0.2", "{f}", .{launcher.beside.?.answer.too_old});
+    try launcher.useBeside();
+    try testing.expect(launcher.beside != null);
+    try testing.expectEqual(null, launcher.engine());
+
+    // The player's own copy plays the next game, so there is nothing to ask.
+    try fixture.program.reply("version", .{ .stdout = "engine 1.1.0\n" });
+    try launcher.pickEngine(fixture.program.path);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.beside);
+    const folder = try fixture.makeGame("second");
+    const own = try std.fs.path.join(fixture.program.arena(), &.{ folder, std.fs.path.basename(fixture.program.path) });
+    try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = own, .data = "made up" });
+    try launcher.pickFolder(folder);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.beside);
+    try testing.expect(launcher.canPlay());
+}
+
+test "an installation found again with its engine is asked about when it lost its own" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const folder = try fixture.makeGame("game");
+    const program = try std.fs.path.join(fixture.program.arena(), &.{ folder, std.fs.path.basename(fixture.program.path) });
+    try Io.Dir.cwd().copyFile(fixture.program.path, Io.Dir.cwd(), program, testing.io, .{});
+    const reply = try std.fs.path.join(fixture.program.arena(), &.{ folder, "version.stdout.txt" });
+    try Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = reply, .data = "engine 1.1.0\n" });
+    try launcher.pickFolder(folder);
+    try fixture.settle();
+    try launcher.useBeside();
+    try fixture.expectEngine("1.1.0");
+
+    const moved = try fixture.path("moved");
+    try fixture.program.tmp.dir.rename("game", fixture.program.tmp.dir, "moved", testing.io);
+    try fixture.restart();
+    try launcher.locate(moved);
+    try fixture.settle();
+    try testing.expectEqualStrings(moved, std.fs.path.dirname(launcher.beside.?.program).?);
+    try launcher.useBeside();
+    try testing.expect(launcher.canPlay());
+}
+
+test "the player switches between their own copy and the version the launcher keeps" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const arena = fixture.program.arena();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    _ = try network.publish(.{ .version = "1.2.0" });
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try testing.expectEqual(0, (try launcher.otherEngines(arena)).len);
+    launcher.network = network.network();
+    // None is kept yet, so it is downloaded.
+    try launcher.manageEngine();
+    try fixture.settle();
+    try fixture.expectEngine("1.2.0");
+    try testing.expectEqual(null, launcher.installation().?.engine);
+
+    for ([_][]const u8{ "1.1.0-rc.9", "1.2.0" }) |version| {
+        const others = try launcher.otherEngines(arena);
+        try testing.expectEqual(1, others.len);
+        try testing.expectFmt(version, "{f}", .{others[0].version});
+        try launcher.useVersion(others[0].id);
+        try testing.expectEqual(null, launcher.notice);
+        try fixture.expectEngine(version);
+    }
+}
+
+test "an engine asked for while GitHub is asked for a newer one is downloaded after" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    _ = try network.publish(.{ .version = "1.2.0" });
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    launcher.network = network.network();
+    try launcher.begin();
+    try testing.expect(launcher.looking != null);
+    try launcher.manageEngine();
+    try fixture.settle();
+    try fixture.expectEngine("1.2.0");
 }
 
 test "a version is removed with its files, after a confirmation when it is in use" {
@@ -3855,6 +4176,185 @@ test "an install that asks for a disc goes on with the answer" {
     try fixture.expectState(.ready);
 }
 
+/// Lets the frames pass until the install waits for a disc, and returns which.
+fn waitQuestion(fixture: *Fixture) !usize {
+    for (0..2000) |_| {
+        try fixture.launcher.update();
+        if (fixture.launcher.awaited()) |medium| return medium;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    return error.TestTimedOut;
+}
+
+/// Lets the frames pass until the field `index` holds something, or nothing.
+fn waitField(fixture: *Fixture, index: usize, holds: bool) !void {
+    for (0..2000) |_| {
+        try fixture.launcher.update();
+        if ((fixture.launcher.discs.pathOf(index) != null) == holds) return;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    return error.TestTimedOut;
+}
+
+test "with one drive, the install asks for the second disc and goes on by itself once it is in" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    const launcher = &fixture.launcher;
+    launcher.drives.mounted = fake.mounted();
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .{ .step = 0 }, .make_game, .{ .step = 1 }, .{ .ask = 1 } } };
+    try prepareInstall(fixture, &.{});
+    // Nobody looks before the player prepares an install.
+    try testing.expectEqual(0, fake.lists.load(.monotonic));
+    try fake.insert("d", "disc 1");
+    launcher.preparing = true;
+    try waitField(fixture, 0, true);
+    try testing.expect(launcher.discs.isAskedLater(1));
+    try testing.expect(try launcher.canInstall());
+    try launcher.install();
+    launcher.preparing = false;
+    try testing.expectEqual(1, try waitQuestion(fixture));
+    try testing.expect(try isMarked(fixture));
+
+    // The disc that is still there isn't an answer.
+    while (launcher.drives.found == null) {
+        try launcher.update();
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expectEqual(1, launcher.awaited().?);
+    try fake.insert("d", "disc 2");
+    try fixture.settle();
+    try testing.expect(launcher.installing.?.flow.phase == .done);
+    try testing.expectEqualStrings(try fake.path("d"), launcher.installing.?.flow.lines.items[0]);
+    try fixture.expectState(.ready);
+    try launcher.update();
+    try testing.expect(launcher.drives.isStopped() or launcher.drives.leaving != null);
+}
+
+test "the player goes on without the second disc, and the game can be played" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    const launcher = &fixture.launcher;
+    launcher.drives.mounted = fake.mounted();
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .make_game, .{ .ask = 1 }, .{ .warn = .{ .without_medium = 1 } } } };
+    try prepareInstall(fixture, &.{});
+    try fake.insert("d", "disc 1");
+    launcher.preparing = true;
+    try waitField(fixture, 0, true);
+    try launcher.install();
+    launcher.preparing = false;
+    _ = try waitQuestion(fixture);
+    try launcher.answerInstall(.without);
+    try fixture.settle();
+    try testing.expectEqualStrings("without", launcher.installing.?.flow.lines.items[0]);
+    try testing.expectEqual(1, launcher.installing.?.flow.warnings.items.len);
+    try fixture.expectState(.ready);
+    try testing.expect(!try isMarked(fixture));
+    try testing.expect(launcher.canPlay());
+}
+
+test "the options of an install go with a disc in a drive, given as a folder" {
+    for ([_]bool{ false, true }) |without| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        var fake: stand_in.Drives = try .init();
+        defer fake.deinit();
+        const launcher = &fixture.launcher;
+        launcher.drives.mounted = fake.mounted();
+        defer stand_in.script = .{};
+        stand_in.script = .{ .acts = if (without) &.{ .tell_request, .make_game } else &.{ .tell_request, .make_game, .{ .ask = 1 } } };
+        try prepareInstall(fixture, &.{});
+        try fake.insert("d", "unknown");
+        launcher.preparing = true;
+        try waitField(fixture, 0, true);
+        try testing.expect(!try launcher.canInstall());
+        try launcher.setOption(stand_in.option.unknown_release, .{ .toggle = true });
+        try launcher.setOption(stand_in.option.translation, .{ .path = "/texts/es" });
+        try launcher.setOption(stand_in.option.without_disc_2, .{ .toggle = without });
+        // The player names the drive for the other field.
+        launcher.clearDisc(0);
+        try launcher.pickDisc(1, try fake.path("d"));
+        try testing.expect(launcher.discs.isInDrive(0));
+        try testing.expectEqual(!without, launcher.discs.isAskedLater(1));
+        try launcher.install();
+        launcher.preparing = false;
+        if (!without) {
+            try testing.expectEqual(1, try waitQuestion(fixture));
+            try fake.insert("d", "disc 2");
+        }
+        try fixture.settle();
+        try testing.expect(launcher.installing.?.flow.phase == .done);
+        try testing.expectEqualStrings("0 unknown, /texts/es", launcher.installing.?.flow.lines.items[0]);
+        try testing.expect(!launcher.discs.options.has(.unknown_release));
+    }
+}
+
+test "discs in two drives, or one that holds it all, are installed without a question" {
+    for ([_][]const []const u8{ &.{ "disc 1", "disc 2" }, &.{"whole"} }) |discs| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        var fake: stand_in.Drives = try .init();
+        defer fake.deinit();
+        const launcher = &fixture.launcher;
+        launcher.drives.mounted = fake.mounted();
+        try prepareInstall(fixture, &.{});
+        for (discs, "de"[0..discs.len]) |text, letter| try fake.insert(&.{letter}, text);
+        launcher.preparing = true;
+        try waitField(fixture, 0, true);
+        var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer memory.deinit();
+        const request = (try launcher.discs.request(memory.allocator())).?;
+        try testing.expect(!request.asks);
+        try testing.expectEqual(discs.len, request.sources.len);
+        try launcher.install();
+        while (launcher.installing == null) {
+            try launcher.update();
+            try testing.io.sleep(.fromMilliseconds(5), .awake);
+        }
+        // Nothing reads the drives while the install does.
+        try testing.expect(launcher.drives.isStopped());
+        launcher.preparing = false;
+        try fixture.settle();
+        try testing.expect(launcher.installing.?.flow.phase == .done);
+    }
+}
+
+test "the discs in the drives are followed while the player prepares an install" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    const launcher = &fixture.launcher;
+    launcher.drives.mounted = fake.mounted();
+    try prepareInstall(fixture, &.{});
+    try fake.insert("d", "disc 1");
+    launcher.preparing = true;
+    try waitField(fixture, 0, true);
+    try fake.eject("d");
+    try waitField(fixture, 0, false);
+    // An image that the player chose stays, and the drive's disc takes its place when asked to.
+    try prepareInstall(fixture, &.{"disc 1"});
+    try fake.insert("e", "disc 1");
+    while (if (launcher.drives.found) |found| found.len == 0 else true) {
+        try launcher.update();
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expect(!launcher.discs.isInDrive(0));
+    try launcher.takeDrive(0);
+    try testing.expect(launcher.discs.isInDrive(0));
+    // What was there may be gone when the player comes back.
+    launcher.preparing = false;
+    try launcher.update();
+    try fake.eject("e");
+    launcher.preparing = true;
+    try waitField(fixture, 0, false);
+}
+
 test "an install, a copy and a deletion never run together" {
     const fixture: *Fixture = try .create();
     defer fixture.destroy();
@@ -4194,6 +4694,41 @@ test "the settings forget the folder of a completion once it is gone, and keep o
         try testing.expectEqual(left, (try leftovers.all(launcher.settings, fixture.program.arena())).len);
     }
     try fixture.expectNotice(.copy_left);
+}
+
+test "a disc in a drive is added when the installation lacks it, or when its text is wanted" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    const launcher = &fixture.launcher;
+    launcher.drives.mounted = fake.mounted();
+    try pickPartial(fixture);
+    try fake.insert("d", "disc 1");
+    try fake.insert("e", "disc 2");
+    launcher.adding = true;
+    for (0..2000) |_| {
+        try launcher.update();
+        if (launcher.completion.discs.pathOf(1) != null) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    } else return error.TestTimedOut;
+    try testing.expectEqual(null, launcher.completion.discs.pathOf(0));
+    try testing.expectEqual(null, launcher.discs.pathOf(1));
+    try testing.expect(try launcher.canComplete());
+    try launcher.setText(.original);
+    try testing.expect(launcher.completion.discs.pathOf(0) != null);
+    try launcher.setText(.keep);
+    try testing.expectEqual(null, launcher.completion.discs.pathOf(0));
+    try launcher.complete();
+    while (launcher.installing == null) {
+        try launcher.update();
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    // Nothing reads the drives while the installer does.
+    try testing.expect(launcher.drives.isStopped());
+    launcher.adding = false;
+    try fixture.settle();
+    try fixture.expectState(.ready);
 }
 
 test "what was given to add is forgotten when another installation is shown" {

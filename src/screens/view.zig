@@ -30,6 +30,8 @@ pub const View = struct {
     look_for_updates: bool = false,
     /// Set to play with the engine that has this id.
     use_engine: ?[]const u8 = null,
+    /// Set to have the launcher look after the engine of the installation shown.
+    manage_engine: bool = false,
     /// Set to play with the version before the one in use.
     go_back: bool = false,
     /// Set to remove an engine.
@@ -53,6 +55,12 @@ pub const View = struct {
     clear_translation: bool = false,
     /// Set to add what the player gave to the installation shown.
     complete: bool = false,
+    /// Set to the place of the medium whose field to empty.
+    clear_disc: ?usize = null,
+    /// Set to the place, among what the drives hold, of the disc to install from.
+    take_drive: ?usize = null,
+    /// Set to go on with the install without the medium it waits for.
+    install_without: bool = false,
     /// Set to add the installed game that was given for this medium.
     add_from_disc: ?usize = null,
     /// Set to change the option at this place in the game's install options.
