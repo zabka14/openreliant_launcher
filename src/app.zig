@@ -33,6 +33,8 @@ pub const App = struct {
     screen: Screen = .home,
     /// Whether the player is asked if the launcher may close.
     closing: bool = false,
+    /// Whether the player was told that the install waits for a disc.
+    asked: bool = false,
     /// The picture of the mod shown, as the window has it, and the number the list gives it.
     picture: ?struct { number: u32, shown: ?views.Picture } = null,
 
@@ -43,7 +45,14 @@ pub const App = struct {
             .canceled => {},
             .failed => |why| try app.launcher.report(.{ .no_dialog = why }),
         };
+        app.launcher.preparing = app.screen == .install or app.screen == .options;
         try app.launcher.update();
+        const asks = app.launcher.awaited() != null;
+        if (asks and !app.asked) {
+            app.screen = .installing;
+            app.window.callAttention();
+        }
+        app.asked = asks;
         if (app.launcher.takeTurn()) |turn| switch (turn) {
             .started => switch (app.while_playing) {
                 .stay => {},
@@ -138,6 +147,9 @@ pub const App = struct {
             const count = app.launcher.discs.game.media.len;
             for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
         };
+        if (view.clear_disc) |index| app.launcher.clearDisc(index);
+        if (view.take_drive) |index| try app.launcher.takeDrive(index);
+        if (view.install_without) try app.launcher.answerInstall(.without);
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
         if (view.set_option) |change| try app.launcher.setOption(change.index, change.value);
         if (view.install) try app.launcher.install();

@@ -51,6 +51,12 @@ pub const View = struct {
     /// Set to the place of the medium whose field took the drop. What is dropped with a first file is
     /// for the fields that follow.
     drop_disc: ?usize = null,
+    /// Set to the place of the medium whose field to empty.
+    clear_disc: ?usize = null,
+    /// Set to the place, among what the drives hold, of the disc to install from.
+    take_drive: ?usize = null,
+    /// Set to go on with the install without the medium it waits for.
+    install_without: bool = false,
     /// Set to add the installed game that was given for this medium.
     add_from_disc: ?usize = null,
     /// Set to change the option at this place in the game's install options.
