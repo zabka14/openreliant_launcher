@@ -162,6 +162,8 @@ pub const Launcher = struct {
         /// The installation it makes.
         id: []const u8,
         folder: []const u8,
+        /// The name and version of the engine that installs it.
+        engine: []const u8,
         /// Whether the installer has stopped, and nothing uses the folder or the engine any more.
         over: bool = false,
     };
@@ -286,10 +288,15 @@ pub const Launcher = struct {
 
     /// A game that runs goes on.
     pub fn deinit(launcher: *Launcher) void {
+        // The installer stops with the launcher. The installation keeps its mark, and what was copied.
+        launcher.cancelInstall();
+        while (launcher.installRuns()) {
+            launcher.followInstall(&launcher.installing.?) catch {};
+            launcher.io.sleep(.fromMilliseconds(1), .awake) catch {};
+        }
+        launcher.forgetInstall();
         if (launcher.surveying) |surveying| surveying.destroy();
         if (launcher.checking) |checking| checking.job.destroy();
-        // The installer stops with the launcher, and the installation keeps its mark.
-        launcher.forgetInstall();
         // A copy that isn't whole is removed.
         if (launcher.copying) |copying| copying.job.destroy();
         // One that isn't over leaves the installation incomplete.
@@ -1458,16 +1465,7 @@ pub const Launcher = struct {
                 if (updated) launcher.tidy_due = true;
             }
         }
-        if (launcher.installing) |*installing| if (!installing.over) {
-            while (installing.job.next()) |event| {
-                try installing.flow.take(event);
-                if (event == .ended) try launcher.tookInstall(installing, event.ended);
-            }
-            if (installing.job.isOver()) {
-                installing.flow.stopped();
-                installing.over = true;
-            }
-        };
+        if (launcher.installing) |*installing| if (!installing.over) try launcher.followInstall(installing);
         if (launcher.looking) |looking| {
             while (looking.job.next()) |found| {
                 try launcher.news.take(launcher.game.engine, found, looking.prereleases);
@@ -1636,20 +1634,27 @@ pub const Launcher = struct {
         for (sources) |*source| source.path = try arena.dupe(u8, source.path);
         var given = request;
         given.sources = sources;
+        const there = try launcher.library.at(launcher.game, folder);
+        const engine_id: ?[]const u8 = switch (used.kind) {
+            .external => used.id,
+            // It follows the version in use.
+            .managed => null,
+        };
+        const engine_name = try std.fmt.allocPrint(arena, "{s} {f}", .{ used.engine.name, used.version });
         const command: installs.Command = .{
             .game = launcher.game,
-            .order = .{ .request = given, .engine = try arena.dupe(u8, used.program), .folder = folder },
-            .engine = try std.fmt.allocPrint(arena, "{s} {f}", .{ used.engine.name, used.version }),
+            .order = .{
+                .request = given,
+                .engine = try arena.dupe(u8, used.program),
+                .folder = folder,
+                .whole = if (there) |known| try wholeOf(arena, known, engine_name, sources) else &.{},
+            },
+            .engine = engine_name,
             .logs = if (launcher.settings.folder) |data| try data.join(arena, .logs) else null,
         };
 
         const shown = launcher.installation();
-        const there = try launcher.library.at(launcher.game, folder);
-        const id = launcher.markIncomplete(there, folder, made, switch (used.kind) {
-            .external => used.id,
-            // It follows the version in use.
-            .managed => null,
-        }, sources) catch |err| {
+        const id = launcher.markIncomplete(there, folder, made, engine_id, sources) catch |err| {
             launcher.unmark(shown, there);
             if (made) destinations.discard(launcher.io, folder);
             try launcher.shownChanged();
@@ -1664,7 +1669,21 @@ pub const Launcher = struct {
             try launcher.report(.{ .no_thread = err });
             return job.destroy();
         };
-        launcher.installing = .{ .job = job, .flow = .{ .gpa = launcher.gpa }, .id = try arena.dupe(u8, id), .folder = folder };
+        launcher.installing = .{ .job = job, .flow = .{ .gpa = launcher.gpa }, .id = try arena.dupe(u8, id), .folder = folder, .engine = engine_name };
+    }
+
+    /// The media in `sources` that the install of `known` which stopped had copied whole: given from the
+    /// same paths, to the same version of the engine.
+    fn wholeOf(arena: Allocator, known: library.Installation, engine_name: []const u8, sources: []const contract.Request.Source) Allocator.Error![]const usize {
+        if (!known.incomplete) return &.{};
+        var whole: std.ArrayList(usize) = .empty;
+        for (sources) |source| {
+            if (source.medium >= @min(known.whole.len, known.discs.len)) continue;
+            const by = known.whole[source.medium] orelse continue;
+            const before = known.discs[source.medium] orelse continue;
+            if (std.mem.eql(u8, by, engine_name) and std.mem.eql(u8, before, source.path)) try whole.append(arena, source.medium);
+        }
+        return whole.items;
     }
 
     /// Puts the installation on the list with its mark, or marks `there`, the one that is in the folder
@@ -1692,6 +1711,24 @@ pub const Launcher = struct {
             if (added.incomplete and (shown == null or !std.mem.eql(u8, shown.?.id, added.id))) launcher.library.remove(added.id) catch {};
         }
         if (shown) |before| launcher.library.select(before.id) catch {};
+    }
+
+    /// Takes in what the install that runs did.
+    fn followInstall(launcher: *Launcher, installing: *Installing) Allocator.Error!void {
+        // Whatever fails, one that is over isn't followed again.
+        defer if (installing.job.isOver()) {
+            installing.over = true;
+        };
+        while (installing.job.next()) |event| {
+            try installing.flow.take(event);
+            if (event == .ended) try launcher.tookInstall(installing, event.ended);
+        }
+        if (!installing.job.isOver()) return;
+        installing.flow.stopped();
+        if (installing.flow.phase == .done or installing.flow.whole.items.len == 0) return;
+        // Only now, so that a computer that stops during the install leaves no such claim.
+        launcher.library.setWhole(installing.id, installing.flow.whole.items, installing.engine) catch |err| return launcher.report(.{ .not_kept = err });
+        try launcher.keep();
     }
 
     /// The install ended by itself. Only one that succeeded loses its mark.
@@ -3809,6 +3846,72 @@ test "an install that asks for a disc goes on with the answer" {
     try fixture.settle();
     try testing.expectEqualStrings("/discs/two", launcher.installing.?.flow.lines.items[1]);
     try fixture.expectState(.ready);
+}
+
+test "an install that waits for a disc can be cancelled, then resumed" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    defer stand_in.script = .{};
+    stand_in.script = .{ .acts = &.{ .make_game, .{ .whole = 0 }, .{ .ask = 1 } } };
+    try prepareInstall(fixture, &.{ "disc 1", "disc 2" });
+    try launcher.install();
+    for (0..2000) |_| {
+        try launcher.update();
+        if (launcher.installing) |installing| if (installing.flow.phase == .waiting) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    } else return error.TestTimedOut;
+    launcher.cancelInstall();
+    try fixture.settle();
+    try testing.expect(launcher.installing.?.flow.phase == .canceled);
+    // An answer that comes too late changes nothing.
+    try launcher.answerInstall(.{ .path = "/discs/two" });
+    try fixture.settle();
+    try fixture.expectState(.incomplete);
+    stand_in.script = .{};
+    try launcher.resumeInstall(launcher.installation().?.id, true);
+    try settleResumed(fixture);
+    try fixture.expectState(.ready);
+}
+
+test "a resumed install is told which discs are copied, unless something else is given" {
+    const Change = enum { none, disc, engine };
+    for (std.enums.values(Change)) |change| for ([_]bool{ false, true }) |closes| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        const launcher = &fixture.launcher;
+        defer stand_in.script = .{};
+        stand_in.script = .{ .acts = &.{ .make_game, .{ .whole = 0 }, .{ .say = "  game.dat" }, .stay } };
+        try prepareInstall(fixture, &.{ "disc 1", "disc 2" });
+        try launcher.install();
+        try waitInstall(fixture);
+        // Until it stops, the settings don't say it.
+        try testing.expectEqual(0, launcher.installation().?.whole.len);
+        // The player cancels it, or closes the launcher while it runs.
+        if (!closes) {
+            launcher.cancelInstall();
+            try fixture.settle();
+        }
+        try fixture.restart();
+        try testing.expect(launcher.installation().?.whole[0] != null);
+
+        stand_in.script = .{ .acts = &.{ .{ .say = "all" }, .make_game } };
+        if (change == .engine) try launcher.library.setWhole(launcher.installation().?.id, &.{0}, "Stand-in Engine 1.0.9");
+        try launcher.resumeInstall(launcher.installation().?.id, change == .none);
+        if (change == .none) try settleResumed(fixture) else {
+            try fixture.settle();
+            if (change == .disc) {
+                try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "other.img", .data = "disc 1" });
+                try launcher.pickDisc(0, try fixture.path("other.img"));
+            }
+            try fixture.settle();
+            try launcher.install();
+            try fixture.settle();
+        }
+        try fixture.expectState(.ready);
+        try testing.expectEqualStrings(if (change == .none) "medium 0 is there" else "all", launcher.installing.?.flow.lines.items[0]);
+        try testing.expectEqual(0, launcher.installation().?.whole.len);
+    };
 }
 
 test "an install, a copy and a deletion never run together" {

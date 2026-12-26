@@ -555,6 +555,13 @@ isn't started by itself once the player has changed a disc or the folder, or lef
 install that failed, "Try again" shows the same screen and waits for the player, since what the install was
 given may be what was wrong.
 
+The install goes over everything again, unless disc 1 was copied whole. The settings then keep `Whole1`,
+which is written once the install has stopped, so not when the launcher is killed. The next install is told
+(`Order.whole`) when it is given the same disc 1 and the same version of the engine. StarLancer's description makes sure
+that the game's files are still there, and that `CD1.HOG` has the size it has on the disc. It then gives
+the installer disc 2 alone, which the installer adds to the game. The files on their own wouldn't be
+enough: `CD1.HOG` may be one of a game that was in the folder before.
+
 An install that is resumed keeps what is known of who made the folder: `Made` stays `no` for a folder that
 was there before. The files of an incomplete installation are only offered for deletion where it is `yes`.
 
@@ -569,6 +576,7 @@ it does, and returns how it ended.
 | `progress` | How far that part is, in bytes |
 | `line` | A line of the log, which also goes to the file |
 | `medium` | The install waits for a medium. `Launcher.answerInstall` gives it, or passes over it |
+| `whole` | All that a medium holds is in the folder |
 | `warning` | Something the player should know, which stops nothing |
 | `ended` | `done`, or a `Failure`: a reason that the launcher has words for, with the installer's own beside it |
 
@@ -745,7 +753,7 @@ The settings have these sections:
 | Section | Keys |
 |---|---|
 | `[Launcher]` | `Installation`: the id of the installation shown last. `Played`: the id of the one played last. `Engine`: the id of the engine chosen last, which a new installation gets when it is external. And the preferences below |
-| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Made`: `yes` when the launcher made the folder, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media |
+| `[Installation <id>]` | `Game`, `Folder`, `Name`, `Engine` (the id of its external engine, left out when it follows the version in use), `Made`: `yes` when the launcher made the folder, `Incomplete`: `yes` from before an install starts until it has succeeded, and as long as that `Disc1`, `Disc2` and so on: what the install was given for each of the game's media, and `Whole1`, `Whole2`: the engine and its version, for one that it had copied whole when it stopped |
 | `[Copy <id>]` | `Folder`: the folder of a copy that isn't whole yet |
 | `[Engine <id>]` | `Engine` (its description's id), `Kind` (`managed` or `external`), `Program` (its path) and `Version` |
 | `[Versions <engine>]` | `Current`: the id of the managed version in use. `Previous`: the id of the one before the last update. `Left`: the version the player went back from |
