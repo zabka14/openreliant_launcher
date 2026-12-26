@@ -404,7 +404,7 @@ const Work = struct {
         defer folder.close(io);
         const wanted = try std.mem.concat(work.arena, u8, &.{ name, work.order.description.checksum_extension });
         const beside = try spelled(work.arena, io, folder, wanted) orelse return .none;
-        const text = folder.readFileAlloc(io, beside, work.arena, .limited(mods.max_checksum_file)) catch |err| return switch (err) {
+        const text = disk.readFile(io, folder, beside, work.arena, .limited(mods.max_checksum_file)) catch |err| return switch (err) {
             error.Canceled, error.OutOfMemory => err,
             else => .none,
         };

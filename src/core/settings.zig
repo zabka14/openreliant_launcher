@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const disk = @import("disk.zig");
 const DataFolder = @import("data_folder.zig").DataFolder;
 const ini = @import("ini.zig");
 
@@ -29,7 +30,7 @@ pub const Settings = struct {
         const place = folder orelse return settings;
         const path = try place.join(gpa, .settings);
         defer gpa.free(path);
-        const text = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_size)) catch |err| switch (err) {
+        const text = disk.readFile(io, Io.Dir.cwd(), path, gpa, .limited(max_size)) catch |err| switch (err) {
             error.OutOfMemory => |e| return e,
             error.FileNotFound => return settings,
             else => {

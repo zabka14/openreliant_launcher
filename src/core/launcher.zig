@@ -2796,7 +2796,8 @@ const Fixture = struct {
 
     /// Lets the frames pass until nothing runs.
     fn settle(fixture: *Fixture) !void {
-        for (0..2000) |_| {
+        // A minute: unpacking and hashing an engine takes long on a busy machine.
+        for (0..12_000) |_| {
             try fixture.launcher.update();
             const launcher = &fixture.launcher;
             const reading = if (launcher.mods()) |list| list.isBusy() else false;

@@ -13,6 +13,7 @@ const Uri = std.Uri;
 
 const archives = @import("archive.zig");
 const cut = manifests.cut;
+const disk = @import("disk.zig");
 const fetch = @import("fetch.zig");
 const Job = @import("job.zig").Job;
 const manifests = @import("mod_manifest.zig");
@@ -388,10 +389,9 @@ pub const thumbnails = struct {
         var memory: std.heap.ArenaAllocator = .init(job.gpa);
         defer memory.deinit();
         const scratch = memory.allocator();
-        const cwd = Io.Dir.cwd();
         const file = if (kept) |folder| try std.fs.path.join(scratch, &.{ folder, &nameOf(entry) }) else null;
         if (file) |path| {
-            if (cwd.readFileAlloc(job.io, path, scratch, .limited(max_file))) |bytes| {
+            if (disk.readFile(job.io, Io.Dir.cwd(), path, scratch, .limited(max_file))) |bytes| {
                 if (png.read(job.arena(), bytes, max_pixels)) |picture| return picture else |_| {}
             } else |err| if (err == error.Canceled) return error.Canceled;
         }
