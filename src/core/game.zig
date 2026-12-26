@@ -15,6 +15,7 @@ const Io = std.Io;
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
 const Listing = @import("listing.zig").Description;
+const Mods = @import("mods.zig").Description;
 const options = @import("options.zig");
 const SettingsFile = @import("game_settings.zig").Description;
 
@@ -53,6 +54,9 @@ pub const Game = struct {
     /// The game's settings the player can change here, for a game that keeps them in a file the
     /// launcher can write.
     settings: ?SettingsFile = null,
+    /// How the game keeps its mods, for a game that has some. The file of its settings then says
+    /// which are on, so it needs `settings` too.
+    mods: ?*const Mods = null,
 };
 
 pub const InspectError = Allocator.Error || Io.Cancelable;

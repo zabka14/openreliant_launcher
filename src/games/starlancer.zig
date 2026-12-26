@@ -33,6 +33,7 @@ pub const game: Game = .{
         .{ .label = "Missions", .explanation = "The missions of the game and of the mods, and whether each loads.", .arguments = listMissions },
     },
     .settings = @import("starlancer_settings.zig").described,
+    .mods = &openreliant.mods,
 };
 
 /// The file that tells disc 1: the first setup program's cabinet.

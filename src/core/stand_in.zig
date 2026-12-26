@@ -12,6 +12,7 @@ const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
 const launch_options = @import("options.zig");
 const Setting = @import("game_settings.zig").Setting;
+const Mods = @import("mods.zig").Description;
 
 /// Copies of the program in `stand_in_program.zig`, each in a temporary folder of its own with the
 /// replies the test gives it.
@@ -168,6 +169,33 @@ pub const game: Game = .{
     .options = &.{ &quick, &more, &level },
     .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = list }},
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
+    .mods = &mods,
+};
+
+/// Mods as another game might have them.
+pub const mods: Mods = .{
+    .folder = "mods",
+    .archive_extension = ".pak",
+    .checksum_extension = ".sum",
+    .manifest = "mod.ini",
+    .manifest_layout = .{
+        .section = "Mod",
+        .name = "Name",
+        .version = "Version",
+        .author = "Author",
+        .description = "Description",
+        .url = "Url",
+        .engine = "Engine",
+        .requires = "Requires",
+        .files_section = "Text",
+        .files = &.{"Strings"},
+    },
+    .picture = "mod.png",
+    .own_files = &.{"license.txt"},
+    .own_extensions = &.{ ".luau", ".md" },
+    .order_section = "Mods",
+    .downloaded_section = "Downloaded",
+    .most_listed = 4,
 };
 
 pub const loud: Setting = .{
