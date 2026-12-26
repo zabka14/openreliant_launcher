@@ -6,12 +6,15 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const Discs = @import("discs.zig").Discs;
 const downloads = @import("download.zig");
 const condition = @import("condition.zig");
 const copy = @import("copy.zig");
 const deletion = @import("delete.zig");
 const engines = @import("engines.zig");
 const fetch = @import("fetch.zig");
+const fields = @import("field.zig");
+const game_settings = @import("game_settings.zig");
 const contract = @import("game.zig");
 const Game = contract.Game;
 const jobs = @import("job.zig");
@@ -72,6 +75,9 @@ pub const Launcher = struct {
     game: *const Game,
     engines: engines.Engines,
     library: library.Library,
+    /// The settings file of the installation shown. Null without an installation, or when its game
+    /// has none.
+    game_settings: ?game_settings.File = null,
     surveying: ?*Survey = null,
     checking: ?struct { job: *Check, path: []const u8, purpose: Purpose } = null,
     copying: ?Copying = null,
@@ -88,6 +94,8 @@ pub const Launcher = struct {
     /// Whether to download pre-releases too.
     prereleases: bool = false,
     getting: ?Getting = null,
+    /// What the player gave to install the game from.
+    discs: Discs,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
     left_running: ?Pace = null,
     turn: ?Turn = null,
@@ -156,20 +164,26 @@ pub const Launcher = struct {
     pub fn init(gpa: Allocator, io: Io, wake: ?jobs.Wake, settings: *Settings, games: []const *const Game) Allocator.Error!Launcher {
         var known: engines.Engines = try .load(gpa, settings, games);
         errdefer known.deinit();
-        const installations: library.Library = try .load(gpa, settings, games);
+        var installations: library.Library = try .load(gpa, settings, games);
+        errdefer installations.deinit();
+        const game = if (installations.current()) |shown| shown.game else games[0];
+        var discs: Discs = try .init(gpa, io, wake, game);
+        errdefer discs.deinit();
         const left_running = if (settings.folder) |data| isGameHeld(io, data.path) else false;
         var launcher: Launcher = .{
             .gpa = gpa,
             .io = io,
             .wake = wake,
             .settings = settings,
-            .game = if (installations.current()) |shown| shown.game else games[0],
+            .game = game,
             .engines = known,
             .library = installations,
             .left_running = if (left_running) .{} else null,
+            .discs = discs,
             .notice_memory = .init(gpa),
         };
-        errdefer launcher.library.deinit();
+        try launcher.readGameSettings();
+        errdefer if (launcher.game_settings) |*file| file.deinit();
         try launcher.startSurvey();
         return launcher;
     }
@@ -185,7 +199,9 @@ pub const Launcher = struct {
         for (launcher.cleaning.items) |cleaning| cleaning.job.destroy();
         launcher.cleaning.deinit(launcher.gpa);
         if (launcher.playing) |playing| playing.destroy();
+        if (launcher.game_settings) |*file| file.deinit();
         if (launcher.getting) |getting| getting.job.destroy();
+        launcher.discs.deinit();
         launcher.library.deinit();
         launcher.engines.deinit();
         launcher.notice_memory.deinit();
@@ -256,6 +272,36 @@ pub const Launcher = struct {
         return launcher.canPick() and launcher.getting == null and known.allows(.play) and installed.isUsable();
     }
 
+    /// Reads the settings of the installation shown, as its file has them now.
+    pub fn readGameSettings(launcher: *Launcher) Allocator.Error!void {
+        const installed = launcher.installation();
+        const read: ?game_settings.File = if (installed) |shown| if (shown.game.settings) |settings|
+            try .open(launcher.gpa, launcher.io, shown.folder, settings.file)
+        else
+            null else null;
+        if (launcher.game_settings) |*file| file.deinit();
+        launcher.game_settings = read;
+    }
+
+    /// Whether the player can change the game's settings: the installation's state offers it, their
+    /// file could be read, and the game, which writes the whole file as it ends, doesn't run.
+    pub fn canSetGame(launcher: *const Launcher) bool {
+        const file = launcher.game_settings orelse return false;
+        const known = launcher.state() orelse return false;
+        return known.allows(.change_settings) and file.unread == null and launcher.copying == null and launcher.deleting == null and !launcher.gameRuns();
+    }
+
+    /// Changes one of the game's settings in its file. Does nothing while they can't be changed.
+    pub fn setGame(launcher: *Launcher, setting: game_settings.Setting, value: fields.Value) Allocator.Error!void {
+        if (!launcher.canSetGame()) return;
+        const file = &launcher.game_settings.?;
+        file.set(launcher.io, setting, value) catch |err| return launcher.report(.{ .game_settings_not_kept = .{ .file = file.name, .err = err } });
+        if (launcher.notice) |notice| if (notice.kind == .game_settings_not_kept) {
+            launcher.notice = null;
+        };
+    }
+
+    /// Looks for the game in the folder `path`, and adds it to the installations.
     /// Whether the player needs the engine to be downloaded: there is none, or it can't be used.
     pub fn canDownload(launcher: *const Launcher) bool {
         if (launcher.network == null or launcher.getting != null or launcher.gameRuns()) return false;
@@ -351,7 +397,7 @@ pub const Launcher = struct {
         if (!launcher.canPick()) return;
         launcher.notice = null;
         launcher.library.select(id) catch |err| return launcher.report(.{ .not_kept = err });
-        launcher.shownChanged();
+        try launcher.shownChanged();
         try launcher.keep();
     }
 
@@ -364,8 +410,9 @@ pub const Launcher = struct {
 
     /// Follows the installation shown, once it is another one or in another folder: the one place for
     /// what the launcher keeps about it.
-    fn shownChanged(launcher: *Launcher) void {
+    fn shownChanged(launcher: *Launcher) Allocator.Error!void {
         if (launcher.installation()) |shown| launcher.game = shown.game;
+        try launcher.readGameSettings();
     }
 
     /// Takes the installation `id` off the list, and leaves its files alone.
@@ -373,7 +420,7 @@ pub const Launcher = struct {
         if (!launcher.canPick()) return;
         launcher.notice = null;
         launcher.library.remove(id) catch |err| return launcher.report(.{ .not_kept = err });
-        launcher.shownChanged();
+        try launcher.shownChanged();
         try launcher.keep();
     }
 
@@ -516,7 +563,7 @@ pub const Launcher = struct {
             .ready => deleting.job.answer(try launcher.allowDelete(deleting)),
             .done => {
                 launcher.library.remove(deleting.id) catch |err| return launcher.report(.{ .not_kept = err });
-                launcher.shownChanged();
+                try launcher.shownChanged();
                 try launcher.keep();
             },
             .refused => |why| try launcher.report(.{ .delete_refused = .{ .folder = deleting.folder, .why = why } }),
@@ -533,6 +580,29 @@ pub const Launcher = struct {
                 } });
             },
         }
+    }
+
+    /// The engine's program, when it can be used.
+    fn usableProgram(launcher: *const Launcher) ?[]const u8 {
+        const installed = launcher.engine() orelse return null;
+        return if (installed.isUsable()) installed.program else null;
+    }
+
+    /// Looks at the file or folder `path`, given for the medium `index` of the game.
+    pub fn pickDisc(launcher: *Launcher, index: usize, path: []const u8) Allocator.Error!void {
+        launcher.notice = null;
+        try launcher.discs.pick(index, path, launcher.usableProgram());
+    }
+
+    /// Adds the installed game that was given for the medium `index`, as `pickFolder` does.
+    pub fn addFromDisc(launcher: *Launcher, index: usize) Allocator.Error!void {
+        const folder = switch (launcher.discs.status(index)) {
+            .found => |found| if (found == .installed) found.installed else return,
+            else => return,
+        };
+        if (!launcher.canPick()) return;
+        try launcher.pickFolder(folder);
+        launcher.discs.clear(index);
     }
 
     /// Asks the program at `path` for its version, and makes it the engine.
@@ -562,7 +632,7 @@ pub const Launcher = struct {
     }
 
     fn lookIn(job: *Check, game: *const Game, path: []const u8) contract.InspectError!Looked {
-        const inspection = try game.inspect(job.arena(), job.io, path);
+        const inspection = try game.inspect(job.arena(), job.io, path, null);
         return .{
             .inspection = inspection,
             .condition = if (inspection == .installed) try condition.look(job.arena(), job.io, game, inspection.installed) else null,
@@ -703,6 +773,7 @@ pub const Launcher = struct {
                 _ = launcher.cleaning.swapRemove(index);
             } else index += 1;
         }
+        try launcher.discs.update(launcher.usableProgram());
         if (launcher.playing) |playing| {
             while (playing.next()) |event| switch (event) {
                 .started => {
@@ -718,11 +789,13 @@ pub const Launcher = struct {
             if (playing.isOver()) {
                 playing.destroy();
                 launcher.playing = null;
+                try launcher.readGameSettings();
             }
         }
         if (launcher.left_running) |*pace| if (pace.due(launcher.io) and !isGameHeld(launcher.io, launcher.settings.folder.?.path)) {
             launcher.left_running = null;
             launcher.turn = .ended;
+            try launcher.readGameSettings();
         };
     }
 
@@ -761,12 +834,14 @@ pub const Launcher = struct {
                         break :id launcher.installation().?.id;
                     },
                 };
-                launcher.shownChanged();
+                try launcher.shownChanged();
                 if (looked.condition) |found| try launcher.library.setCondition(id, found);
                 try launcher.keep();
             },
             .missing => |file| try launcher.report(.{ .file_missing = .{ .folder = path, .file = file } }),
-            .no_folder => try launcher.report(.{ .no_folder = path }),
+            .medium => |found| try launcher.report(.{ .disc_files = .{ .folder = path, .medium = launcher.game.media[found.medium].name } }),
+            // A file isn't a folder.
+            .no_folder, .nothing => try launcher.report(.{ .no_folder = path }),
             .unreadable => |err| try launcher.report(.{ .folder_unreadable = .{ .folder = path, .err = err } }),
         }
     }
@@ -786,7 +861,7 @@ pub const Launcher = struct {
                 }) catch |err| return launcher.report(.{ .not_kept = err });
             },
         }
-        launcher.shownChanged();
+        try launcher.shownChanged();
         try launcher.library.setCondition(launcher.installation().?.id, .writable);
         try launcher.keep();
     }
@@ -898,7 +973,7 @@ const Fixture = struct {
         for (0..2000) |_| {
             try fixture.launcher.update();
             const launcher = &fixture.launcher;
-            if (launcher.canPick() and launcher.surveying == null and launcher.getting == null and launcher.cleaning.items.len == 0) return;
+            if (launcher.canPick() and !launcher.discs.isLooking() and launcher.surveying == null and launcher.getting == null and launcher.cleaning.items.len == 0) return;
             try testing.io.sleep(.fromMilliseconds(5), .awake);
         }
         return error.TestTimedOut;
@@ -1013,6 +1088,29 @@ test "without an engine the launcher downloads it by itself, and Play uses it" {
     try fixture.settle();
     try testing.expect(launcher.canPlay());
     try testing.expectEqual(1, launcher.engines.items.items.len);
+}
+
+test "a disc waits for the engine, and an installed game given for one is added" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc.img", .data = "disc 1" });
+    try launcher.pickDisc(0, try fixture.path("disc.img"));
+    try fixture.settle();
+    try testing.expect(launcher.discs.status(0).found.nothing == .no_engine);
+    try launcher.pickEngine(fixture.program.path);
+    try fixture.settle();
+    try testing.expectEqual(0, launcher.discs.status(0).found.medium.medium);
+
+    const folder = try fixture.makeGame("game");
+    try launcher.pickDisc(1, folder);
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.installation());
+    try launcher.addFromDisc(1);
+    try fixture.settle();
+    try testing.expectEqualStrings(folder, launcher.installation().?.folder);
+    try testing.expect(launcher.discs.status(1) == .empty);
+    try testing.expect(launcher.discs.status(0) == .found);
 }
 
 test "a download is for the installation shown when it started" {
@@ -1421,6 +1519,103 @@ test "a launcher opened again knows that the game still runs, until it ends" {
     fixture.close();
     try fixture.open();
     try testing.expect(!launcher.gameRuns());
+}
+
+test "the game's settings are changed in the folder of the installation shown" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try testing.expect(!launcher.canSetGame());
+    try fixture.pickBoth("first");
+    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqualStrings("[Sound]\r\nMusic=64\r\n", try files.readFileAlloc(testing.io, "first/game.ini", fixture.program.arena(), .unlimited));
+
+    try launcher.pickFolder(try fixture.makeGame("second"));
+    try fixture.settle();
+    try testing.expectEqual(80, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try launcher.setGame(stand_in.music, .{ .range = 0 });
+    try testing.expectEqualStrings("[Sound]\r\nMusic=64\r\n", try files.readFileAlloc(testing.io, "first/game.ini", fixture.program.arena(), .unlimited));
+    fixture.close();
+    try fixture.open();
+    try testing.expect(!launcher.canSetGame());
+    try testing.expectEqual(0, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try fixture.settle();
+    try testing.expect(launcher.canSetGame());
+    // Another one picked in the list.
+    const second = launcher.installation().?.id;
+    try launcher.select(launcher.library.items.items[0].id);
+    try testing.expectEqual(64, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try launcher.select(second);
+    try testing.expectEqual(0, stand_in.music.read(&launcher.game_settings.?.document).range);
+    // Off the list, it leaves the other one shown, then none.
+    try launcher.remove(launcher.installation().?.id);
+    try testing.expectEqual(64, stand_in.music.read(&launcher.game_settings.?.document).range);
+    try launcher.remove(launcher.installation().?.id);
+    try testing.expectEqual(null, launcher.game_settings);
+}
+
+test "no settings file is made in a folder that doesn't hold the game any more" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    try fixture.pickBoth("game");
+    try fixture.program.tmp.dir.deleteFile(testing.io, "game/game.dat");
+    try fixture.restart();
+    try fixture.expectState(.not_found);
+    try testing.expect(!fixture.launcher.canSetGame());
+    try fixture.launcher.setGame(stand_in.music, .{ .range = 1 });
+    try testing.expectError(error.FileNotFound, fixture.program.tmp.dir.access(testing.io, "game/game.ini", .{}));
+}
+
+test "the game's settings are read-only while it runs, and read again when it ends" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try fixture.program.hold();
+    try launcher.play();
+    // From the moment it is asked to start.
+    try testing.expect(!launcher.canSetGame());
+    try launcher.setGame(stand_in.music, .{ .range = 1 });
+    try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
+    // The game changes one itself.
+    try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nMusic=64\r\nLoud=3\r\n" });
+    // A launcher opened in the meantime keeps to it too.
+    fixture.close();
+    try fixture.open();
+    try testing.expect(!launcher.canSetGame());
+    try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nMusic=64\r\nLoud=5\r\n" });
+    try fixture.program.release();
+    try testing.expectEqual(Launcher.Turn.ended, try fixture.waitTurn());
+    try testing.expectEqual(5, stand_in.loud.read(&launcher.game_settings.?.document).range);
+
+    // And so does the one that started it.
+    try fixture.program.reply("play", .{});
+    try launcher.play();
+    try files.writeFile(testing.io, .{ .sub_path = "game/game.ini", .data = "[Sound]\r\nLoud=7\r\n" });
+    try fixture.settle();
+    try testing.expectEqual(7, stand_in.loud.read(&launcher.game_settings.?.document).range);
+    try testing.expect(launcher.canSetGame());
+}
+
+test "a change of the game's settings that isn't saved is told" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const files = fixture.program.tmp.dir;
+    try fixture.pickBoth("game");
+    // A folder takes the file's place after the file was read.
+    try files.createDir(testing.io, "game/game.ini", .default_dir);
+    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try fixture.expectNotice(.game_settings_not_kept);
+    try testing.expect(!launcher.canSetGame());
+    try files.deleteDir(testing.io, "game/game.ini");
+    try launcher.readGameSettings();
+    try launcher.setGame(stand_in.music, .{ .range = 64 });
+    try testing.expectEqual(null, launcher.notice);
 }
 
 test "choices that can't be saved hold until the launcher closes, and the player is told" {

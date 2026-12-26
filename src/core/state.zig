@@ -45,12 +45,12 @@ pub const State = union(enum) {
     /// What the player can do, the first being what the state asks for.
     pub fn actions(state: State) []const Action {
         return switch (state) {
-            .ready => &.{ .play, .open_folder },
+            .ready => &.{ .play, .change_settings, .open_folder },
             // Installing again and deleting come with issues #6 and #7.
             .incomplete => &.{ .open_folder, .remove },
             .not_found => |found| switch (found) {
-                .no_folder => &.{ .locate, .remove },
-                .installed, .missing, .unreadable => &.{ .locate, .remove, .open_folder },
+                .no_folder, .nothing => &.{ .locate, .remove },
+                .installed, .missing, .unreadable, .medium => &.{ .locate, .remove, .open_folder },
             },
             .not_writable => &.{ .copy, .play, .open_folder },
             .no_engine => &.{ .download_engine, .choose_engine, .open_folder },
@@ -76,7 +76,9 @@ pub const State = union(enum) {
             .ready => texts.ready,
             .incomplete => strings.fill(arena, texts.incomplete, .{ .game = game.name }),
             .not_found => |found| switch (found) {
-                .no_folder => strings.fill(arena, texts.gone, .{ .game = game.name }),
+                .medium => strings.fill(arena, texts.disc_files, .{ .game = game.name }),
+                // A file is there in place of the folder.
+                .no_folder, .nothing => strings.fill(arena, texts.gone, .{ .game = game.name }),
                 .missing => |file| strings.fill(arena, texts.missing, .{ .game = game.name, .file = file }),
                 .installed => |inside| strings.fill(arena, texts.moved, .{ .game = game.name, .folder = inside }),
                 .unreadable => |err| strings.fill(arena, texts.unreadable, .{ .game = game.name, .reason = strings.reason(err) }),
@@ -99,6 +101,8 @@ pub const State = union(enum) {
 /// What the player can do with an installation.
 pub const Action = enum {
     play,
+    /// Change the game's own settings.
+    change_settings,
     /// Say which folder the game is in now.
     locate,
     /// Copy the game into a folder that can be written to.
@@ -154,7 +158,7 @@ test "the state follows from the folder, the mark and the engine" {
 
 test "each state offers what fits it" {
     for ([_]struct { State, []const Action }{
-        .{ .ready, &.{ .play, .open_folder } },
+        .{ .ready, &.{ .play, .change_settings, .open_folder } },
         .{ .incomplete, &.{ .open_folder, .remove } },
         .{ .{ .not_found = .no_folder }, &.{ .locate, .remove } },
         .{ .{ .not_writable = error.AccessDenied }, &.{ .copy, .play, .open_folder } },

@@ -154,10 +154,10 @@ const Work = struct {
         }
         switch (order.what) {
             // What an install or a delete left can be any part of the game.
-            .installation => |installation| if (!installation.incomplete) switch (try installation.game.inspect(arena, io, written)) {
+            .installation => |installation| if (!installation.incomplete) switch (try installation.game.inspect(arena, io, written, null)) {
                 .installed => |folder| if (!try paths.same(arena, folder, written)) return .{ .refused = .other },
-                .missing, .no_folder => return .{ .refused = .other },
                 .unreadable => |err| return refuse(err),
+                else => return .{ .refused = .other },
             },
             .copy => if (!(copy.isUnfinished(io, parent, name) catch |err| return refuse(err))) return .{ .refused = .other },
         }

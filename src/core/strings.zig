@@ -40,6 +40,7 @@ pub const common = struct {
     pub const save = "Save";
     pub const back = "Back";
     pub const version = "Version {version}";
+    pub const none = "None";
 };
 
 /// The home screen, `src/screens/home.zig`.
@@ -63,6 +64,39 @@ pub const home = struct {
     /// After the game stopped with an error.
     pub const open_log = "Open log";
     pub const report = "Report";
+};
+
+/// The screen that installs from disc images, `src/screens/install.zig`, and what the launcher says of
+/// the files given there (`src/core/discs.zig`).
+pub const install = struct {
+    pub const title = "Install {game}";
+    pub const about = "Choose an image of each disc, or drop it on its field.";
+    pub const from_discs = "Install from discs";
+    pub const images = "Disc images";
+    pub const none = "None yet";
+
+    pub const looking = "Reading the disc...";
+    pub const known = "{medium}, {release}";
+    pub const unknown = "{medium}, from a release the launcher doesn't know: its {file} is {size} bytes.";
+    pub const twice = "{medium} is given twice. Choose {wanted} here.";
+    pub const installed = "This folder holds {game}, already installed. Add it as an installed game instead.";
+    pub const folder = "This folder holds neither {medium} nor {game}. Choose the disc image itself.";
+    pub const gone = "This file isn't there any more. Choose it again.";
+    pub const unreadable = "This file can't be read: {reason}.";
+    pub const no_engine = "The launcher needs {engine} to read the disc, and reads it once {engine} is there.";
+    pub const no_tool = "The launcher reads discs with {program}, which can't be started: {reason}. Choose {engine} again.";
+    pub const not_image = "This file isn't a disc image. Choose the .bin, .img, .iso or .nrg file of the disc.";
+    pub const description = "This file only describes the disc. Choose the data file beside it, such as a .bin or .img file.";
+    pub const other_disc = "This isn't a {game} disc. Choose another image.";
+    pub const damaged = "This disc image is damaged or incomplete: {reason}. Copy it or make it again.";
+};
+
+/// The screen of the game's settings, `src/screens/settings.zig`.
+pub const settings = struct {
+    pub const title = "Settings";
+    pub const about = "Saved as you change them, for {game} in {folder}.";
+    pub const playing = "{game} is running, and saves its settings as it ends. Change them after that.";
+    pub const no_game = "Choose the folder {game} is installed in first.";
 };
 
 /// The screen of the installations, `src/screens/library.zig`.
@@ -93,6 +127,7 @@ pub const states = struct {
     pub const incomplete = "{game} can't be played: its install, or its deletion, didn't finish.";
     pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
     pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
+    pub const disc_files = "The folder holds the files of a disc now, not {game}. Find where the game is now, or remove it from the list.";
     pub const moved = "{game} is in {folder} now. Find it there, or remove it from the list.";
     pub const unreadable = "The folder of {game} can't be read: {reason}. Find where the game is now, or remove it from the list.";
     pub const not_writable = "{game} can't keep its settings and your progress in its folder: {reason}. Copy it to a folder of yours.";
@@ -102,6 +137,7 @@ pub const states = struct {
 
 /// What the player can do with an installation, on buttons.
 pub const actions = struct {
+    pub const change_settings = "Settings";
     pub const locate = "Find it";
     pub const copy = "Copy elsewhere";
     pub const download_engine = "Download {engine}";
@@ -120,6 +156,7 @@ pub const files = struct {
 pub const problems = struct {
     pub const file_missing = "{folder} doesn't hold {game}: {file} is missing. Choose the folder the game is installed in.";
     pub const no_folder = "{folder} isn't there. Choose the folder {game} is installed in.";
+    pub const disc_files = "{folder} holds the files of {medium}, not the installed {game}. Choose the folder the game is installed in.";
     pub const folder_unreadable = "{folder} can't be read: {reason}.";
     pub const not_engine = "{file} isn't {engine}. Choose the {program} program of one of its releases.";
     pub const engine_too_old = "{engine} {version} is too old for this launcher. Get version {minimum} or later.";
@@ -129,6 +166,8 @@ pub const problems = struct {
     pub const game_failed_why = "{game} stopped with an error: {reason}";
     pub const not_opened = "{what} can't be opened: {reason}.";
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
+    pub const game_settings_unread = "{file} can't be read: {reason}. The settings can't be changed.";
+    pub const game_settings_not_kept = "The change wasn't saved, because {file} can't be written: {reason}.";
     pub const already_listed = "{folder} is another installation in the list. Choose the folder this one is in now, or remove it from the list.";
     pub const no_room = "The disk of {folder} doesn't have enough room: the copy needs {needed}, and {free} is free. Choose a folder on another disk.";
     pub const copy_failed = "{game} wasn't copied, because of {path}: {reason}.";
@@ -189,6 +228,7 @@ pub fn reason(err: anyerror) []const u8 {
         error.NoSpaceLeft => "the disk is full",
         error.ReadOnlyFileSystem => "the disk is read-only",
         error.PathAlreadyExists => "something is there already",
+        error.TookTooLong => "it takes too long",
         error.InsideItself => "it is inside the folder to copy",
         error.LinkToFolder => "it is a link to another folder",
         error.OtherDisk => "it is on another disk",

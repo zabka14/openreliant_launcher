@@ -33,6 +33,8 @@ the network through the `std.Io` it is given.
 - **A way to add an installation** is a field of `Add` (`src/screens/add.zig`), with its words and what
   it asks for. Every screen that offers the ways has its button then.
 - **A game** is a file in `src/games/` and a line in `modules` (`src/games/registry.zig`).
+- **A setting of a game** is a line in the list its description gives, with the section and the key the
+  game's file has it under. The settings screen draws it as it is.
 - **A file** of any kind is also a line in `src/tests.zig`.
 - **A choice of a file or a folder** is a value in `Pick.What` (`src/screens/view.zig`): a screen sets
   `view.pick`, and `App.picked` (`src/app.zig`) does something with the path the player chose.
@@ -47,15 +49,20 @@ the network through the `std.Io` it is given.
 game while it runs, and the last problem. The screens show it. `App.update` lets it take in what its
 jobs sent at each frame, and while the window is minimised.
 
-`src/core/game.zig` says what the launcher asks of a game: its name, its engine, whether a folder
-holds it, and what the engine is given to play it. `src/games/` answers for each game.
+`src/core/game.zig` says what the launcher asks of a game: its name, its engine, the media it is
+installed from, what a file or a folder is, what the engine is given to play it, and the settings the
+player can change. `src/games/` answers for each game.
 
 | File | Holds |
 |---|---|
 | `src/core/engines.zig` | What the launcher knows of an engine, with the oldest version it drives; the engines on this machine; asking a program for its version |
 | `src/core/library.zig` | The installations, and the one the launcher shows |
+| `src/core/game_settings.zig` | The game's own settings file: reading it, and changing it safely |
+| `src/core/profile.zig` | The form of that file, with the game's own rules |
+| `src/core/field.zig` | Something the player can set, as data |
 | `src/core/condition.zig` | What an installation's folder is like: whether the game is there, and can write there |
 | `src/core/state.zig` | The states of an installation, what each offers, and its words |
+| `src/core/discs.zig` | What the player gives to install the game from, a field for each medium |
 | `src/core/copy.zig` | Copying a game's folder into a new one |
 | `src/core/leftovers.zig` | The folders of copies that aren't whole yet, named in the settings |
 | `src/core/delete.zig` | Deleting a folder the launcher made |
@@ -187,6 +194,37 @@ A log older than the run is left out. The home screen then has a button that ope
 that opens the page to report a problem, both from the engine's description. Nothing outside the
 launcher opens without a click.
 
+## The game's settings
+
+A game keeps its settings in a file of its folder, which its description names together with the
+settings to offer. The launcher has no copy of them: it shows what the file of the installation
+holds, and writes each change there as the player makes it.
+
+- The file is read again when another installation is shown or the one shown moves, when the player
+  opens the settings screen, when the game ends, and before each change, so that a change made
+  elsewhere in the meantime stays.
+- A change writes the lines of the keys that changed, and nothing at all when the setting has that
+  value already. The rest of the file stays byte for byte.
+- It is written whole to a temporary file beside it, which then takes its place. A file that isn't
+  there is made at the first change. A file that is there but can't be read is never written.
+- Settings are offered for an installation that is ready to play, so that no file is made in a folder
+  that doesn't hold the game any more.
+- Nothing is written while the game runs, since the game writes the whole file as it ends. The screen
+  then shows the settings without letting the player change them. The launcher doesn't know of a game
+  started without it, as said above, and a change made during that game is lost when it ends.
+
+`src/core/profile.zig` follows OpenReliant's reader of such files, whose rules differ from those of
+`launcher.ini` (`src/core/ini.zig`): there are no comments, a byte order mark hides the first section,
+only the first section of a name and the first line of a key count, a value can stand between quotes,
+and a new file has Windows' line endings. A key the launcher writes looks as if the game had written
+it.
+
+A setting is a `Field` (`src/core/field.zig`) with its place in the file. A field has an id, a group, a
+label, an explanation, and a kind: a switch, a choice, a range, a text or a path. `Form`
+(`src/ui/form.zig`) draws any list of fields and tells what the player did. A slider or a text counts as
+one change, once the player lets go of it. The form knows nothing of a file or a game, so that other
+options can use it.
+
 ## One launcher at a time
 
 The launcher holds `launcher.lock` in its data folder while it runs. Launchers with different data
@@ -208,7 +246,7 @@ line that fits:
 | Incomplete | An install into the folder, or its deletion, didn't end: the entry has the mark `Incomplete` | Open the folder, remove from the list |
 | Not writable | A file can't be made in the folder | Copy elsewhere, Play, open the folder |
 | No engine | None was chosen, or its program is gone, too old, or something else now | Download the engine, choose one already on the machine, open the folder |
-| Ready | | Play, open the folder |
+| Ready | | Play, change the settings, open the folder |
 
 `Launcher.state` is null until the job has looked at what decides it, and Play waits for that. When the
 folder of an install that stopped lacks files, the installation is incomplete, not lost.
@@ -223,6 +261,44 @@ folder of an install that stopped lacks files, the installation is incomplete, n
 - **Finding it** gives the installation another folder and keeps the rest. It then counts as a folder
   the launcher didn't make.
 - **Removing** takes the entry out of the settings and leaves the files alone.
+
+## Recognising a disc
+
+The player gives a file for each medium that the game's description names, with the system's dialog or
+by dropping it on the field. The launcher never searches a folder for images. The game's `inspect`
+says what the file is, in a job of its own (`src/core/game.zig`):
+
+| Answer | What it is |
+|---|---|
+| `medium` | One of the game's media, with its release: known, unknown, or not told by this medium |
+| `installed`, `missing` | A folder with the installed game, or the first file it lacks |
+| `nothing` | No use for an install, and why: not an image, a file that only describes a disc, another disc, a damaged one |
+| `no_folder`, `unreadable` | Nothing is there, or the system can't read it |
+
+`src/games/starlancer.zig` knows a disc by the files on it and the release by the size of one of them,
+as OpenReliant's installer does. `src/games/disc.zig` gets the files from `sltool cd ls`, the tool in
+OpenReliant's archive, which knows an image by what it holds: neither the name nor the extension of the
+file counts. Without an engine an image can't be read. It waits, and is read once there is one.
+
+A folder that holds a disc's files is recognised as well, by the launcher itself.
+
+The extension counts for one thing: when the tool finds no image in a `.cue`, a `.ccd`, a `.sub` or a
+`.mds`, the launcher asks for the data file beside it. This is in `readImage` alone.
+
+`Discs` (`src/core/discs.zig`) holds the fields:
+
+- A second file given to a field takes the place of the first, which stops being read.
+- A disc in the wrong field goes to its own. What was there comes in exchange, or is dropped when it
+  isn't a disc of the game.
+- When its own field holds that disc already, it stays where it is and is said to be given twice.
+- An installed game is offered as one to add to the list.
+
+`Discs.request` gives what an install needs: the path of each medium, and the release. It is null
+while a medium is missing or being read, or when the release isn't known. A release on one disc
+needs no second.
+
+**Unverified:** the checks used images made by hand, with the sizes OpenReliant gives. A disc image
+that was cut short is recognised, since the tool reads only the disc's folders.
 
 ## Copying a game
 
@@ -322,6 +398,8 @@ the user (`src/platform/user_folder.zig`).
 | `engines/` | The engines the launcher downloaded, as `<engine>/<version>/` |
 | `downloads/` | What isn't finished yet. Deleted when it is empty |
 | `cache/`, `games/` | Named for later, and not made yet |
+
+The launcher also writes the game's settings file, in the game's folder.
 
 `src/core/settings.zig` reads `launcher.ini` and writes it, through a temporary file that then takes
 its place. `src/core/ini.zig` changes the lines of the keys that change and leaves the others as they

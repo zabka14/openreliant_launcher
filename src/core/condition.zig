@@ -21,18 +21,23 @@ pub const Condition = union(enum) {
     pub fn dupe(condition: Condition, arena: Allocator) Allocator.Error!Condition {
         return switch (condition) {
             .writable, .read_only => condition,
-            .absent => |found| .{ .absent = switch (found) {
-                .installed => |folder| .{ .installed = try arena.dupe(u8, folder) },
-                .missing => |file| .{ .missing = try arena.dupe(u8, file) },
-                .no_folder, .unreadable => found,
-            } },
+            .absent => |found| .{
+                .absent = switch (found) {
+                    .installed => |folder| .{ .installed = try arena.dupe(u8, folder) },
+                    .missing => |file| .{ .missing = try arena.dupe(u8, file) },
+                    .no_folder, .unreadable => found,
+                    // What the state says of these needs no names.
+                    .medium => |medium| .{ .medium = .{ .medium = medium.medium, .edition = .untold } },
+                    .nothing => .{ .nothing = .no_engine },
+                },
+            },
         };
     }
 };
 
 /// Looks at the folder `path`, where `game` should be. It leaves nothing in the folder.
 pub fn look(arena: Allocator, io: Io, game: *const Game, path: []const u8) contract.InspectError!Condition {
-    const found = try game.inspect(arena, io, path);
+    const found = try game.inspect(arena, io, path, null);
     // The engine is given this folder, and doesn't look inside it.
     if (found != .installed or !std.mem.eql(u8, found.installed, path)) return .{ .absent = found };
     tryWriting(io, path) catch |err| return switch (err) {

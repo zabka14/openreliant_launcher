@@ -14,6 +14,13 @@ pub fn title(words: []const u8) void {
     label(theme.text_strong, words);
 }
 
+/// The name of a group of controls.
+pub fn heading(words: []const u8) void {
+    fonts.push(.semibold, fonts.size.body);
+    defer fonts.pop();
+    label(theme.text_strong, words);
+}
+
 /// Text that wraps at the slot's width.
 pub fn text(words: []const u8) void {
     c.ImGui_PushTextWrapPos(0);
@@ -57,6 +64,8 @@ pub const Choice = struct {
     none: []const u8,
     /// A discreet line under the value.
     detail: ?[]const u8 = null,
+    /// Whether the value is something wrong, to tell in the colour of problems.
+    wrong: bool = false,
     /// The button's words.
     button: []const u8,
     enabled: bool = true,
@@ -74,7 +83,7 @@ pub fn choice(options: Choice) bool {
     c.ImGui_BeginGroup();
     c.ImGui_PushTextWrapPos(button_x - gui.px(24));
     note(options.label);
-    label(if (options.value == null) theme.text_off else theme.text, options.value orelse options.none);
+    label(if (options.value == null) theme.text_off else if (options.wrong) theme.problem else theme.text, options.value orelse options.none);
     if (options.detail) |detail| note(detail);
     c.ImGui_PopTextWrapPos();
     c.ImGui_EndGroup();
@@ -84,8 +93,35 @@ pub fn choice(options: Choice) bool {
     const pressed = button(options.button, .{ .enabled = options.enabled, .width = 112 });
     // Ends the button's line, whose height would move the text that comes next.
     c.ImGui_NewLine();
-    c.ImGui_SetCursorPos(.{ .x = start.x, .y = start.y + @max(height, gui.px(button_height)) + gui.px(20) });
+    c.ImGui_SetCursorPos(.{ .x = start.x, .y = start.y + @max(height, gui.px(button_height)) });
+    // The gap is an item, since ImGui wants one where the slot ends.
+    c.ImGui_Dummy(.{ .x = 0, .y = @max(0, gui.px(20) - c.ImGui_GetStyle().*.ItemSpacing.y) });
     return pressed;
+}
+
+/// The part of the slot that the controls drawn since `begin` take, over its whole width.
+pub const Area = struct {
+    start: c.ImVec2,
+    width: f32,
+
+    pub fn begin() Area {
+        return .{ .start = c.ImGui_GetCursorScreenPos(), .width = c.ImGui_GetContentRegionAvail().x };
+    }
+
+    /// Whether the point is in it. A part scrolled out of the slot doesn't count.
+    pub fn holds(area: Area, x: f32, y: f32) bool {
+        const end: c.ImVec2 = .{ .x = area.start.x + area.width, .y = c.ImGui_GetCursorScreenPos().y };
+        if (!c.ImGui_IsRectVisible(area.start, end)) return false;
+        const slot = c.ImGui_GetWindowPos();
+        const slot_height = c.ImGui_GetWindowSize().y;
+        return x >= area.start.x and x < end.x and y >= @max(area.start.y, slot.y) and y < @min(end.y, slot.y + slot_height);
+    }
+};
+
+/// Ends a line of buttons in the middle of a slot, for what comes under it.
+pub fn endLine() void {
+    c.ImGui_NewLine();
+    c.ImGui_Dummy(.{ .x = 0, .y = gui.px(12) });
 }
 
 pub const button_height = 44;
@@ -101,11 +137,15 @@ pub const ButtonOptions = struct {
     enabled: bool = true,
     /// In the design's pixels. By default the main button has its own, and another fits its words.
     width: ?f32 = null,
+    /// Tells apart the buttons of a slot that have the same words.
+    id: usize = 0,
 };
 
 /// A button, and whether the player pressed it. Buttons drawn one after the other stand side by
 /// side in the slot.
 pub fn button(words: []const u8, options: ButtonOptions) bool {
+    c.ImGui_PushIDInt(@intCast(options.id));
+    defer c.ImGui_PopID();
     c.ImGui_BeginDisabled(!options.enabled);
     defer c.ImGui_EndDisabled();
     const colored = options.kind == .main and options.enabled;

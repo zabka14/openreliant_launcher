@@ -2,6 +2,8 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const Value = @import("../core/field.zig").Value;
+const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
 const Screen = @import("screens.zig").Screen;
 
@@ -14,12 +16,21 @@ pub const View = struct {
     go: ?Screen = null,
     /// Set to start the game.
     play: bool = false,
+    /// Set to change one of the game's settings.
+    set: ?struct { setting: *const Setting, value: Value } = null,
     /// Set to download the engine.
     download: bool = false,
     /// Set to stop the download.
     cancel_download: bool = false,
     /// Set to open the system's dialog. `App.picked` takes what the player chose there.
     pick: ?Pick = null,
+    /// What the player dropped on the window during this frame, and where: in ImGui's pixels.
+    drop: ?Drop = null,
+    /// Set to the place of the medium whose field took the drop. What is dropped with a first file is
+    /// for the fields that follow.
+    drop_disc: ?usize = null,
+    /// Set to add the installed game that was given for this medium.
+    add_from_disc: ?usize = null,
     /// Set to the id of another installation, to show that one.
     select: ?[]const u8 = null,
     /// Set to give the installation shown another name.
@@ -35,6 +46,8 @@ pub const View = struct {
     /// Set, when the player clicked for it alone, to open something outside the launcher.
     open: ?Open = null,
 };
+
+pub const Drop = struct { x: f32, y: f32 };
 
 pub const Open = union(enum) {
     /// A text file, by its path.
@@ -54,7 +67,7 @@ pub const Pick = struct {
     /// The folder the dialog opens on.
     start: ?[]const u8 = null,
 
-    pub const What = enum {
+    pub const What = union(enum) {
         game_folder,
         engine_program,
         /// Where the installation shown is now.
@@ -63,6 +76,10 @@ pub const Pick = struct {
         copy_folder,
         /// The folder to copy the installation shown in, as another installation.
         duplicate_folder,
+        /// The place of the medium that it is for, in the game's `media`.
+        disc: usize,
+        /// The path one of the game's settings holds.
+        game_setting: *const Setting,
     };
 
     pub const Filter = struct {
