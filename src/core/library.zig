@@ -5,7 +5,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const Condition = @import("condition.zig").Condition;
-const Game = @import("game.zig").Game;
+const contract = @import("game.zig");
+const Game = contract.Game;
 const paths = @import("paths.zig");
 const settings_file = @import("settings.zig");
 const Settings = settings_file.Settings;
@@ -32,6 +33,8 @@ pub const Installation = struct {
     /// What the folder was like when the launcher last looked, which the settings don't keep. Null
     /// until it has looked.
     condition: ?Condition = null,
+    /// The media whose part the folder lacked then. The game can be played without them.
+    missing: contract.MediaSet = .empty,
 
     /// Whether there is a whole game in the folder to copy.
     pub fn isWhole(installation: Installation) bool {
@@ -285,6 +288,11 @@ pub const Library = struct {
     pub fn setCondition(library: *Library, id: []const u8, condition: Condition) Allocator.Error!void {
         const installation = &library.items.items[library.indexOf(id) orelse return];
         installation.condition = try condition.dupe(library.memory.allocator());
+    }
+
+    /// Notes which media the folder of the installation `id` was found to lack.
+    pub fn setMissing(library: *Library, id: []const u8, missing: contract.MediaSet) void {
+        library.items.items[library.indexOf(id) orelse return].missing = missing;
     }
 
     /// Gives the installation `id` the engine whose id is `engine`, or none of its own.

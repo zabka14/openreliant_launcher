@@ -65,6 +65,8 @@ pub const Flow = struct {
             .medium => |medium| flow.phase = .{ .waiting = medium },
             .warning => |warning| try flow.warnings.append(flow.gpa, warning),
             .log => |path| flow.log = path,
+            // These are for the launcher.
+            .making, .left, .missing => {},
             .ended => |outcome| flow.phase = switch (outcome) {
                 .done => .done,
                 .failed => |failure| .{ .failed = failure },

@@ -2,6 +2,7 @@
 //! and the interface alone: what it shows comes from here, and what it wants done, such as opening
 //! another screen or starting the game, it asks for here, and the program does it (`src/app.zig`).
 
+const Completion = @import("../core/completion.zig").Completion;
 const Value = @import("../core/field.zig").Value;
 const Setting = @import("../core/game_settings.zig").Setting;
 const Launcher = @import("../core/launcher.zig").Launcher;
@@ -44,6 +45,14 @@ pub const View = struct {
     /// Set to the place of the medium whose field took the drop. What is dropped with a first file is
     /// for the fields that follow.
     drop_disc: ?usize = null,
+    /// The same, for the discs to add to the installation shown.
+    drop_added: ?usize = null,
+    /// Set to say what becomes of the text of the installation shown, when something is added to it.
+    set_text: ?Completion.Text = null,
+    /// Set to forget the translation given to add.
+    clear_translation: bool = false,
+    /// Set to add what the player gave to the installation shown.
+    complete: bool = false,
     /// Set to add the installed game that was given for this medium.
     add_from_disc: ?usize = null,
     /// Set to change the option at this place in the game's install options.
@@ -108,6 +117,10 @@ pub const Pick = struct {
         install_folder,
         /// The place of the medium that it is for, in the game's `media`.
         disc: usize,
+        /// The same, to add to the installation shown.
+        added_disc: usize,
+        /// The translation to add to it.
+        added_translation,
         /// The path of the option at this place in the game's install options.
         install_option: usize,
         /// The path one of the game's settings holds.

@@ -85,8 +85,8 @@ pub const Library = struct {
             const pressed = list.row(.{
                 .name = installation.name,
                 .detail = installation.folder,
-                .state = if (state) |known| known.label() else strings.home.checking,
-                .alert = if (state) |known| known != .ready else false,
+                .state = if (state) |known| known.label(gui.frameArena(), installation.game) catch @panic("out of memory") else strings.home.checking,
+                .alert = if (state) |known| known.needsCare() else false,
                 .selected = selected,
                 .enabled = launcher.canPick(),
             });
@@ -126,6 +126,9 @@ pub const Library = struct {
         if (widgets.button(strings.library.rename, .{})) screen.renaming = .init(installation.name);
         if (installation.isWhole()) if (widgets.button(strings.library.duplicate, .{ .enabled = launcher.canPick() })) {
             view.pick = .{ .what = .duplicate_folder, .kind = .folder, .start = std.fs.path.dirname(installation.folder) };
+        };
+        if (launcher.allowsCompletion()) if (widgets.button(strings.complete.open, .{ .enabled = launcher.canPick() })) {
+            view.go = .complete;
         };
         // A folder that is gone can't be opened.
         const state = launcher.stateOf(installation);

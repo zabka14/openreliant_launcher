@@ -66,7 +66,11 @@ pub const Home = struct {
             defer page.close();
             drawActions(view);
             if (launcher.notice) |notice| {
-                if (notice.kind == .install_failed and launcher.installing != null) {
+                const of_install = switch (notice.kind) {
+                    .install_failed, .completion_failed, .translation_refused => true,
+                    else => false,
+                };
+                if (of_install and launcher.installing != null) {
                     if (widgets.button(strings.home.show_install, .{})) view.go = .installing;
                 }
                 if (notice.log) |path| if (widgets.button(strings.home.open_log, .{})) {
@@ -103,6 +107,7 @@ pub const Home = struct {
             const words = switch (action) {
                 .play => strings.common.play,
                 .change_settings => strings.actions.change_settings,
+                .complete => strings.actions.complete,
                 .locate => strings.actions.locate,
                 .copy => strings.actions.copy,
                 .download_engine => gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name }),
@@ -114,7 +119,7 @@ pub const Home = struct {
                 .play => launcher.canPlay(),
                 .download_engine => launcher.canDownload(),
                 .open_folder, .change_settings => true,
-                .locate, .copy, .choose_engine, .remove => launcher.canPick(),
+                .complete, .locate, .copy, .choose_engine, .remove => launcher.canPick(),
             };
             // An update stands next to Play.
             defer if (action == .play) drawUpdate(view);
@@ -125,6 +130,7 @@ pub const Home = struct {
             switch (action) {
                 .play => view.play = true,
                 .change_settings => view.go = .settings,
+                .complete => view.go = .complete,
                 .locate => view.pick = .{ .what = .moved_folder, .kind = .folder, .start = if (folder) |path| std.fs.path.dirname(path) else null },
                 .copy => view.pick = .{ .what = .copy_folder, .kind = .folder },
                 .download_engine => view.download = true,
@@ -217,7 +223,7 @@ pub const Home = struct {
         if (busy(launcher)) |words| return words;
         const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = launcher.game.name });
         const state = launcher.state() orelse return strings.home.checking;
-        if ((state == .no_engine or state == .ready) and launcher.getting != null) return strings.home.getting;
+        if ((state == .no_engine or !state.needsCare()) and launcher.getting != null) return strings.home.getting;
         return state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory");
     }
 };
@@ -248,7 +254,7 @@ pub fn busy(launcher: *const Launcher) ?[]const u8 {
     if (launcher.installRuns()) {
         const running = &launcher.installing.?;
         if (running.job.isCanceled()) return strings.home.canceling;
-        return gui.fill(strings.installing.running, .{ .game = game, .folder = running.folder });
+        return gui.fill(installing.runningWords(running), .{ .game = game, .folder = running.folder });
     }
     if (launcher.copying) |copying| {
         if (copying.job.isCanceled()) return strings.home.stopping;

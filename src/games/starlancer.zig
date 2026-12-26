@@ -24,6 +24,12 @@ pub const game: Game = .{
     .folder = suggested_folder,
     .room = installer.room,
     .install = installer.install,
+    .completion = .{
+        .lacks = "the movies",
+        .text_medium = 0,
+        .missing = installer.missing,
+        .run = installer.complete,
+    },
     .arguments = arguments,
     .settings = @import("starlancer_settings.zig").described,
 };
@@ -87,7 +93,7 @@ fn mediumOf(io: Io, disc: Disc) !?contract.Medium.Found {
 
 /// The files a folder needs to count as the game, which are the ones OpenReliant looks for before it
 /// starts, in its order. Each comes with the other names it goes by.
-const needed = [_][]const []const u8{
+pub const needed = [_][]const []const u8{
     &.{"resource.hog"},
     &.{"tcachehw.dat"},
     &.{"shipstats.bin"},

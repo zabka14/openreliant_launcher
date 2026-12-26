@@ -160,7 +160,8 @@ pub const installing = struct {
     pub const running = "Installing {game} in {folder}. You can use the launcher meanwhile.";
     pub const waiting = "The install needs {medium} to go on.";
     pub const done = "{game} is installed in {folder}.";
-    pub const without = "{medium} isn't installed. The game works without it, but lacks what is on it.";
+    pub const without = "{medium} isn't installed. The game works without it, but lacks what is on it. You can add it later.";
+    pub const without_translation = "The game keeps its own text, because the translation wasn't added. {reason} You can add one later.";
     pub const said = "{engine} said: {text}";
     pub const canceled = "The install was stopped, so {game} can't be played yet.";
     pub const runs = "In progress";
@@ -173,9 +174,33 @@ pub const installing = struct {
     pub const show_steps = "Show steps";
 };
 
+/// The screen that adds something to an installed game, `src/screens/complete.zig`, and what the screen
+/// of the install says of it.
+pub const complete = struct {
+    pub const open = "Discs and text";
+    pub const title = "Add to {game}";
+    pub const about = "Your settings, mods and saved games stay as they are.";
+    pub const discs = "Discs";
+    pub const text = "Text";
+    pub const missing = "Not installed yet";
+    pub const installed = "Installed already. Give it again only to repair it.";
+    pub const needed = "Needed again to bring the original text back";
+    pub const language = "Language";
+    pub const keep = "As it is";
+    pub const translation = "Fan translation";
+    pub const original = "Original text";
+    pub const from_disc = "A translation replaces the original text, which only {medium} still has. Give that disc again, of the release you installed.";
+    pub const start = "Add";
+    pub const running = "Adding to {game} in {folder}. You can use the launcher meanwhile.";
+    pub const done = "Everything you chose is now in {folder}.";
+    pub const canceled = "Nothing was added. {game} is as it was.";
+    pub const kept = "{game} is as it was.";
+};
+
 /// The question before the launcher closes, in `src/screens/confirm.zig`.
 pub const closing = struct {
     pub const title = "Close the launcher?";
+    pub const complete = "Something is being added to {game}. Closing stops that, and leaves the game as it was.";
     pub const install = "{game} is being installed. Closing stops the install, and the game can't be played until it is installed again.";
     pub const copy = "{game} is being copied. Closing stops the copy, and removes what was copied.";
     pub const delete = "The files of {game} are being deleted. Closing stops that halfway: the files already deleted are gone, and the game can't be played.";
@@ -220,6 +245,7 @@ pub const library = struct {
 /// The states of an installation in a word or two, for a list of them.
 pub const state_labels = struct {
     pub const ready = "Ready";
+    pub const partial = "Without {lacks}";
     pub const incomplete = "Incomplete";
     pub const not_found = "Not found";
     pub const not_writable = "Not writable";
@@ -229,6 +255,7 @@ pub const state_labels = struct {
 /// The states of an installation (`src/core/state.zig`): why it is in one, and what to do about it.
 pub const states = struct {
     pub const ready = "Ready to play.";
+    pub const partial = "Ready to play, without {lacks} of {media}. You can add them.";
     pub const incomplete = "{game} can't be played: its install, or its deletion, didn't finish.";
     pub const gone = "The folder of {game} isn't there any more. Find where it is now, or remove it from the list.";
     pub const missing = "The folder doesn't hold {game} any more: {file} is missing. Find where the game is now, or remove it from the list.";
@@ -243,6 +270,7 @@ pub const states = struct {
 /// What the player can do with an installation, on buttons.
 pub const actions = struct {
     pub const change_settings = "Settings";
+    pub const complete = "Add what is missing";
     pub const locate = "Find it";
     pub const copy = "Copy elsewhere";
     pub const download_engine = "Download {engine}";
@@ -270,6 +298,9 @@ pub const problems = struct {
     pub const game_failed = "{game} stopped with an error.";
     pub const game_failed_why = "{game} stopped with an error: {reason}";
     pub const install_unkept = "Nothing was installed, because the launcher can't save its list of installations: {reason}.";
+    pub const no_room_to_add = "The disk of {folder} doesn't have enough room: this needs {needed} for a while, and {free} is free. Make room on it, then try again.";
+    pub const no_folder_to_add = "Nothing was added, because {folder} can't be used now: {reason}.";
+    pub const no_game_to_add = "Nothing was added, because {folder} doesn't hold {game} any more.";
     pub const not_opened = "{what} can't be opened: {reason}.";
     pub const not_kept = "Your choices can't be saved, and will be lost when the launcher closes: {reason}.";
     pub const game_settings_unread = "{file} can't be read: {reason}. The settings can't be changed.";
@@ -345,6 +376,8 @@ pub const install_problems = struct {
     pub const damaged_after = "{medium} can't be read to its end: the install stopped after {file}. Its image is damaged or incomplete. Copy it or make it again.";
     pub const lacks = "{medium} doesn't have {file}, which the game needs. Choose another image of it.";
     pub const unwritable = "The folder can't be written, so {game} isn't installed: {reason}. Choose another folder.";
+    pub const unwritable_added = "The game's folder can't be written, so nothing was added: {reason}. Close the programs that use it, and try again.";
+    pub const full_added = "The disk is full, so nothing was added. Make room on it, then try again.";
     pub const busy = "Another program uses a disc image or the game's folder. Close it and try again.";
     pub const full = "The disk is full. Make room on it, or choose a folder on another disk.";
     pub const unstartable = "{engine}'s installer can't be run: {reason}.";
@@ -361,6 +394,15 @@ pub const install_log = struct {
         \\Folder:  {folder}
         \\
     ;
+    pub const completion =
+        \\Added to {game}
+        \\
+        \\Engine:  {engine}
+        \\Started: {started}
+        \\Folder:  {folder}
+        \\
+    ;
+    pub const original = "Text:    the game's own\n";
     pub const source = "{medium}:  {path}\n";
     pub const unknown_release = "Release: unknown\n";
     pub const translation = "Text:    {path}\n";

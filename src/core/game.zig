@@ -17,6 +17,9 @@ const installs = @import("install.zig");
 const Option = @import("options.zig").Option;
 const SettingsFile = @import("game_settings.zig").Description;
 
+/// Some of a game's media, each by its place in the game's `media`.
+pub const MediaSet = std.bit_set.Integer(8);
+
 pub const Game = struct {
     /// What the launcher's settings call the game. It never changes, and is made of small letters,
     /// digits and hyphens, so that it can also name a section or a folder.
@@ -44,6 +47,8 @@ pub const Game = struct {
     /// checked that the folder holds what was asked for. When the job is cancelled it stops whatever
     /// it started, and passes `error.Canceled` on.
     install: *const fn (run: *installs.Run, order: Order) InspectError!installs.Outcome,
+    /// What can be added to the game once it is installed, for a game that allows it.
+    completion: ?Completion = null,
     /// What the engine is given to play the game installed in `folder`.
     arguments: *const fn (arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8,
     /// The game's settings the player can change here, for a game that keeps them in a file the
@@ -64,6 +69,21 @@ pub const Medium = struct {
         medium: usize,
         edition: Edition,
     };
+};
+
+/// How an installed game gets what its install left out.
+pub const Completion = struct {
+    /// What an installation lacks when it was made without one of the media, to follow "without". The
+    /// game can be played all the same.
+    lacks: []const u8,
+    /// The medium that the game's own text is on, by its place in `media`.
+    text_medium: usize,
+    /// The media whose part isn't in the folder of the installed game, or isn't whole.
+    missing: *const fn (io: Io, folder: []const u8) Io.Cancelable!MediaSet,
+    /// Adds what the request asks for to the game installed in the order's folder, and tells `run` as
+    /// `Game.install` does. Whatever stops it, the game can still be played: a file is replaced only by
+    /// a whole one.
+    run: *const fn (run: *installs.Run, order: Order) InspectError!installs.Outcome,
 };
 
 /// The game as it was sold in some countries.
@@ -94,6 +114,9 @@ pub const Request = struct {
     /// A translation to put over the game's text: the folder that holds its files, or the program that
     /// installs it. The program is read, and never run.
     translation: ?[]const u8 = null,
+    /// Whether an installed game gets its own text back, in place of a translation. The medium that has
+    /// it is in `sources`.
+    original_text: bool = false,
 
     pub const Source = struct {
         /// Its place in the game's `media`.

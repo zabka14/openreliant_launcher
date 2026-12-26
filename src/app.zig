@@ -73,6 +73,8 @@ pub const App = struct {
             .duplicate_folder => try app.launcher.duplicate(path),
             .install_folder => try app.launcher.pickDestination(path),
             .disc => |index| try app.launcher.pickDisc(index, path),
+            .added_disc => |index| try app.launcher.pickAddedDisc(index, path),
+            .added_translation => try app.launcher.completion.giveTranslation(path),
             .install_option => |index| try app.launcher.setOption(index, .{ .path = path }),
         }
     }
@@ -115,6 +117,13 @@ pub const App = struct {
             const count = app.launcher.discs.game.media.len;
             for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickDisc(index % count, path);
         };
+        if (view.drop_added) |first| if (dropped) |drop| {
+            const count = app.launcher.completion.discs.game.media.len;
+            for (drop.paths[0..@min(count, drop.paths.len)], first..) |path, index| try app.launcher.pickAddedDisc(index % count, path);
+        };
+        if (view.set_text) |text| app.launcher.completion.text = text;
+        if (view.clear_translation) try app.launcher.completion.giveTranslation("");
+        if (view.complete) try app.launcher.complete();
         if (view.add_from_disc) |index| try app.launcher.addFromDisc(index);
         if (view.set_option) |change| try app.launcher.setOption(change.index, change.value);
         if (view.install) try app.launcher.install();

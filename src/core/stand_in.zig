@@ -47,7 +47,23 @@ pub const Program = struct {
 
     pub const Reply = struct { stdout: []const u8 = "", stderr: []const u8 = "", exit: u8 = 0 };
 
-    /// What it does from now on when asked for `name`: `version`, `install` or `play`.
+    /// Makes it write these files, each a name and what it holds, in the folder that it is given when it
+    /// is asked for `name`, in place of those it wrote before.
+    pub fn makes(program: *Program, name: []const u8, files: []const [2][]const u8) !void {
+        const folder = try std.mem.concat(program.arena(), u8, &.{ name, ".files" });
+        try program.tmp.dir.deleteTree(testing.io, folder);
+        if (files.len == 0) return;
+        try program.tmp.dir.createDir(testing.io, folder, .default_dir);
+        for (files) |file| try program.tmp.dir.writeFile(testing.io, .{ .sub_path = try std.fs.path.join(program.arena(), &.{ folder, file[0] }), .data = file[1] });
+    }
+
+    /// The arguments it was last given when it was asked for `name`. Null when it never was.
+    pub fn argumentsOf(program: *Program, name: []const u8) !?[]const u8 {
+        const file = try std.mem.concat(program.arena(), u8, &.{ name, ".arguments.txt" });
+        return program.tmp.dir.readFileAlloc(testing.io, file, program.arena(), .unlimited) catch |err| if (err == error.FileNotFound) null else err;
+    }
+
+    /// What it does from now on when asked for `name`: `version`, `install`, `translate` or `play`.
     pub fn reply(program: *Program, name: []const u8, what: Reply) !void {
         const exit = try std.fmt.allocPrint(program.arena(), "{d}", .{what.exit});
         for ([_]struct { []const u8, []const u8 }{ .{ "stdout", what.stdout }, .{ "stderr", what.stderr }, .{ "exit", exit } }) |part| {
@@ -166,6 +182,7 @@ pub const game: Game = .{
     .folder = "Stand-in",
     .room = room,
     .install = install,
+    .completion = .{ .lacks = "the films", .text_medium = 0, .missing = missing, .run = complete },
     .arguments = arguments,
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
 };
@@ -233,6 +250,8 @@ pub const Script = struct {
         tell_request,
         /// Asks for a medium, and says what it got.
         ask: usize,
+        /// Has the settings name a folder of this name in the game's, as one that is about to be made.
+        make_folder: []const u8,
         /// Runs until the install is cancelled.
         stay,
     };
@@ -257,15 +276,42 @@ fn install(run: *installs.Run, order: contract.Order) contract.InspectError!inst
             var text: std.ArrayList(u8) = .empty;
             for (order.request.sources) |source| try text.print(run.job.arena(), "{d} ", .{source.medium});
             const release = if (order.request.release) |known| known.name else "unknown";
-            try run.line(try std.fmt.allocPrint(run.job.arena(), "{s}{s}, {s}", .{ text.items, release, order.request.translation orelse "no translation" }));
+            try run.line(try std.fmt.allocPrint(run.job.arena(), "{s}{s}, {s}", .{ text.items, release, order.request.translation orelse if (order.request.original_text) "original text" else "no translation" }));
         },
         .ask => |medium| switch (try run.medium(medium)) {
             .path => |path| try run.line(path),
+            .noted => {},
             .without => try run.line("without"),
+        },
+        .make_folder => |name| {
+            const path = try std.fs.path.join(run.job.arena(), &.{ order.folder, name });
+            try run.making(path);
+            Io.Dir.cwd().createDirPath(io, path) catch {};
         },
         .stay => while (true) try io.sleep(.fromMilliseconds(5), .awake),
     };
     return script.outcome;
+}
+
+/// The file in the game's folder that says that the game lacks what disc 2 holds.
+pub const lacks_disc_2 = "no-disc-2";
+
+fn missing(io: Io, folder: []const u8) Io.Cancelable!contract.MediaSet {
+    var media: contract.MediaSet = .empty;
+    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    const path = std.fmt.bufPrint(&buffer, "{s}{c}{s}", .{ folder, std.fs.path.sep, lacks_disc_2 }) catch return media;
+    if (Io.Dir.cwd().access(io, path, .{})) |_| media.set(1) else |err| if (err == error.Canceled) return error.Canceled;
+    return media;
+}
+
+/// Plays `script`, and adds disc 2 when it ends well.
+fn complete(run: *installs.Run, order: contract.Order) contract.InspectError!installs.Outcome {
+    const outcome = try install(run, order);
+    if (outcome == .done) for (order.request.sources) |source| if (source.medium == 1) {
+        const file = try std.fs.path.join(run.job.arena(), &.{ order.folder, lacks_disc_2 });
+        Io.Dir.cwd().deleteFile(run.job.io, file) catch {};
+    };
+    return outcome;
 }
 
 /// What the text of a file says it is an image of. `disc_waits` is one that takes time to read: for as

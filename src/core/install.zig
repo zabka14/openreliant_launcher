@@ -28,6 +28,12 @@ pub const Event = union(enum) {
     warning: Warning,
     /// The file that keeps the log.
     log: []const u8,
+    /// A question, for the settings to name this folder before it is made (`leftovers.zig`).
+    making: []const u8,
+    /// This folder, which the job had made, couldn't be removed.
+    left: []const u8,
+    /// The media whose part isn't in the game's folder, once the game is installed or completed.
+    missing: contract.MediaSet,
     /// The last event, unless the install was cancelled.
     ended: Outcome,
 };
@@ -45,12 +51,16 @@ pub const Answer = union(enum) {
     path: []const u8,
     /// Go on without it.
     without,
+    /// The settings name the folder.
+    noted,
 };
 
 /// Something the player should know, which doesn't stop the install.
 pub const Warning = union(enum) {
     /// The installation lacks what the medium at this place in the game's `media` holds.
     without_medium: usize,
+    /// The game is installed, and the translation isn't, for this reason.
+    without_translation: Failure,
 };
 
 pub const Outcome = union(enum) { done, failed: Failure };
@@ -107,6 +117,8 @@ pub const Command = struct {
     engine: []const u8,
     /// The folder that keeps the logs. Null keeps none.
     logs: ?[]const u8,
+    /// Whether it adds something to a game that is installed, with `Completion.run`.
+    completes: bool = false,
 };
 
 /// What a game's description tells of its install as it goes.
@@ -142,6 +154,12 @@ pub const Run = struct {
         return run_.job.ask(.{ .medium = index });
     }
 
+    /// Has the settings name the folder `path`, which is about to be made, so that the next launcher
+    /// deletes it if this one stops.
+    pub fn making(run_: *Run, path: []const u8) Io.Cancelable!void {
+        _ = try run_.job.ask(.{ .making = path });
+    }
+
     /// The install matters more than its log: one that can't be written goes on without it.
     fn write(run_: *Run, text: []const u8) Io.Cancelable!void {
         const file = run_.log orelse return;
@@ -164,10 +182,18 @@ pub fn run(job: *Install, command: Command) Io.Cancelable!void {
         },
         error.OutOfMemory => Outcome{ .failed = .{ .why = .{ .unstartable = err } } },
     };
+    // What was added is in place: a cancel that comes now is too late, and the launcher is told so.
+    const protection = job.io.swapCancelProtection(if (command.completes and outcome == .done) .blocked else .unblocked);
+    defer _ = job.io.swapCancelProtection(protection);
+    if (outcome == .done) if (command.game.completion) |completion| {
+        const missing = try completion.missing(job.io, command.order.folder);
+        if (command.completes) job.sendLast(.{ .missing = missing }) else try job.send(.{ .missing = missing });
+    };
     try run_.write(switch (outcome) {
         .done => strings.install_log.done,
         .failed => strings.install_log.failed,
     });
+    if (command.completes and outcome == .done) return job.sendLast(.{ .ended = outcome });
     try job.send(.{ .ended = outcome });
 }
 
@@ -184,13 +210,13 @@ fn install(run_: *Run, command: Command) contract.InspectError!Outcome {
             else => {},
         }
     }
-    return command.game.install(run_, command.order);
+    return if (command.completes) command.game.completion.?.run(run_, command.order) else command.game.install(run_, command.order);
 }
 
 fn heading(arena: Allocator, command: Command, started: Io.Timestamp) Allocator.Error![]const u8 {
     const texts = strings.install_log;
     var text: std.ArrayList(u8) = .empty;
-    try text.appendSlice(arena, try strings.fill(arena, texts.heading, .{
+    try text.appendSlice(arena, try strings.fill(arena, if (command.completes) texts.completion else texts.heading, .{
         .game = command.game.name,
         .engine = command.engine,
         .started = try kept.Moment.of(started).words(arena),
@@ -202,6 +228,7 @@ fn heading(arena: Allocator, command: Command, started: Io.Timestamp) Allocator.
     }));
     if (command.order.request.sources.len > 0 and command.order.request.release == null) try text.appendSlice(arena, texts.unknown_release);
     if (command.order.request.translation) |path| try text.appendSlice(arena, try strings.fill(arena, texts.translation, .{ .path = path }));
+    if (command.order.request.original_text) try text.appendSlice(arena, texts.original);
     try text.append(arena, '\n');
     return text.items;
 }

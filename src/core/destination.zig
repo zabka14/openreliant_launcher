@@ -15,7 +15,7 @@ const stand_in = @import("stand_in.zig");
 
 /// The room to leave on the disk, in bytes: the disk may hold the files in larger pieces than they are,
 /// and the game needs room for what it writes.
-const margin = 200_000_000;
+pub const margin = 200_000_000;
 
 /// What a folder is like, to install in.
 pub const Found = union(enum) {

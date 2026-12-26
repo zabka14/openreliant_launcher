@@ -1,10 +1,13 @@
 //! A program that stands in for the engine in the tests. It plays the replies a test puts beside it
 //! (`stand_in.Program`), and never runs in the launcher.
 //!
-//! Its first argument picks the reply: `version` for `--version`, `install` for `install`, and
-//! `play` for anything else. From its own folder it then:
+//! Its first argument picks the reply: `version` for `--version`, `install` for `install`, or
+//! `translate` when that comes with `--translation`, and `play` for anything else. From its own folder
+//! it then:
 //!
-//! - writes the arguments it was given to `arguments.txt`, one on each line;
+//! - writes the arguments it was given to `arguments.txt` and `<reply>.arguments.txt`, one on each line;
+//! - copies the files of the folder `<reply>.files`, where there is one, into the folder its last
+//!   argument names;
 //! - copies `<reply>.stdout.txt` and `<reply>.stderr.txt`, where they exist, to its outputs;
 //! - starts itself again where there is a file named `starts`: that one writes `another.txt`, waits in
 //!   the same way, and writes `another-ended.txt`;
@@ -37,11 +40,21 @@ pub fn main(init: std.process.Init) !u8 {
 
     var given: std.ArrayList(u8) = .empty;
     for (args[1..]) |arg| try given.print(arena, "{s}\n", .{arg});
+    const translates = for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "--translation")) break true;
+    } else false;
+    const reply = if (std.mem.eql(u8, first, "--version")) "version" else if (!std.mem.eql(u8, first, "install")) "play" else if (translates) "translate" else "install";
+    try folder.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(arena, "{s}.arguments.txt", .{reply}), .data = given.items });
+    if (folder.openDir(io, try std.fmt.allocPrint(arena, "{s}.files", .{reply}), .{ .iterate = true })) |files| {
+        var target = try Io.Dir.cwd().openDir(io, args[args.len - 1], .{});
+        defer target.close(io);
+        var entries = files.iterate();
+        while (try entries.next(io)) |entry| try files.copyFile(entry.name, target, entry.name, io, .{});
+    } else |_| {}
     // Written whole under another name first: a test waits for the file, then reads it.
     try folder.writeFile(io, .{ .sub_path = "arguments.part", .data = given.items });
     try folder.rename("arguments.part", folder, "arguments.txt", io);
 
-    const reply = if (std.mem.eql(u8, first, "--version")) "version" else if (std.mem.eql(u8, first, "install")) "install" else "play";
     for ([_]struct { []const u8, Io.File }{ .{ "stdout", .stdout() }, .{ "stderr", .stderr() } }) |output| {
         const name, const file = output;
         const text = try read(io, arena, folder, try std.fmt.allocPrint(arena, "{s}.{s}.txt", .{ reply, name })) orelse continue;

@@ -47,10 +47,10 @@ pub const Command = struct {
 };
 
 /// What the folder of a copy that isn't whole has after its name.
-const unfinished = ".partial";
+pub const unfinished = ".partial";
 /// Where the files go in that folder. A game is looked for in a folder and in those directly in it,
 /// so it isn't found this far down if the launcher stops halfway.
-const inside_first = "unfinished";
+pub const inside_first = "unfinished";
 const inside = inside_first ++ std.fs.path.sep_str ++ "copy";
 
 const buffer_size = 1024 * 1024;
