@@ -91,13 +91,19 @@ pub const Settings = struct {
         const gpa = settings.file.gpa;
         const path = try place.join(gpa, .settings);
         defer gpa.free(path);
-        var atomic = try Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
-        defer atomic.deinit(io);
-        try atomic.file.writeStreamingAll(io, settings.file.text());
-        try atomic.file.sync(io);
-        try atomic.replace(io);
+        try replaceFile(io, .cwd(), path, settings.file.text());
     }
 };
+
+/// Writes `text` to a temporary file beside `path`, then puts that in its place in one step: a write
+/// that is cut short leaves the file that was there.
+pub fn replaceFile(io: Io, folder: Io.Dir, path: []const u8, text: []const u8) !void {
+    var atomic = try folder.createFileAtomic(io, path, .{ .make_path = true, .replace = true });
+    defer atomic.deinit(io);
+    try atomic.file.writeStreamingAll(io, text);
+    try atomic.file.sync(io);
+    try atomic.replace(io);
+}
 
 const testing = std.testing;
 

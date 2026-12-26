@@ -9,6 +9,7 @@ const testing = std.testing;
 const contract = @import("game.zig");
 const Game = contract.Game;
 const Engine = @import("engines.zig").Engine;
+const Setting = @import("game_settings.zig").Setting;
 
 /// Copies of the program in `stand_in_program.zig`, each in a temporary folder of its own with the
 /// replies the test gives it.
@@ -118,6 +119,18 @@ pub const game: Game = .{
     .images = "img",
     .inspect = inspect,
     .arguments = arguments,
+    .settings = .{ .file = "game.ini", .settings = &.{ loud, music } },
+};
+
+pub const loud: Setting = .{
+    .section = "Sound",
+    .key = "Loud",
+    .field = .{ .id = "loud", .group = "Sound", .label = "Loudness", .kind = .{ .range = .{ .min = 0, .max = 127, .default = 127 } } },
+};
+pub const music: Setting = .{
+    .section = "Sound",
+    .key = "Music",
+    .field = .{ .id = "music", .group = "Sound", .label = "Music", .kind = .{ .range = .{ .min = 0, .max = 127, .default = 80 } } },
 };
 
 pub const releases = [_]contract.Release{ .{ .name = "First release" }, .{ .name = "Small release", .one_medium = true } };

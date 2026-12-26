@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const Engine = @import("engines.zig").Engine;
+const SettingsFile = @import("game_settings.zig").Description;
 
 pub const Game = struct {
     /// What the launcher's settings call the game. It never changes, and is made of small letters,
@@ -33,6 +34,9 @@ pub const Game = struct {
     inspect: *const fn (arena: Allocator, io: Io, path: []const u8, engine: ?[]const u8) InspectError!Inspection,
     /// What the engine is given to play the game installed in `folder`.
     arguments: *const fn (arena: Allocator, folder: []const u8) Allocator.Error![]const []const u8,
+    /// The game's settings the player can change here, for a game that keeps them in a file the
+    /// launcher can write.
+    settings: ?SettingsFile = null,
 };
 
 pub const InspectError = Allocator.Error || Io.Cancelable;
