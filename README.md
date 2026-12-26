@@ -19,7 +19,9 @@ zig-out/bin/openreliant-launcher
 ```
 
 The first build fetches the libraries that `build.zig.zon` names, and needs a network. `zig build run`
-builds the launcher and starts it, and `zig build test` runs its tests.
+builds the launcher and starts it, and `zig build test` runs its tests. `-Dtarget=x86_64-linux-gnu`
+builds for another system: Windows and Linux programs build from Windows too, but building for macOS takes a
+Mac, whose SDK SDL needs.
 
 The launcher keeps its files in the folder your system gives each user for them, never beside its
 program:
