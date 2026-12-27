@@ -299,8 +299,11 @@ pub const Workspace = struct {
         io.random(&random);
         const name = try std.fmt.allocPrint(arena, "{s}{x:0>8}-{x}", .{ prefix, runNumber(io), &random });
         const path = try std.fs.path.join(arena, &.{ store.downloads, name });
+        // A cancel between making the folder and opening it would leave it there. It counts at the next step.
+        const protection = io.swapCancelProtection(.blocked);
+        defer _ = io.swapCancelProtection(protection);
         // Another job may be deleting the folder of downloads, which it left empty.
-        try lock.lock(io);
+        lock.lockUncancelable(io);
         defer lock.unlock(io);
         return .{ .path = path, .dir = try Io.Dir.cwd().createDirPathOpen(io, path, .{}), .parent = store.downloads };
     }
@@ -617,4 +620,24 @@ test "what stopped work left is deleted, and nothing else" {
     try Io.Dir.cwd().access(testing.io, working.path, .{});
     try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "data/downloads/engine-01", .{}));
     try fixture.tmp.dir.access(testing.io, "data/downloads/mod-01", .{});
+}
+
+test "a job that is cancelled while it opens its folder leaves none" {
+    var fixture: Fixture = try .create();
+    defer fixture.destroy();
+    const Opening = struct {
+        fn run(memory: Allocator, store: Store) void {
+            var arena: std.heap.ArenaAllocator = .init(memory);
+            defer arena.deinit();
+            var work = Workspace.open(arena.allocator(), testing.io, store) catch return;
+            work.delete(testing.io);
+        }
+    };
+    // Each cancel comes a little later than the one before, so that some come between two steps.
+    for (0..400) |round| {
+        var opening = try testing.io.concurrent(Opening.run, .{ testing.allocator, fixture.store });
+        for (0..round * 50) |_| std.atomic.spinLoopHint();
+        opening.cancel(testing.io);
+        try testing.expectError(error.FileNotFound, fixture.tmp.dir.access(testing.io, "data/downloads", .{}));
+    }
 }
