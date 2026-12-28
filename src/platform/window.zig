@@ -363,6 +363,12 @@ pub fn wake() void {
     if (!c.SDL_PushEvent(&event)) logError("SDL_PushEvent");
 }
 
+/// Shows `text` in a box of the system's, with no window of the launcher's, and returns once the
+/// player closes it.
+pub fn warn(title: [:0]const u8, text: [:0]const u8) void {
+    if (!c.SDL_ShowSimpleMessageBox(c.SDL_MESSAGEBOX_WARNING, title, text, null)) logError("SDL_ShowSimpleMessageBox");
+}
+
 /// Lets another program bring its window to the front, such as the launcher that already runs.
 /// Windows allows that only to the program the player just used, which can pass it on.
 pub fn letOthersInFront() void {

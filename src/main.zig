@@ -36,6 +36,9 @@ const frames_before_picture = 3;
 /// How long a launcher waits for the one that already runs to show its window.
 const patience: std.Io.Duration = .fromSeconds(5);
 
+/// How long a launcher that closes waits for what only reads, once what writes has stopped.
+const closing_patience: std.Io.Duration = .fromSeconds(2);
+
 pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const arena = init.arena.allocator();
@@ -73,6 +76,8 @@ pub fn main(init: std.process.Init) !u8 {
             .called => return 0,
             .silent => {
                 std.log.err("another launcher runs, and doesn't answer", .{});
+                // Started from a shortcut, the player sees no console.
+                window_file.warn(strings.launcher.silent_title, strings.launcher.silent);
                 return 1;
             },
         }
@@ -96,7 +101,8 @@ pub fn main(init: std.process.Init) !u8 {
     var http: Http = .init(init.gpa, io);
     defer http.deinit();
     var launcher: Launcher = try .init(init.gpa, io, window_file.wake, &settings, &games.all);
-    defer launcher.deinit();
+    var launcher_ended = false;
+    defer if (!launcher_ended) launcher.deinit();
     launcher.network = http.network();
     launcher.system = system.major();
     // A picture leaves no trace.
@@ -146,9 +152,39 @@ pub fn main(init: std.process.Init) !u8 {
         };
         window.endFrame(background);
     }
-    // A search for a server that can't be stopped would keep it on the screen.
-    if (options.screenshot == null) window.hide();
+    if (options.screenshot == null) {
+        // What follows may take a moment, which the player doesn't watch.
+        window.hide();
+        launcher.stop();
+        launcher_ended = true;
+        var ended: std.Io.Event = .unset;
+        if (!endWithin(io, &launcher, &ended, closing_patience)) {
+            if (log) |*own| own.add(strings.launcher_log.left_waiting);
+            // Its end stops the calls to the system that can't be stopped otherwise.
+            std.process.exit(0);
+        }
+    }
     return 0;
+}
+
+/// Frees what `launcher` holds, once `stop` was called, and says whether that was over within
+/// `limit`. What is left then waits for a call to the system that can't be stopped, such as a search
+/// for a server on Windows or a drive that is slow to answer, and holds nothing that matters.
+/// `ended` must outlive the program.
+fn endWithin(io: std.Io, launcher: *Launcher, ended: *std.Io.Event, limit: std.Io.Duration) bool {
+    const Ending = struct {
+        fn run(own: *Launcher, done: *std.Io.Event, ending_io: std.Io) void {
+            own.deinit();
+            done.set(ending_io);
+        }
+    };
+    var ending = io.concurrent(Ending.run, .{ launcher, ended, io }) catch {
+        launcher.deinit();
+        return true;
+    };
+    ended.waitTimeout(io, .{ .duration = .{ .raw = limit, .clock = .awake } }) catch return false;
+    ending.await(io);
+    return true;
 }
 
 /// Gives the core what the system says of the drives.

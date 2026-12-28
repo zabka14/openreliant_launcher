@@ -162,7 +162,7 @@ pub const Install = struct {
             if (widgets.choice(.{
                 .label = place,
                 .value = words,
-                .wrong = drive.found == .unreadable,
+                .wrong = drive.found != .medium,
                 .none = strings.install.none,
                 .button = strings.drives.use,
                 .enabled = drive.found == .medium,

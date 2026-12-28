@@ -173,6 +173,8 @@ pub const Launcher = struct {
     catalogue: ModCatalogue,
     /// Whether `begin` was called: without it, nothing is asked of the network by itself.
     begun: bool = false,
+    /// Whether `stop` was called.
+    stopped: bool = false,
     /// The ids of the mods of the catalogue that are to be installed after the one that is.
     mods_due: std.ArrayList([]const u8) = .empty,
     /// What waits for the player to say what becomes of those changes.
@@ -483,8 +485,13 @@ pub const Launcher = struct {
         return launcher;
     }
 
-    /// A game that runs goes on.
-    pub fn deinit(launcher: *Launcher) void {
+    /// Stops what changes the games, the store and the settings, and waits for it however long that
+    /// takes: what it did by then is kept. The rest only reads, and `deinit` stops it. That may wait
+    /// for a call to the system that can't be stopped, such as a search for a server on Windows, which
+    /// the program doesn't have to wait for once this has returned.
+    pub fn stop(launcher: *Launcher) void {
+        if (launcher.stopped) return;
+        launcher.stopped = true;
         // The installer stops with the launcher. The installation keeps its mark, and what was copied.
         launcher.cancelInstall();
         while (launcher.installRuns()) {
@@ -492,8 +499,21 @@ pub const Launcher = struct {
             launcher.io.sleep(.fromMilliseconds(1), .awake) catch {};
         }
         launcher.forgetInstall();
+        // It may be putting the mods right.
         if (launcher.surveying) |surveying| surveying.destroy();
-        if (launcher.checking) |checking| checking.job.destroy();
+        launcher.surveying = null;
+        // An archive on its way to the store gets there or goes. Comparing it with its release after that
+        // only reads.
+        if (launcher.checking) |*checking| {
+            checking.job.cancel();
+            var importing = checking.unpacking;
+            while (checking.job.next()) |event| switch (event) {
+                .unpacking => importing = true,
+                .archive, .archive_failed => importing = false,
+                else => {},
+            };
+            while (importing and !checking.job.isOver()) launcher.io.sleep(.fromMilliseconds(1), .awake) catch {};
+        }
         // A copy that isn't whole is removed.
         launcher.finish("copying", followCopy);
         // One that isn't over leaves the installation incomplete.
@@ -503,6 +523,12 @@ pub const Launcher = struct {
         launcher.finish("changing_mods", followModChange);
         // The settings don't keep a version whose files are gone by now.
         launcher.finish("removing", followRemoval);
+    }
+
+    /// A game that runs goes on.
+    pub fn deinit(launcher: *Launcher) void {
+        launcher.stop();
+        if (launcher.checking) |checking| checking.job.destroy();
         for (launcher.cleaning.items) |cleaning| cleaning.job.destroy();
         launcher.cleaning.deinit(launcher.gpa);
         launcher.shortcut.deinit(launcher.gpa);
@@ -2033,7 +2059,7 @@ pub const Launcher = struct {
         // The folder of a drive is the disc in it, so that the install can ask for the one that follows.
         for (launcher.drives.found orelse &.{}) |drive| if (std.mem.eql(u8, drive.path, path)) switch (drive.found) {
             .medium => |found| if (launcher.discs.needs(found.medium)) return launcher.discs.take(drive),
-            .unreadable => {},
+            .unreadable, .unmounted => {},
         };
         try launcher.discs.pick(index, path, launcher.usableProgram());
     }
@@ -4977,6 +5003,36 @@ test "an archive doesn't wait for a download that can't be stopped, and neither 
     try fixture.settle();
     try testing.expectEqual(null, launcher.notice);
     try testing.expect(launcher.canPlay());
+}
+
+test "closing doesn't wait for what only reads from a network that can't be stopped" {
+    for ([_]bool{ false, true }) |compares| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        var network: StandInNetwork = .init();
+        defer network.deinit();
+        var end: Io.Event = .unset;
+        defer {
+            end.set(testing.io);
+            fixture.settle() catch {};
+        }
+        const launcher = &fixture.launcher;
+        launcher.network = network.network();
+        if (compares) {
+            // The archive is in the store, and its release's checksums don't come.
+            const files = try network.publish(.{});
+            try network.put(files.checksums, .{ .deaf = &end });
+            try launcher.pickEngine(try fixture.makeArchive("given.zip", .{}));
+        } else {
+            try network.put("https://api.github.com/repos/stand-in/engine/releases/latest", .{ .deaf = &end });
+            try launcher.begin();
+        }
+        try network.waiting.wait(testing.io);
+        const started: Io.Timestamp = .now(testing.io, .awake);
+        launcher.stop();
+        try testing.expect(started.untilNow(testing.io, .awake).toSeconds() < 5);
+        try testing.expect(!end.isSet());
+    }
 }
 
 test "what isn't the game or the engine is refused, and what was there stays" {

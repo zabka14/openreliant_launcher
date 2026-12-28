@@ -18,6 +18,9 @@ pub const Place = struct {
     path: []const u8,
     /// A number that another disc in the same drive doesn't have.
     disc: u64,
+    /// Whether the system shows the disc's files at `path`. A disc that the system hasn't mounted
+    /// has the drive's device there, which isn't read.
+    mounted: bool = true,
 };
 
 /// How the platform tells where discs are. A drive without a disc isn't in the list. The list is asked
@@ -31,17 +34,17 @@ pub const Mounted = struct {
     }
 };
 
-/// A disc in a drive which is the game's, or which can't be read.
+/// A disc in a drive which is the game's, which can't be read, or which the system hasn't mounted.
 pub const Drive = struct {
     path: []const u8,
-    found: union(enum) { medium: contract.Medium.Found, unreadable: anyerror },
+    found: union(enum) { medium: contract.Medium.Found, unreadable: anyerror, unmounted },
 
     /// Whether it holds the medium at this place in the game's `media`, from a release that the
     /// installer takes.
     pub fn holds(drive: Drive, medium: usize) bool {
         return switch (drive.found) {
             .medium => |found| found.medium == medium and found.edition != .unknown,
-            .unreadable => false,
+            .unreadable, .unmounted => false,
         };
     }
 };
@@ -173,14 +176,16 @@ fn look(job: *Look, game: *const Game, mounted: Mounted, arena: Allocator, known
         };
         const path = try job.arena().dupe(u8, place.path);
         now.* = .{
-            .place = .{ .path = path, .disc = place.disc },
+            .place = .{ .path = path, .disc = place.disc, .mounted = place.mounted },
             // A disc's files are read without the engine's tools.
-            .found = try game.inspect(job.arena(), job.io, path, null),
+            .found = if (place.mounted) try game.inspect(job.arena(), job.io, path, null) else .no_folder,
             .looks = if (old) |one| one.looks + 1 else 1,
         };
     }
     var found: std.ArrayList(Drive) = .empty;
-    for (all) |one| switch (one.found) {
+    for (all) |one| if (!one.place.mounted) {
+        try found.append(job.arena(), .{ .path = one.place.path, .found = .unmounted });
+    } else switch (one.found) {
         .medium => |medium| try found.append(job.arena(), .{ .path = one.place.path, .found = .{ .medium = medium } }),
         .unreadable => |err| if (one.isSettled()) try found.append(job.arena(), .{ .path = one.place.path, .found = .{ .unreadable = err } }),
         // A disc of something else.
@@ -191,7 +196,7 @@ fn look(job: *Look, game: *const Game, mounted: Mounted, arena: Allocator, known
 }
 
 fn isPlace(one: Place, other: Place) bool {
-    return one.disc == other.disc and std.mem.eql(u8, one.path, other.path);
+    return one.disc == other.disc and one.mounted == other.mounted and std.mem.eql(u8, one.path, other.path);
 }
 
 fn isSame(known: []const Known, places: []const Place) bool {
@@ -306,6 +311,22 @@ test "a drive that takes long to answer holds nothing back" {
     _ = try drives.update(false);
     try testing.expect(started.untilNow(testing.io, .awake).toSeconds() < 5);
     try waitStopped(&drives);
+}
+
+test "a disc that the system hasn't mounted is told, and not read" {
+    var fake: stand_in.Drives = try .init();
+    defer fake.deinit();
+    try fake.insert("d", "disc 1");
+    fake.unmounted = true;
+    var drives: Drives = .init(testing.allocator, testing.io, null, &stand_in.game);
+    defer drives.deinit();
+    drives.mounted = fake.mounted();
+    const found = try waitNews(&drives);
+    try testing.expectEqual(2, found.len);
+    try testing.expectEqualStrings(stand_in.unmounted_device, found[1].path);
+    try testing.expectEqual(.unmounted, std.meta.activeTag(found[1].found));
+    try testing.expect(!found[1].holds(0));
+    try testing.expectEqualStrings("d", std.fs.path.basename(drives.pathOf(0).?));
 }
 
 test "a disc that can't be read is said to be, after a few tries" {

@@ -129,12 +129,17 @@ pub fn replaceFile(folder: Io.Dir, name: []const u8, text: []const u8) !void {
 }
 
 /// Drives to put the stand-in game's discs in, each a folder of a temporary one.
+/// Where the drive is whose disc the system hasn't mounted.
+pub const unmounted_device = "/dev/sr0";
+
 pub const Drives = struct {
     memory: std.heap.ArenaAllocator,
     tmp: testing.TmpDir,
     folder: []const u8,
     /// How often the list was asked for.
     lists: std.atomic.Value(usize) = .init(0),
+    /// Whether one more drive holds a disc that the system hasn't mounted. Set before the first look.
+    unmounted: bool = false,
 
     pub fn init() !Drives {
         var memory: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -182,6 +187,7 @@ pub const Drives = struct {
             };
             try places.append(arena, .{ .path = root, .disc = std.hash.Wyhash.hash(0, text) });
         }
+        if (all.unmounted) try places.append(arena, .{ .path = unmounted_device, .disc = 0, .mounted = false });
         return places.items;
     }
 };

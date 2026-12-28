@@ -289,8 +289,8 @@ on the player's own computer names may be on that computer, and be fetched over 
 machine.
 
 Two limits come from Zig's standard library. On Windows a search for a server's address can't be
-stopped, so a cancelled download ends once the system has given up on it, and so does the launcher if
-it is closed meanwhile. The player can pick an engine and play before that. The proxy that a system
+stopped, so a cancelled download ends once the system has given up on it. The player can pick an engine
+and play before that, and a launcher that closes doesn't wait for it ("Closing the launcher"). The proxy that a system
 sets up isn't used.
 
 ## Updating the engine
@@ -847,7 +847,8 @@ The launcher holds `launcher.lock` in its data folder while it runs. Launchers w
 folders don't meet, and one that crashed leaves nothing in the way. A second start makes
 `launcher.call`; the launcher that runs takes the file away and shows its window, and the second one
 exits. If the first one closes in the meantime, the second takes its place. If it doesn't answer in
-5 seconds, the second gives up. Some systems don't let a program bring its window to the front, and
+5 seconds, the second gives up, and says so in a box of the system's: the player may have started it
+from a shortcut, without a console. Some systems don't let a program bring its window to the front, and
 only mark it as asking for attention.
 
 ## The states of an installation
@@ -951,11 +952,13 @@ one disc from the next in the same drive:
 | System | What counts | What tells the disc |
 |---|---|---|
 | Windows | Drives of the type CD-ROM with a disc in them. A disc image that Windows mounts is one too | Its serial number and label |
-| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A disc that isn't mounted isn't found | The date of its root and the names there |
+| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A CD drive in `/sys/block` with a disc that isn't mounted counts too, with its device for a path | The date of its root and the names there |
 | macOS | The folders in `/Volumes` | The same |
 
 `Drives` (`src/core/drives.zig`) asks for that list every 2 seconds, in a job of its own, and gives each new
-disc to the game's `inspect`, as a folder. That is done once, or up to 3 times when it can't be read,
+disc to the game's `inspect`, as a folder. A disc that isn't mounted isn't read: the screens say to open it
+in the file manager, which mounts it. Linux tells whether a drive holds a disc when the launcher may open
+its device, as the user who sits at the machine may on most systems. That is done once, or up to 3 times when it can't be read,
 and nothing on the disc stays open between two looks. It looks while the install screen, its options or
 the screen that completes an installation are shown and while an install waits for a disc, and at no other time. An install starts once the looking has
 stopped.
@@ -982,8 +985,8 @@ The installation keeps its mark until the end. When the player goes on without d
 where an install had stopped, the archive that it left is deleted, since it may be cut short.
 
 **Unverified:** the drives were tried with images that Windows mounts, and on Linux with an image mounted
-by hand, not with real discs. macOS wasn't tried. A drive that is slow to answer can hold back the closing
-of the launcher until it does.
+by hand, not with real discs. A disc in a drive that Linux hasn't mounted wasn't tried. macOS wasn't
+tried.
 
 ## Installing the game
 
@@ -1218,8 +1221,13 @@ or while a mod or an archive of the engine is added, the launcher asks first (`s
 `Launcher.unfinished` says what would stop halfway. The question goes away when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
 aren't applied are asked about after that ("The mods").
 
-`Launcher.deinit` stops the jobs that change files and waits for them, and takes in all that they say
-(`Launcher.finish`): a mod, a copy or a version that was in its place or gone by then is recorded as such.
+Once the window is hidden, `Launcher.stop` stops the jobs that change files and waits for them, and takes
+in all that they say (`Launcher.finish`): a mod, a copy or a version that was in its place or gone by then
+is recorded as such. An archive on its way to the store gets there or goes.
+
+The rest only reads, and `Launcher.deinit` stops it. The program waits 2 seconds for that, then ends
+without waiting more, and the log says so. What is left waits for a call to the system that can't be
+stopped, such as a search for a server's address on Windows, or a drive that is slow to answer.
 
 ## Where a game can't go
 

@@ -113,7 +113,7 @@ pub const Installing = struct {
                 for (launcher.drives.found orelse &.{}) |drive| {
                     const words = driveWords(gui.frameArena(), game, drive) catch @panic("out of memory");
                     const line = gui.fill(texts.file, .{ .step = gui.fill(strings.drives.drive, .{ .drive = drive.path }), .file = words });
-                    if (drive.found == .unreadable) widgets.problem(line) else widgets.note(line);
+                    if (drive.found == .medium) widgets.note(line) else widgets.problem(line);
                 }
             },
             .done => {

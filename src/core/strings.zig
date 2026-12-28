@@ -31,6 +31,9 @@ pub const launcher = struct {
         \\  --scale <number>       a scale to use in place of the display's, such as 1.5
         \\
     ;
+    /// A second start, when the launcher that runs doesn't show its window.
+    pub const silent_title = name ++ " is already open";
+    pub const silent = "It doesn't answer. It may still be closing.\n\nWait a moment and start it again, or end the one that is open.";
 };
 
 /// The question of the first start, `src/screens/first.zig`.
@@ -234,6 +237,7 @@ pub const drives = struct {
     pub const use = "Use";
     pub const later = "Asked for once {medium} is installed";
     pub const unreadable = "This disc can't be read: {reason}. Clean it, or try another drive.";
+    pub const unmounted = "The system hasn't opened this disc. Open it in your file manager.";
     pub const insert = "Insert {medium}. The install goes on by itself once the disc is read.";
     pub const without = "Go on without {medium}";
 };
@@ -810,6 +814,7 @@ pub const launcher_log = struct {
     pub const game_started = "The game starts with {engine} {version}.";
     pub const game_ended = "The game ended.";
     pub const install_left_ended = "The install that an earlier launcher started has ended.";
+    pub const left_waiting = "The launcher closes without waiting for a search for a server or a drive that doesn't answer.";
 };
 
 pub const install_log = struct {
