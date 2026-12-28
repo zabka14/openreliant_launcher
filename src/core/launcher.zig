@@ -174,6 +174,9 @@ pub const Launcher = struct {
     /// Files and folders that the launcher must never delete, whatever its settings say: the program
     /// gives those of the user and its own. The launcher adds the ones it knows (`keptPlaces`).
     guarded: []const []const u8 = &.{},
+    /// The folder that installs go in unless the player chooses another: the program gives `Games` in
+    /// the user's home. Null for `games/` in the data folder.
+    games_folder: ?[]const u8 = null,
     /// The game that Play started. `gameRuns` says whether one runs.
     playing: ?*launch.Launch = null,
     /// Where engines are downloaded from. The program sets it; without it nothing is downloaded.
@@ -2120,8 +2123,7 @@ pub const Launcher = struct {
     /// Finds a folder to propose for an install, unless there is one. Called while the player prepares it.
     pub fn proposeDestination(launcher: *Launcher) Allocator.Error!void {
         if (launcher.destination != null or !launcher.canPick()) return;
-        const data = launcher.settings.folder orelse return;
-        const parent = try data.join(launcher.gpa, .games);
+        const parent = if (launcher.games_folder) |folder| try launcher.gpa.dupe(u8, folder) else if (launcher.settings.folder) |data| try data.join(launcher.gpa, .games) else return;
         defer launcher.gpa.free(parent);
         try launcher.startCheck(checkProposal, parent, .{ .place = .{ .chosen = false } }, .{});
     }
@@ -6010,6 +6012,18 @@ fn waitInstall(fixture: *Fixture) !void {
 fn isMarked(fixture: *Fixture) !bool {
     const text = try Io.Dir.cwd().readFileAlloc(testing.io, try fixture.path("data/launcher.ini"), fixture.program.arena(), .unlimited);
     return std.mem.find(u8, text, "Incomplete=yes") != null or std.mem.find(u8, text, "Incomplete = yes") != null;
+}
+
+test "an install goes in the folder of games the program gives, made only once it starts" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    const games = try fixture.path("home" ++ std.fs.path.sep_str ++ "Games");
+    launcher.games_folder = games;
+    try prepareInstall(fixture, &.{ "disc 1", "disc 2" });
+    const folder = try std.fs.path.join(fixture.program.arena(), &.{ games, "Stand-in" });
+    try testing.expectEqualStrings(folder, launcher.destination.?.path);
+    try testing.expectError(error.FileNotFound, Io.Dir.cwd().access(testing.io, games, .{}));
 }
 
 test "the game is installed from its discs, and can be played" {

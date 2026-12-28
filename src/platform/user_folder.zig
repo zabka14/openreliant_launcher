@@ -23,6 +23,22 @@ test places {
     for (found) |path| try std.testing.expect(std.fs.path.isAbsolute(path));
 }
 
+/// The folder that games go in by default: `Games` in the user's home, as other launchers have it, on
+/// every system. It needs no administrator's rights, and the game can write in it. Null when the system
+/// gives no home.
+pub fn games(arena: std.mem.Allocator) std.mem.Allocator.Error!?[]const u8 {
+    const home = c.SDL_GetUserFolder(c.SDL_FOLDER_HOME) orelse return null;
+    return try std.fs.path.join(arena, &.{ std.mem.span(home), "Games" });
+}
+
+test games {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const folder = try games(memory.allocator()) orelse return;
+    try std.testing.expect(std.fs.path.isAbsolute(folder));
+    try std.testing.expectEqualStrings("Games", std.fs.path.basename(folder));
+}
+
 /// The launcher's folder for this user, made if it isn't there: `%APPDATA%\OpenReliant\Launcher` on
 /// Windows, `~/Library/Application Support/OpenReliant/Launcher` on macOS, and
 /// `~/.local/share/OpenReliant/Launcher` on Linux. Null when the system gives none.

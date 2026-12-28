@@ -102,6 +102,8 @@ pub fn main(init: std.process.Init) !u8 {
     try launcher.note(strings.launcher_log.started, .{ .name = strings.launcher.name, .version = version, .system = try std.fmt.allocPrint(arena, "{f}", .{Target.host}) });
     launcher.drives.mounted = .{ .listFn = mountedDiscs };
     launcher.guarded = try guardedPlaces(arena, io);
+    // A data folder of its own, for development, keeps its games in it too.
+    if (options.data_dir == null) launcher.games_folder = try user_folder.games(arena);
     // A picture shows a screen, and does nothing else.
     if (options.screenshot == null) try launcher.begin();
     var app: App = .{

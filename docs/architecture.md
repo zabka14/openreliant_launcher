@@ -984,10 +984,15 @@ It may wait first ("The first start").
 4. Both marks go only when `install` returned `done` and the game is directly in the folder. After a
    failure, a cancel, or a launcher that stopped halfway, they stay, whatever the folder holds.
 
-The launcher proposes `games/<the game's folder>` in its data folder, with a number after it where that
-one is taken. A folder that holds other files gives a warning. A folder that has the mark of its own
-is installed over, and the installation keeps its entry, so installing there again is how an install
-is resumed.
+The launcher proposes `Games/<the game's folder>` in the user's home, on every system, with a number after
+it where that one is taken. It is where other launchers put games: it needs no administrator's rights, the
+game can write in it, and the player finds it. `Launcher.games_folder` holds it, which the program sets
+(`src/platform/user_folder.zig`). With `--data-dir`, and when the system gives no home, the launcher
+proposes `games/<the game's folder>` in its data folder instead.
+
+A folder that holds other files gives a warning. A folder that has the mark of its own is installed
+over, and the installation keeps its entry, so installing there again is how an install is resumed.
+`Games` is made when an install starts, and only the game's folder counts as made by the launcher.
 
 While it runs, the installation stays selected, and nothing else may use its folder or the engine
 (`Launcher.canPick`). The player can go to the other screens.
@@ -1293,7 +1298,7 @@ the user (`src/platform/user_folder.zig`).
 | `cache/openreliant-launcher-releases.json` | GitHub's last answer about the launcher's latest release |
 | `cache/<engine>-releases.json` | GitHub's last answer about the engine's latest release. With pre-releases, `cache/<engine>-prereleases.json` |
 | `cache/thumbnails/` | The pictures of the mods in the catalogue |
-| `games/` | The games installed where the launcher proposes |
+| `games/` | The games installed where the launcher proposes, with `--data-dir` or without a home |
 
 The launcher also writes the game's settings file, in the game's folder.
 
