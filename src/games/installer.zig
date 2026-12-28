@@ -163,13 +163,108 @@ pub fn install(run: *installs.Run, given: contract.Order) contract.InspectError!
         try run.warn(.{ .without_medium = second_disc });
     }
     // In a run of its own: OpenReliant leaves a translation out, without a word, along with disc 2 alone.
-    if (order.request.translation) |path| if (try follower.translate(path)) |failure| {
-        // The installer reads the whole translation before it writes, so the game keeps its own text when
-        // the translation is what is wrong.
-        if (!isOfTranslation(failure.why)) return .{ .failed = failure };
-        try run.warn(.{ .without_translation = failure });
-    };
+    if (order.request.translation) |path| return addTranslation(&follower, path, from_first);
     return .done;
+}
+
+/// The folder in the game's folder that holds a copy of the game's text while a translation replaces it.
+const aside = "launcher.text";
+
+/// Adds the translation at `path` to the game in the order's folder, in a run of the installer of its
+/// own. The game's text is set aside first, so that the game stays whole whatever stops the translation:
+/// one that is wrong, a full disk, or a reason the installer doesn't give. The install is then done
+/// without the translation, and fails only when the text can't be put back. `fresh` says whether this
+/// install wrote the game's text: where it didn't, a copy that an install before left holds it.
+fn addTranslation(follower: *Follower, path: []const u8, fresh: bool) contract.InspectError!Outcome {
+    const run = follower.run;
+    const arena = run.job.arena();
+    const io = run.job.io;
+    const folder = follower.order.folder;
+    setAside(arena, io, folder, fresh) catch |err| switch (err) {
+        error.Canceled, error.OutOfMemory => |other| return other,
+        // Nothing was written to the game's text.
+        else => |other| {
+            try run.warn(.{ .without_translation = .{ .why = whyNotWritten(other) } });
+            return .done;
+        },
+    };
+    const failure = try follower.translate(path) orelse {
+        dropAside(io, folder);
+        return .done;
+    };
+    // The installer reads the whole translation before it writes, so the game keeps its own text when the
+    // translation is what is wrong. The other reasons may come once the text is half written.
+    if (!isOfTranslation(failure.why)) putBack(arena, io, folder) catch |err| switch (err) {
+        error.Canceled, error.OutOfMemory => |other| return other,
+        else => return .{ .failed = failure },
+    };
+    dropAside(io, folder);
+    try run.warn(.{ .without_translation = failure });
+    return .done;
+}
+
+/// Copies the files of the game's text in `folder` to its folder `aside`. A copy that is there is kept
+/// unless `fresh`: an install before left it, and the text in the game's folder may be half translated.
+fn setAside(arena: Allocator, io: Io, folder: []const u8, fresh: bool) !void {
+    var game = try Io.Dir.cwd().openDir(io, folder, .{ .iterate = true });
+    defer game.close(io);
+    for (translated) |name| {
+        const copy = try std.fmt.allocPrint(arena, "{s}/{s}", .{ aside, name });
+        if (!fresh) if (game.access(io, copy, .{})) continue else |err| if (err != error.FileNotFound) return err;
+        // One that isn't there has nothing to keep.
+        const original = try nameIn(arena, io, game, name) orelse continue;
+        try game.copyFile(original, game, copy, io, .{ .make_path = true, .replace = true });
+    }
+}
+
+/// Puts the copies in the folder `aside` back in the game's folder, in place of the files of the same name
+/// in any case.
+fn putBack(arena: Allocator, io: Io, folder: []const u8) !void {
+    var game = try Io.Dir.cwd().openDir(io, folder, .{ .iterate = true });
+    defer game.close(io);
+    for (translated) |name| {
+        const copy = try std.fmt.allocPrint(arena, "{s}/{s}", .{ aside, name });
+        game.access(io, copy, .{}) catch |err| if (err == error.FileNotFound) continue else return err;
+        var others: std.ArrayList([]const u8) = .empty;
+        var entries = game.iterate();
+        while (try entries.next(io)) |entry| {
+            if (entry.kind == .file and std.ascii.eqlIgnoreCase(entry.name, name)) try others.append(arena, try arena.dupe(u8, entry.name));
+        }
+        const target = if (others.items.len > 0) others.items[0] else name;
+        try game.rename(copy, game, target, io);
+        // Where names have a case, the translation may have written one of its own beside the game's.
+        for (others.items[@min(1, others.items.len)..]) |other| try game.deleteFile(io, other);
+    }
+}
+
+/// Deletes the folder `aside` and the copies in it. One that stays is told nothing of, and harms nothing.
+fn dropAside(io: Io, folder: []const u8) void {
+    var game = Io.Dir.cwd().openDir(io, folder, .{}) catch return;
+    defer game.close(io);
+    for (translated) |name| {
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const copy = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ aside, name }) catch continue;
+        game.deleteFile(io, copy) catch {};
+    }
+    game.deleteDir(io, aside) catch {};
+}
+
+/// The name in `folder` of the file `name`, whatever its case. Null when it isn't there.
+fn nameIn(arena: Allocator, io: Io, folder: Io.Dir, name: []const u8) !?[]const u8 {
+    var entries = folder.iterate();
+    while (try entries.next(io)) |entry| {
+        if (entry.kind == .file and std.ascii.eqlIgnoreCase(entry.name, name)) return try arena.dupe(u8, entry.name);
+    }
+    return null;
+}
+
+/// Why a file couldn't be written, from Zig's error.
+fn whyNotWritten(err: anyerror) Failure.Why {
+    return switch (err) {
+        error.FileBusy => .busy,
+        error.NoSpaceLeft, error.DiskQuota => .full,
+        else => .{ .unwritable = err },
+    };
 }
 
 fn isOfTranslation(why: Failure.Why) bool {
@@ -189,9 +284,7 @@ const texts = translated ++ [_][]const u8{ "RANGUAGE.DLL", "RTACLANG.DLL" };
 pub fn complete(run: *installs.Run, order: contract.Order) contract.InspectError!Outcome {
     return addTo(run, order) catch |err| switch (err) {
         error.Canceled, error.OutOfMemory => |other| other,
-        error.FileBusy => .{ .failed = .{ .why = .busy } },
-        error.NoSpaceLeft, error.DiskQuota => .{ .failed = .{ .why = .full } },
-        else => |other| .{ .failed = .{ .why = .{ .unwritable = other } } },
+        else => |other| .{ .failed = .{ .why = whyNotWritten(other) } },
     };
 }
 
@@ -380,7 +473,7 @@ fn sizeOnDisc(arena: Allocator, io: Io, path: []const u8, engine: []const u8, pa
     };
 }
 
-/// Follows the installer, for `process.follow`.
+/// Follows the installer, for `process.followHolding`.
 const Follower = struct {
     run: *installs.Run,
     order: contract.Order,
@@ -438,7 +531,7 @@ const Follower = struct {
         if (follower.translation) |path| try argv.appendSlice(arena, &.{ "--translation", path });
         for (follower.sources) |source| try argv.appendSlice(arena, &.{ "--from", source.path });
         try argv.append(arena, order.folder);
-        const term = process.follow(follower.run.job.gpa, io, argv.items, follower) catch |err| switch (err) {
+        const term = process.followHolding(follower.run.job.gpa, io, argv.items, follower.run.held, follower) catch |err| switch (err) {
             error.Canceled, error.OutOfMemory => |other| return other,
             else => |other| return .{ .why = .{ .unstartable = other } },
         };
@@ -1310,7 +1403,7 @@ test "a translation that is wrong leaves the game installed without it" {
         .{ "{s} is damaged: its LANGUAGE.DLL can't be made.", .{ .translation_damaged = path } },
         .{ "{s} can't be read: AccessDenied", .{ .translation_unreadable = .{ .path = path, .err = error.AccessDenied } } },
         .{ "{s} can't be read: StreamTooLong", .{ .not_translation = path } },
-        // These may come once the game's text is half written.
+        // These may come once the game's text is half written, which is then put back.
         .{ "{s} can't be read: SomethingNew", .other },
         .{ "the install failed: NoSpaceLeft", .full },
     }) |case| {
@@ -1318,11 +1411,64 @@ test "a translation that is wrong leaves the game installed without it" {
         try fixture.engine.reply("translate", .{ .stderr = try std.mem.concat(arena, u8, &.{ "openreliant: ", said, "\n" }), .exit = 1 });
         fixture.refused = null;
         _, const outcome = try fixture.play(&fixture.sources);
-        const failure = fixture.refused orelse outcome.failed;
-        try testing.expectEqual(case[1] != .other and case[1] != .full, outcome == .done);
+        try testing.expect(outcome == .done);
+        const failure = fixture.refused.?;
         try testing.expectEqualDeep(case[1], failure.why);
         try testing.expectEqualStrings(said, failure.said.?);
     }
+}
+
+test "the game keeps its own text when the translation stops halfway" {
+    var fixture: Fixture = try .init();
+    defer fixture.deinit();
+    const dir = fixture.engine.tmp.dir;
+    try fixture.translate();
+    try fixture.put(&whole_game);
+    try fixture.put(&.{"CD2.HOG"});
+    try fixture.engine.reply("install", .{ .stdout = both_discs });
+
+    // Where the text can't be set aside, the translation isn't tried, and the game is done all the same.
+    try dir.writeFile(testing.io, .{ .sub_path = "game/" ++ aside, .data = "the player's" });
+    _, const without = try fixture.play(&fixture.sources);
+    try testing.expect(without == .done);
+    try testing.expect(fixture.refused.?.why == .unwritable);
+    try testing.expectEqual(null, try fixture.engine.argumentsOf("translate"));
+    try fixture.expectFile(aside, "the player's");
+    try dir.deleteFile(testing.io, "game/" ++ aside);
+
+    // A full disk, once the installer has written half the text.
+    try fixture.engine.makes("translate", &.{ .{ "LANGUAGE.DLL", "half" }, .{ "itaclang.dll", "half" } });
+    try fixture.engine.reply("translate", .{ .stderr = "openreliant: the install failed: NoSpaceLeft\n", .exit = 1 });
+    fixture.refused = null;
+    _, const full = try fixture.play(&fixture.sources);
+    try testing.expect(full == .done);
+    try testing.expectEqual(.full, fixture.refused.?.why);
+    try fixture.expectFile("LANGUAGE.DLL", "made");
+    // Only the game's own files are put back, and a file the game didn't have stays as it was written.
+    try fixture.expectFile("itaclang.dll", "half");
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "game/" ++ aside, .{}));
+
+    // A translation that is added leaves no copy behind.
+    try dir.deleteFile(testing.io, "game/itaclang.dll");
+    try fixture.engine.makes("translate", &.{ .{ "LANGUAGE.DLL", "slovak" }, .{ "ITACLANG.DLL", "slovak" } });
+    try fixture.engine.reply("translate", .{ .stdout = translation_added });
+    fixture.refused = null;
+    _, const added = try fixture.play(&fixture.sources);
+    try testing.expect(added == .done);
+    try testing.expectEqual(null, fixture.refused);
+    try fixture.expectFile("LANGUAGE.DLL", "slovak");
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "game/" ++ aside, .{}));
+
+    // An install that didn't unpack the game puts back the copy that one before it left, since the text
+    // that is there may be half translated.
+    try dir.createDirPath(testing.io, "game/" ++ aside);
+    try dir.writeFile(testing.io, .{ .sub_path = "game/" ++ aside ++ "/LANGUAGE.DLL", .data = "kept" });
+    try fixture.engine.makes("translate", &.{.{ "LANGUAGE.DLL", "half" }});
+    try fixture.engine.reply("translate", .{ .stderr = "openreliant: the install failed: SomethingNew\n", .exit = 1 });
+    _, const resumed = try fixture.play(fixture.sources[1..]);
+    try testing.expect(resumed == .done);
+    try fixture.expectFile("LANGUAGE.DLL", "kept");
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "game/" ++ aside, .{}));
 }
 
 const second_added =

@@ -11,6 +11,9 @@ pub const Place = struct {
     path: []const u8,
     /// A number that another disc in the same drive doesn't have.
     disc: u64,
+    /// Whether the system shows the disc's files. One that Linux hasn't mounted has the drive's device
+    /// for its path, such as `/dev/sr0`, and no number.
+    mounted: bool = true,
 };
 
 const Error = Allocator.Error || Io.Cancelable;
@@ -70,8 +73,61 @@ fn mounts(arena: Allocator, io: Io) Error![]const Place {
     const paths = try discMounts(arena, table);
     var places: std.ArrayList(Place) = .empty;
     for (paths) |path| if (try placeAt(io, path)) |place| try places.append(arena, place);
+    if (builtin.os.tag == .linux) for (try unmountedDrives(arena, io, table)) |device| {
+        try places.append(arena, .{ .path = device, .disc = 0, .mounted = false });
+    };
     return places.items;
 }
+
+/// The CD drives of Linux, such as `/dev/sr0`, that hold a disc which `table`, the table of mounts,
+/// doesn't show. The player has to open it in their file manager first. A drive the launcher may not
+/// open isn't told.
+fn unmountedDrives(arena: Allocator, io: Io, table: []const u8) Error![]const [:0]const u8 {
+    var devices: std.ArrayList([:0]const u8) = .empty;
+    var block = Io.Dir.cwd().openDir(io, "/sys/block", .{ .iterate = true }) catch |err| return if (err == error.Canceled) error.Canceled else devices.items;
+    defer block.close(io);
+    var entries = block.iterate();
+    while (entries.next(io) catch |err| return if (err == error.Canceled) error.Canceled else devices.items) |entry| {
+        if (!std.mem.startsWith(u8, entry.name, cd_prefix)) continue;
+        const device = try std.fmt.allocPrintSentinel(arena, "/dev/{s}", .{entry.name}, 0);
+        if (!try isMounted(arena, io, table, device) and holdsDisc(device)) try devices.append(arena, device);
+    }
+    return devices.items;
+}
+
+/// The names Linux gives its CD drives in `/sys/block`.
+const cd_prefix = "sr";
+
+/// Whether `table` mounts `device`, with any file system, maybe through a link such as `/dev/cdrom`.
+fn isMounted(arena: Allocator, io: Io, table: []const u8, device: []const u8) Allocator.Error!bool {
+    var lines = std.mem.tokenizeScalar(u8, table, '\n');
+    while (lines.next()) |line| {
+        var words = std.mem.tokenizeScalar(u8, line, ' ');
+        const source = try unescape(arena, words.next() orelse continue);
+        if (std.mem.eql(u8, source, device)) return true;
+        if (!std.mem.startsWith(u8, source, "/dev/")) continue;
+        const real = Io.Dir.cwd().realPathFileAlloc(io, source, arena) catch continue;
+        if (std.mem.eql(u8, real, device)) return true;
+    }
+    return false;
+}
+
+/// Whether the drive at `device` holds a disc that it has read, as the drive itself says.
+fn holdsDisc(device: [:0]const u8) bool {
+    const linux = std.os.linux;
+    // Without waiting for a disc, and without closing the tray of a drive that is open.
+    const opened = linux.open(device, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
+    if (linux.errno(opened) != .SUCCESS) return false;
+    const fd: linux.fd_t = @intCast(opened);
+    defer _ = linux.close(fd);
+    const status = linux.ioctl(fd, cdrom_drive_status, cdsl_current);
+    return linux.errno(status) == .SUCCESS and status == cds_disc_ok;
+}
+
+// From Linux's `cdrom.h`.
+const cdrom_drive_status = 0x5326;
+const cdsl_current = std.math.maxInt(c_int);
+const cds_disc_ok = 4;
 
 fn readTable(arena: Allocator, io: Io) ![]const u8 {
     const file = try Io.Dir.cwd().openFile(io, "/proc/self/mounts", .{});
@@ -175,6 +231,19 @@ test discMounts {
     ;
     const paths = try discMounts(memory.allocator(), table);
     try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "/tmp/t9/My old disc", "/media/player/a\\b" }), paths);
+}
+
+test isMounted {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+    const table =
+        \\/dev/sdd / ext4 rw 0 0
+        \\/dev/sr0 /media/player/My\040disc hfsplus ro 0 0
+        \\
+    ;
+    try std.testing.expect(try isMounted(arena, std.testing.io, table, "/dev/sr0"));
+    try std.testing.expect(!try isMounted(arena, std.testing.io, table, "/dev/sr1"));
 }
 
 test volumes {

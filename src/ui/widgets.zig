@@ -62,6 +62,12 @@ pub fn note(words: []const u8) void {
     label(theme.text_off, words);
 }
 
+/// A box the player ticks, with its label after it. Returns the new state once they change it.
+pub fn checkbox(words: []const u8, on: bool) ?bool {
+    var state = on;
+    return if (c.ImGui_Checkbox(gui.z(words), &state)) state else null;
+}
+
 /// A discreet line with room for links after it, at the same height.
 pub fn noteBeforeLinks(words: []const u8) void {
     c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_FramePadding, .{ .x = 0, .y = gui.px(2) });

@@ -232,8 +232,20 @@ A download goes on while an archive is checked, and stops only once the engine i
 that is refused costs nothing. A download that was cancelled holds back neither the archive nor Play,
 even when it takes long to end.
 
-An archive that the player picked isn't compared with the release's checksums. What the launcher
-checks is that it is whole and that its program answers as the engine.
+Once the engine is added, the launcher compares the archive with the official one of its version,
+when it may go on the network by itself (the "check for updates" preference). It asks GitHub for the
+release of that version, reads its `-sha256sums.txt`, and looks for the digest of the archive by its
+official name for this system, since the player may have renamed theirs. The engine is used whatever
+comes of it, since the player may have built it:
+
+- **It matches.** The launcher's log says so, and nothing is shown.
+- **It differs.** A problem that doesn't stop anything says that the file isn't the official archive
+  of that version: it is damaged, or was changed. The player downloads it again, unless they built it.
+- **It can't be compared.** The network fails, or the release or its digest for this system isn't
+  there. A problem that doesn't stop anything says so, with the reason.
+
+Without the preference, or without a network, the archive isn't compared and nothing is shown. What
+the launcher checks then is that the archive is whole and that its program answers as the engine.
 
 ### The store
 
@@ -277,8 +289,8 @@ on the player's own computer names may be on that computer, and be fetched over 
 machine.
 
 Two limits come from Zig's standard library. On Windows a search for a server's address can't be
-stopped, so a cancelled download ends once the system has given up on it, and so does the launcher if
-it is closed meanwhile. The player can pick an engine and play before that. The proxy that a system
+stopped, so a cancelled download ends once the system has given up on it. The player can pick an engine
+and play before that, and a launcher that closes doesn't wait for it ("Closing the launcher"). The proxy that a system
 sets up isn't used.
 
 ## Updating the engine
@@ -475,6 +487,11 @@ gets as with Play. The player who wants to turn this off stays there and opens
 the settings. An update of the engine that installs itself meanwhile comes first, and the seconds are counted
 again after it. The launcher starts the game by itself once for each time it opens, so a game that crashes
 isn't started again. It never does so when a game runs already, even once that one has ended.
+
+`--play` on the command line does the same for this opening only, and leaves the preference as it is
+(`Launcher.plays_at_start`). The shortcut on the desktop starts the launcher with it.
+
+**Unknown:** when another launcher runs already, `--play` only brings that one to the front.
 
 ## While the game runs
 
@@ -830,7 +847,8 @@ The launcher holds `launcher.lock` in its data folder while it runs. Launchers w
 folders don't meet, and one that crashed leaves nothing in the way. A second start makes
 `launcher.call`; the launcher that runs takes the file away and shows its window, and the second one
 exits. If the first one closes in the meantime, the second takes its place. If it doesn't answer in
-5 seconds, the second gives up. Some systems don't let a program bring its window to the front, and
+5 seconds, the second gives up, and says so in a box of the system's: the player may have started it
+from a shortcut, without a console. Some systems don't let a program bring its window to the front, and
 only mark it as asking for attention.
 
 ## The states of an installation
@@ -934,11 +952,13 @@ one disc from the next in the same drive:
 | System | What counts | What tells the disc |
 |---|---|---|
 | Windows | Drives of the type CD-ROM with a disc in them. A disc image that Windows mounts is one too | Its serial number and label |
-| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A disc that isn't mounted isn't found | The date of its root and the names there |
+| Linux | What `/proc/self/mounts` has with the type `iso9660` or `udf`. A CD drive in `/sys/block` with a disc that isn't mounted counts too, with its device for a path | The date of its root and the names there |
 | macOS | The folders in `/Volumes` | The same |
 
 `Drives` (`src/core/drives.zig`) asks for that list every 2 seconds, in a job of its own, and gives each new
-disc to the game's `inspect`, as a folder. That is done once, or up to 3 times when it can't be read,
+disc to the game's `inspect`, as a folder. A disc that isn't mounted isn't read: the screens say to open it
+in the file manager, which mounts it. Linux tells whether a drive holds a disc when the launcher may open
+its device, as the user who sits at the machine may on most systems. That is done once, or up to 3 times when it can't be read,
 and nothing on the disc stays open between two looks. It looks while the install screen, its options or
 the screen that completes an installation are shown and while an install waits for a disc, and at no other time. An install starts once the looking has
 stopped.
@@ -965,8 +985,8 @@ The installation keeps its mark until the end. When the player goes on without d
 where an install had stopped, the archive that it left is deleted, since it may be cut short.
 
 **Unverified:** the drives were tried with images that Windows mounts, and on Linux with an image mounted
-by hand, not with real discs. macOS wasn't tried. A drive that is slow to answer can hold back the closing
-of the launcher until it does.
+by hand, not with real discs. A disc in a drive that Linux hasn't mounted wasn't tried. macOS wasn't
+tried.
 
 ## Installing the game
 
@@ -997,6 +1017,29 @@ over, and the installation keeps its entry, so installing there again is how an 
 While it runs, the installation stays selected, and nothing else may use its folder or the engine
 (`Launcher.canPick`). The player can go to the other screens.
 
+### The shortcut on the desktop
+
+Once an install has succeeded, the launcher makes a shortcut on the desktop, called after the game, and
+its screen shows a box for it, ticked. The shortcut starts the launcher with `--play`, so the game starts
+as soon as it is ready. Unticking the box takes away the shortcut that the launcher made; ticking it makes
+it again. Completing an installation offers none.
+
+The core decides when (`src/core/desktop.zig`), and the program makes the file
+(`src/platform/shortcut.zig`), by hand on each system, with no administrator's rights and no other program:
+
+| System | Shortcut |
+|---|---|
+| Windows | A Shell Link (`<game>.lnk`, the format Microsoft's MS-SHLLINK describes): its LinkInfo and its EnvironmentVariableDataBlock hold the launcher's path, and its strings the working folder, `--play` and the icon, which is the launcher's. The shell starts no link whose only target is the LinkInfo. A path of 260 characters or more doesn't fit, and the launcher says it can't write the shortcut |
+| Linux | A desktop entry (`<game>.desktop`), executable, with `Exec` quoted as the Desktop Entry Specification says and `Terminal=false` |
+| macOS | A small bundle (`<game>.app`) whose program is a shell script that starts the launcher |
+
+The desktop folder is the one SDL gives (`user_folder.desktop`). The launcher never writes over a file
+there. Where a file has the shortcut's name, it tries `<game> 2`, `<game> 3` and so on up to 9, and says
+so when none is free. A shortcut that is the same as the one it would make is taken as it is, so a second
+install doesn't add a second shortcut. With `--data-dir`, or for a picture, it makes none.
+
+**Unverified:** that the Finder starts the bundle, which has no icon of its own and isn't signed.
+
 ### Stopping and resuming
 
 `Launcher.cancelInstall` stops the installer. The installing screen and the home screen have its button.
@@ -1010,6 +1053,18 @@ player gives another one and starts the install. The same goes for an engine tha
 isn't started by itself once the player has changed a disc or the folder, or left the screen. After an
 install that failed, "Try again" shows the same screen and waits for the player, since what the install was
 given may be what was wrong.
+
+On Linux and macOS the installer goes on when the launcher is killed, since the system has no job object
+to stop it with the launcher, and Zig's standard library gives no way to ask Linux for a signal when the
+launcher ends (`PR_SET_PDEATHSIG` needs code run in the new process before the installer starts). So the
+install holds `install.running` in the data folder while it runs, and `process.followHolding` gives the
+file to the installer, which holds it until it ends, as the game holds `game.running`. A launcher that
+opens and finds the file held waits (`Launcher.installLeftRuns`): the home screen says that an earlier
+install still runs, and nothing can be picked, played, resumed or deleted, so nothing writes in the
+folder at the same time. The launcher looks at the file a few times a second, and once it is free the
+install can be resumed as usual. The launcher doesn't learn how it ended, so the installation keeps its
+mark, and resuming goes over what the installer did. On Windows the installer ends with the launcher, and
+the file is free at once.
 
 The install goes over everything again, unless disc 1 was copied whole. The settings then keep `Whole1`,
 which is written once the install has stopped, so not when the launcher is killed. The next install is told
@@ -1081,6 +1136,15 @@ lacks a file is refused then. A program that OpenReliant can't read is refused o
 discs were copied. The game is then installed all the same with its own text, and the player is told why
 the translation isn't there (`Warning.without_translation`). They can add one later.
 
+The same goes for a translation that stops for another reason, such as a full disk, once the installer may
+have written half of the game's text. Before the last run, the game's description copies the files that a
+translation replaces to the folder `launcher.text` in the game's folder, and puts them back when the run
+fails for a reason that isn't the translation's. The folder goes once the run has ended. When the text can't
+be set aside, the translation isn't tried, and the game is installed without it. Only when the text can't be
+put back is the install unfinished, and it can be resumed. A launcher that is killed during the last run
+leaves the copy. An install that is resumed without unpacking disc 1 keeps it as the game's text, since the
+text that is there may be half translated, and one that unpacks disc 1 again makes a new one.
+
 ### OpenReliant's installer
 
 `src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes.
@@ -1102,7 +1166,8 @@ before the archives are.
 `process.follow` runs the installer and gives its lines as they come. When the job is cancelled, it stops
 the program and all that the program started: with a job object on Windows, which also stops them when the
 launcher is killed, and with a process group elsewhere. On Linux and macOS a launcher that is killed
-leaves the installer to finish, and the installation keeps its mark.
+leaves the installer to finish, and the installation keeps its mark. The next launcher waits for it
+(see "Stopping and resuming").
 
 **Unverified:** the messages were recorded from OpenReliant 1.1.0-rc.9 with discs made by hand. A full
 disk, the Russian release and real discs weren't tried.
@@ -1156,8 +1221,13 @@ or while a mod or an archive of the engine is added, the launcher asks first (`s
 `Launcher.unfinished` says what would stop halfway. The question goes away when that is over. The game isn't in it, since it goes on without the launcher. Changes to the mods that
 aren't applied are asked about after that ("The mods").
 
-`Launcher.deinit` stops the jobs that change files and waits for them, and takes in all that they say
-(`Launcher.finish`): a mod, a copy or a version that was in its place or gone by then is recorded as such.
+Once the window is hidden, `Launcher.stop` stops the jobs that change files and waits for them, and takes
+in all that they say (`Launcher.finish`): a mod, a copy or a version that was in its place or gone by then
+is recorded as such. An archive on its way to the store gets there or goes.
+
+The rest only reads, and `Launcher.deinit` stops it. The program waits 2 seconds for that, then ends
+without waiting more, and the log says so. What is left waits for a call to the system that can't be
+stopped, such as a search for a server's address on Windows, or a drive that is slow to answer.
 
 ## Where a game can't go
 
@@ -1290,6 +1360,7 @@ the user (`src/platform/user_folder.zig`).
 | `launcher.lock` | Nothing. Held by the launcher while it runs |
 | `launcher.call` | Nothing. There while a second start asks for the window of the first |
 | `game.running` | Nothing. Held by the game while it runs, and there after |
+| `install.running` | Nothing. Held by an install and its installer while they run, and there after |
 | `logs/crash-<date>-<time>.txt` | What was set aside when the game stopped with an error, named after the time in UTC |
 | `logs/install-<date>-<time>.txt` | The log of an install or a completion. The last 10 stay |
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
@@ -1338,7 +1409,8 @@ An entry that this version doesn't understand stays in the file, and its id isn'
 The tests run a stand-in in place of the engine, `src/core/stand_in_program.zig`, which the build
 makes for them alone. `stand_in.Program` (`src/core/stand_in.zig`) puts a copy of it in a temporary
 folder and gives it its replies: what it writes, the files it makes, its exit code, and whether it stays
-running.
+running. An installer that outlived the launcher is a file that the test holds itself, in place of the
+installer (`held.zig` tells no difference), so that this is tested on every system.
 
 `stand_in_network.zig` stands in for the network: it answers each address with what the test gave,
 and `publish` puts out a release of the stand-in engine. `stand_in_archive.zig` makes the archives.
@@ -1367,3 +1439,6 @@ few stars and two glows, one warm and one blue. Fields, menus and scroll bars ha
 
 The two faces of the website are in `deps/`, beside their licences, and are the only binary files that
 `scripts/check-files.sh` lets in. IBM Plex Sans, for the rest of the text, comes with the build.
+
+The launcher has OpenReliant's icon ([assets/icon](../assets/icon/README.md)). On Windows the program
+carries it, and the window takes it from there. On macOS and Linux, `src/main.zig` gives it to the window.

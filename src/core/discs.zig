@@ -172,7 +172,7 @@ pub const Discs = struct {
     pub fn take(discs: *Discs, drive: Drive) Allocator.Error!void {
         const medium = switch (drive.found) {
             .medium => |medium| medium,
-            .unreadable => return,
+            .unreadable, .unmounted => return,
         };
         // It has nothing to do: only its memory is used.
         const job: *Look = try .create(discs.gpa, discs.io, discs.wake);
@@ -449,6 +449,7 @@ pub fn driveWords(arena: Allocator, game: *const Game, drive: Drive) Allocator.E
     return switch (drive.found) {
         .medium => |medium| mediumWords(arena, game, medium, false),
         .unreadable => |err| strings.fill(arena, strings.drives.unreadable, .{ .reason = strings.reason(err) }),
+        .unmounted => strings.drives.unmounted,
     };
 }
 

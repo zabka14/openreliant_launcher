@@ -18,6 +18,8 @@ pub const launcher = struct {
         \\
         \\  --version              print the version
         \\  --help                 print this
+        \\  --play                 start the game as soon as it is ready, as the shortcut on the
+        \\                         desktop does
         \\
         \\For development:
         \\  --data-dir <folder>    keep the launcher's files in this folder, not the user's
@@ -29,6 +31,9 @@ pub const launcher = struct {
         \\  --scale <number>       a scale to use in place of the display's, such as 1.5
         \\
     ;
+    /// A second start, when the launcher that runs doesn't show its window.
+    pub const silent_title = name ++ " is already open";
+    pub const silent = "It doesn't answer. It may still be closing.\n\nWait a moment and start it again, or end the one that is open.";
 };
 
 /// The question of the first start, `src/screens/first.zig`.
@@ -73,6 +78,8 @@ pub const home = struct {
     pub const checking = "Checking...";
     pub const importing = "Checking and unpacking {file}...";
     pub const playing = "{game} is running.";
+    /// An install that an earlier launcher started, which outlived it (`Launcher.installLeftRuns`).
+    pub const install_left = "An earlier install of {game} is still running. You can resume it when it ends.";
     pub const folder = "Game folder";
     pub const installation = "Installation";
     pub const none = "None yet";
@@ -230,6 +237,7 @@ pub const drives = struct {
     pub const use = "Use";
     pub const later = "Asked for once {medium} is installed";
     pub const unreadable = "This disc can't be read: {reason}. Clean it, or try another drive.";
+    pub const unmounted = "The system hasn't opened this disc. Open it in your file manager.";
     pub const insert = "Insert {medium}. The install goes on by itself once the disc is read.";
     pub const without = "Go on without {medium}";
 };
@@ -253,6 +261,15 @@ pub const installing = struct {
     pub const again = "Try again";
     pub const show_log = "Show log";
     pub const show_steps = "Show steps";
+};
+
+/// The shortcut on the desktop that the screen of an install offers once the install has succeeded,
+/// `src/core/desktop.zig`.
+pub const shortcut = struct {
+    pub const make = "Shortcut on the desktop";
+    pub const no_desktop = "Shortcut not made: the system gives no desktop folder.";
+    pub const name_taken = "Shortcut not made: other files on the desktop have its name. Rename or remove one, then try again.";
+    pub const unwritable = "Shortcut not made: the desktop folder can't be written to. Check its permissions, then try again.";
 };
 
 /// The screen that adds something to an installed game, `src/screens/complete.zig`, and what the screen
@@ -682,6 +699,9 @@ pub const problems = struct {
     pub const archive_holds = "{engine} wasn't added: the folder of this version holds {path}, which isn't part of it. Move that to another folder, and add {engine} again.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
+    pub const archive_unofficial = "{file} isn't the official archive of {engine} {version}: it is damaged, or was changed. Download it again, unless you built it yourself.";
+    pub const archive_uncompared = "{file} couldn't be compared with the official archive of {engine} {version}: {reason}.";
+    pub const archive_unlisted = "{file} couldn't be compared with the official archive of {engine} {version}: its release has no checksum for it.";
 };
 
 /// The screen of a problem that stops the player, `src/screens/problem.zig`.
@@ -785,6 +805,7 @@ pub const launcher_log = struct {
     pub const downloading = "Downloading {engine} {version}.";
     pub const latest = "(the latest)";
     pub const added = "{engine} {version} is in the store.";
+    pub const official = "The archive of {engine} {version} matches the official one.";
     pub const problem = "{text} [{id}]";
     pub const installing = "Installing in {folder}.";
     pub const completing = "Adding to the game in {folder}.";
@@ -792,6 +813,8 @@ pub const launcher_log = struct {
     pub const install_canceled = "The install was stopped.";
     pub const game_started = "The game starts with {engine} {version}.";
     pub const game_ended = "The game ended.";
+    pub const install_left_ended = "The install that an earlier launcher started has ended.";
+    pub const left_waiting = "The launcher closes without waiting for a search for a server or a drive that doesn't answer.";
 };
 
 pub const install_log = struct {

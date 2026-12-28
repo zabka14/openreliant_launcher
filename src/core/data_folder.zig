@@ -22,6 +22,8 @@ pub const Entry = enum {
     call,
     /// Held by the game while it runs (`launch.zig`).
     running,
+    /// Held by an install while it runs, and by the engine that it starts (`install.zig`).
+    installing,
     /// The engines, one folder for each version.
     engines,
     /// Downloads that aren't whole yet.
@@ -40,6 +42,7 @@ pub const Entry = enum {
             .lock => "launcher.lock",
             .call => "launcher.call",
             .running => "game.running",
+            .installing => "install.running",
             .engines, .downloads, .cache, .logs, .games => @tagName(entry),
         };
     }

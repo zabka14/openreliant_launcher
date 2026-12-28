@@ -106,6 +106,8 @@ pub const View = struct {
     dismiss: bool = false,
     /// Set to stop the install that runs.
     cancel_install: bool = false,
+    /// Set to make the shortcut on the desktop, or to take it away.
+    set_shortcut: ?bool = null,
     /// Set to take up the install of the installation `id`. With `starts`, it starts by itself when
     /// nothing is missing.
     resume_install: ?struct { id: []const u8, starts: bool } = null,

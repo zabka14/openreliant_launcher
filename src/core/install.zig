@@ -7,8 +7,10 @@ const Io = std.Io;
 const testing = std.testing;
 
 const condition = @import("condition.zig");
+const Entry = @import("data_folder.zig").Entry;
 const contract = @import("game.zig");
 const Game = contract.Game;
+const holding = @import("held.zig");
 const Job = @import("job.zig").Job;
 const kept = @import("kept.zig");
 const mark = @import("mark.zig");
@@ -129,12 +131,18 @@ pub const Command = struct {
     logs: ?[]const u8,
     /// Whether it adds something to a game that is installed, with `Completion.run`.
     completes: bool = false,
+    /// The data folder, where the install holds `Entry.installing` while it runs. Null holds nothing.
+    held: ?[]const u8 = null,
 };
 
 /// What a game's description tells of its install as it goes.
 pub const Run = struct {
     job: *Install,
     log: ?Io.File = null,
+    /// Files that the programs the install starts are to hold as long as they run
+    /// (`process.followHolding`), so that a launcher opened later knows when they end. Where the system
+    /// doesn't stop them with the launcher, they may outlive it.
+    held: []const Io.File = &.{},
 
     pub fn steps(run_: *Run, all: []const Step) Io.Cancelable!void {
         try run_.job.send(.{ .steps = all });
@@ -193,6 +201,9 @@ pub const Run = struct {
 pub fn run(job: *Install, command: Command) Io.Cancelable!void {
     var run_: Run = .{ .job = job };
     defer if (run_.log) |file| file.close(job.io);
+    const mark_file: ?Io.File = if (command.held) |folder| try hold(job.io, folder) else null;
+    defer if (mark_file) |file| file.close(job.io);
+    if (mark_file) |*file| run_.held = file[0..1];
     const outcome = install(&run_, command) catch |err| switch (err) {
         error.Canceled => |canceled| {
             run_.write(strings.install_log.canceled) catch {};
@@ -213,6 +224,14 @@ pub fn run(job: *Install, command: Command) Io.Cancelable!void {
     });
     if (command.completes and outcome == .done) return job.sendLast(.{ .ended = outcome });
     try job.send(.{ .ended = outcome });
+}
+
+/// Without the file the install runs all the same, and a launcher opened later doesn't know that it
+/// goes on.
+fn hold(io: Io, path: []const u8) Io.Cancelable!?Io.File {
+    const folder = Io.Dir.cwd().createDirPathOpen(io, path, .{}) catch |err| return if (err == error.Canceled) error.Canceled else null;
+    defer folder.close(io);
+    return holding.take(io, folder, Entry.installing.name()) catch |err| if (err == error.Canceled) error.Canceled else null;
 }
 
 fn install(run_: *Run, command: Command) contract.InspectError!Outcome {

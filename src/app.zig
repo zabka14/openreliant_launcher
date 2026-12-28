@@ -215,6 +215,7 @@ pub const App = struct {
         if (view.stop_waiting) app.launcher.stopWaiting();
         if (view.add_from_destination) try app.launcher.addFromDestination();
         if (view.cancel_install) app.launcher.cancelInstall();
+        if (view.set_shortcut) |on| try app.launcher.setShortcut(on);
         if (view.cancel_copy) app.launcher.cancelCopy();
         if (view.cancel_delete) app.launcher.cancelDelete();
         // An open dialog may be for the installation shown, so that one stays.
