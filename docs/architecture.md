@@ -1344,3 +1344,21 @@ ask it without HTTPS.
 
 Dear ImGui draws through SDL's renderer, which uses the graphics system the machine has, and draws in
 software where there is none.
+
+### The look
+
+The launcher has one look, taken from OpenReliant's website: the game's orange on a dark blue-black,
+titles in Newtown, the face of the game's menus, and the words of buttons and tabs in capitals, in
+Rajdhani. Buttons and panels have their top left and bottom right corners cut, and a panel under the
+pointer or the keyboard shows the display's brackets in its corners. Behind every page, the ground has a
+few stars and two glows, one warm and one blue. Fields, menus and scroll bars have square corners.
+
+| File | What it holds |
+|---|---|
+| `src/ui/theme.zig` | The colours, and Dear ImGui's style set from them |
+| `src/ui/fonts.zig` | The faces and their sizes. Newtown is asked at a smaller size than the others, since its capitals are taller |
+| `src/ui/shapes.zig` | The cut corners, the brackets and the ground |
+| `src/ui/widgets.zig` | The controls, which draw their buttons and panels with those shapes |
+
+The two faces of the website are in `deps/`, beside their licences, and are the only binary files that
+`scripts/check-files.sh` lets in. IBM Plex Sans, for the rest of the text, comes with the build.

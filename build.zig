@@ -194,6 +194,9 @@ fn addFonts(b: *std.Build, module: *std.Build.Module) void {
     for ([_][]const u8{ "IBMPlexSans-Regular.ttf", "IBMPlexSans-SemiBold.ttf" }) |file| {
         module.addAnonymousImport(file, .{ .root_source_file = plex.path(b.fmt("fonts/complete/ttf/{s}", .{file})) });
     }
+    // The faces of OpenReliant's website, which the repository carries.
+    module.addAnonymousImport("Newtown.ttf", .{ .root_source_file = b.path("deps/newtown/Newtown.ttf") });
+    module.addAnonymousImport("Rajdhani-Bold.ttf", .{ .root_source_file = b.path("deps/rajdhani/Rajdhani-Bold.ttf") });
 }
 
 /// The licence of each library and font in the program, and of the launcher itself. A library that is
@@ -209,6 +212,8 @@ fn addNotices(b: *std.Build, target: std.Build.ResolvedTarget, sdl: *std.Build.D
         .{ .name = "Dear ImGui", .id = "imgui", .file = b.dependency("imgui", .{}).path("LICENSE.txt") },
         .{ .name = "Dear Bindings", .id = "dear-bindings", .file = b.dependency("dear_bindings", .{}).path("LICENSE.txt") },
         .{ .name = "IBM Plex Sans", .id = "ibm-plex", .file = b.dependency("plex_sans", .{}).path("LICENSE.txt") },
+        .{ .name = "Newtown", .id = "newtown", .file = b.path("deps/newtown/LICENSE.md") },
+        .{ .name = "Rajdhani", .id = "rajdhani", .file = b.path("deps/rajdhani/LICENSE.txt") },
         // Zig's own is beside its folder of sources, and some systems package it without.
         .{ .name = "Zig", .id = "zig", .file = b.path("src/notices/zig.txt") },
         // What Zig links in for Dear ImGui, and in each program for Windows.

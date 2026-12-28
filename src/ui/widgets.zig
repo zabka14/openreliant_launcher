@@ -5,13 +5,31 @@ const c = @import("c");
 
 const fonts = @import("fonts.zig");
 const gui = @import("gui.zig");
+const shapes = @import("shapes.zig");
 const theme = @import("theme.zig");
+
+/// How a control the widgets draw themselves looks, from what ImGui says of the item drawn last.
+const State = struct {
+    look: enum { off, rest, hovered, held },
+    /// Whether the keyboard's mark is on it.
+    focused: bool,
+
+    /// `enabled` is false for a control that the screen turned off. One in a part that is off counts
+    /// as off too.
+    fn ofItem(enabled: bool) State {
+        if (!enabled or c.ImGui_GetItemFlags() & c.ImGuiItemFlags_Disabled != 0) return .{ .look = .off, .focused = false };
+        const focused = c.ImGui_IsItemFocused() and c.ImGui_GetIO().*.NavVisible;
+        if (c.ImGui_IsItemActive()) return .{ .look = .held, .focused = focused };
+        if (c.ImGui_IsItemHovered(0)) return .{ .look = .hovered, .focused = focused };
+        return .{ .look = .rest, .focused = focused };
+    }
+};
 
 /// The screen's title.
 pub fn title(words: []const u8) void {
-    fonts.push(.semibold, fonts.size.title);
+    fonts.push(.title, fonts.size.title);
     defer fonts.pop();
-    label(theme.text_strong, words);
+    label(theme.text_strong, gui.upper(words));
 }
 
 /// Text that wraps at the slot's width.
@@ -23,11 +41,11 @@ pub fn text(words: []const u8) void {
 
 /// The name of a group of controls, or what the text under it is about.
 pub fn heading(words: []const u8) void {
-    fonts.push(.semibold, fonts.size.body);
+    fonts.push(.title, fonts.size.body);
     defer fonts.pop();
     c.ImGui_PushTextWrapPos(0);
     defer c.ImGui_PopTextWrapPos();
-    label(theme.text_strong, words);
+    label(theme.accent, gui.upper(words));
 }
 
 /// What went wrong, in a colour that stands out.
@@ -204,7 +222,7 @@ pub fn row(options: Row) ?usize {
     var width: f32 = 0;
     for (options.buttons, 0..) |given, index| {
         if (index > 0) width += style.*.ItemSpacing.x;
-        width += c.ImGui_CalcTextSize(gui.z(given.words)).x + 2 * style.*.FramePadding.x;
+        width += buttonWidth(given.words);
     }
     const start = c.ImGui_GetCursorPos();
     const buttons_x = start.x + c.ImGui_GetContentRegionAvail().x - width;
@@ -311,11 +329,21 @@ pub fn answer(words: []const u8, what: []const u8, enabled: bool) bool {
     const body = gui.px(fonts.size.body);
     const small = gui.px(fonts.size.small);
     const line = 1.3;
-    const pressed = c.ImGui_ButtonEx("##answer", .{ .x = c.ImGui_GetContentRegionAvail().x, .y = @round((body + small) * line + 2 * pad.y) });
-    // Drawn over the button, so that they aren't controls of their own.
+    const pressed = c.ImGui_InvisibleButton("##answer", .{ .x = c.ImGui_GetContentRegionAvail().x, .y = @round((body + small) * line + 2 * pad.y) }, c.ImGuiButtonFlags_EnableNav);
+    const state: State = .ofItem(enabled);
+    const min = c.ImGui_GetItemRectMin();
+    const max = c.ImGui_GetItemRectMax();
+    // A panel of the website, whose brackets light up under the pointer and the keyboard.
     const list = c.ImGui_GetWindowDrawList();
+    shapes.cut(list, min, max, switch (state.look) {
+        .off => theme.button_off,
+        .rest => theme.panel,
+        .hovered => theme.button,
+        .held => theme.button_hover,
+    }, theme.border);
+    if (state.look == .hovered or state.look == .held or state.focused) shapes.brackets(list, min, max, theme.accent);
     for ([_]struct { []const u8, fonts.Weight, f32, f32, theme.Color }{
-        .{ words, .semibold, fonts.size.body, 0, if (enabled) theme.text_strong else theme.text_off },
+        .{ gui.upper(words), .title, fonts.size.body, 0, if (enabled) theme.text_strong else theme.text_off },
         .{ what, .regular, fonts.size.small, body * line, if (enabled) theme.text_muted else theme.text_off },
     }) |part| {
         const said, const weight, const size, const down, const color = part;
@@ -338,12 +366,14 @@ pub fn tabs(names: []const []const u8, current: usize) ?usize {
     c.ImGui_PushStyleVar(c.ImGuiStyleVar_FrameBorderSize, 0);
     c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_ItemSpacing, .{ .x = 0, .y = 0 });
     c.ImGui_PushStyleColor(c.ImGuiCol_Button, theme.fade(theme.ground, 0));
+    fonts.push(.display, button_text);
+    defer fonts.pop();
     for (names, 0..) |name, index| {
         if (index > 0) c.ImGui_SameLine();
         c.ImGui_PushIDInt(@intCast(index));
         defer c.ImGui_PopID();
-        c.ImGui_PushStyleColor(c.ImGuiCol_Text, if (index == current) theme.text_strong else theme.text_muted);
-        if (c.ImGui_ButtonEx(gui.z(name), .{ .x = 0, .y = gui.px(tab_height) })) pressed = index;
+        c.ImGui_PushStyleColor(c.ImGuiCol_Text, if (index == current) theme.accent else theme.text_muted);
+        if (c.ImGui_ButtonEx(gui.z(gui.print("{s}###", .{gui.upper(name)})), .{ .x = 0, .y = gui.px(tab_height) })) pressed = index;
         c.ImGui_PopStyleColor();
         const from = c.ImGui_GetItemRectMin();
         const to = c.ImGui_GetItemRectMax();
@@ -378,10 +408,46 @@ pub const ButtonOptions = struct {
 
 /// A button for a line of its own in a list or beside one: small, and placed by the caller.
 pub fn smallButton(words: []const u8) bool {
-    const shown = gui.z(words);
-    const padding = c.ImGui_GetStyle().*.FramePadding;
-    const size: c.ImVec2 = .{ .x = c.ImGui_CalcTextSizeEx(shown, null, true, -1).x + 2 * padding.x, .y = c.ImGui_GetFrameHeight() };
-    return c.ImGui_ButtonEx(shown, size);
+    const size: c.ImVec2 = .{ .x = buttonWidth(words), .y = c.ImGui_GetFrameHeight() };
+    return framed(words, size, false, true);
+}
+
+/// The words of buttons: in capitals, in the website's face for them.
+const button_text = fonts.size.body;
+
+/// How wide a button is that fits `words`, in ImGui's pixels.
+pub fn buttonWidth(words: []const u8) f32 {
+    fonts.push(.display, button_text);
+    defer fonts.pop();
+    const shown = gui.upper(words);
+    return c.ImGui_CalcTextSizeEx(gui.z(shown), null, false, -1).x + 2 * c.ImGui_GetStyle().*.FramePadding.x;
+}
+
+/// A button of the website, `size` large: orange when it is the `main` one, dark with an edge
+/// otherwise, with its corners cut and its words in capitals. Whether the player pressed it.
+fn framed(words: []const u8, size: c.ImVec2, main: bool, enabled: bool) bool {
+    const pressed = c.ImGui_InvisibleButton(gui.z(words), size, c.ImGuiButtonFlags_EnableNav);
+    const state: State = .ofItem(enabled);
+    const min = c.ImGui_GetItemRectMin();
+    const max = c.ImGui_GetItemRectMax();
+    const list = c.ImGui_GetWindowDrawList();
+    const on = state.look != .off;
+    const fill = switch (state.look) {
+        .off => theme.button_off,
+        .rest => if (main) theme.accent else theme.button,
+        .hovered => if (main) theme.accent_hover else theme.button_hover,
+        .held => if (main) theme.accent_pressed else theme.button_pressed,
+    };
+    shapes.cut(list, min, max, fill, if (main and on) null else theme.border);
+    if (state.focused) shapes.brackets(list, .{ .x = min.x - gui.px(3), .y = min.y - gui.px(3) }, .{ .x = max.x + gui.px(3), .y = max.y + gui.px(3) }, if (main) theme.text_strong else theme.accent);
+    fonts.push(.display, button_text);
+    defer fonts.pop();
+    const shown = gui.upper(words);
+    const text_size = c.ImGui_CalcTextSizeEx(gui.z(shown), null, false, -1);
+    const at: c.ImVec2 = .{ .x = @round(min.x + (size.x - text_size.x) / 2), .y = @round(min.y + (size.y - text_size.y) / 2) };
+    const color = if (!on) theme.text_off else if (main) theme.on_accent else theme.text;
+    c.ImDrawList_AddTextEx(list, at, color, shown.ptr, shown.ptr + shown.len);
+    return pressed;
 }
 
 /// A button, and whether the player pressed it. Buttons drawn one after the other stand side by
@@ -391,8 +457,7 @@ pub fn button(words: []const u8, options: ButtonOptions) bool {
     defer c.ImGui_PopID();
     c.ImGui_BeginDisabled(!options.enabled);
     defer c.ImGui_EndDisabled();
-    const shown = gui.z(words);
-    const fitted = c.ImGui_CalcTextSizeEx(shown, null, true, -1).x + 2 * c.ImGui_GetStyle().*.FramePadding.x;
+    const fitted = buttonWidth(words);
     const width = if (options.width) |given| gui.px(given) else switch (options.kind) {
         .main => @max(gui.px(160), fitted),
         .other => fitted,
@@ -401,14 +466,7 @@ pub fn button(words: []const u8, options: ButtonOptions) bool {
     const is_first = c.ImGui_GetCursorPosX() <= c.ImGui_GetCursorStartPos().x;
     if (!is_first and width > c.ImGui_GetContentRegionAvail().x + 1) c.ImGui_NewLine();
     const main = options.kind == .main and options.enabled;
-    if (main) {
-        c.ImGui_PushStyleColor(c.ImGuiCol_Button, theme.accent);
-        c.ImGui_PushStyleColor(c.ImGuiCol_ButtonHovered, theme.accent_hover);
-        c.ImGui_PushStyleColor(c.ImGuiCol_ButtonActive, theme.accent_pressed);
-        c.ImGui_PushStyleColor(c.ImGuiCol_Text, theme.on_accent);
-    }
-    defer if (main) c.ImGui_PopStyleColorEx(4);
-    const pressed = c.ImGui_ButtonEx(shown, .{ .x = width, .y = gui.px(button_height) });
+    const pressed = framed(words, .{ .x = width, .y = gui.px(button_height) }, main, options.enabled);
     if (main) c.ImGui_SetItemDefaultFocus();
     c.ImGui_SameLine();
     if (pressed or !options.enter or !options.enabled) return pressed;

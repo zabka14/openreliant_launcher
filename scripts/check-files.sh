@@ -17,8 +17,8 @@ case $mode in
 esac
 cd "$(git rev-parse --show-toplevel)"
 
-# The binary files the repository holds: none yet.
-allowed_binary='^$'
+# The binary files the repository holds: the two fonts of OpenReliant's website, beside their licences.
+allowed_binary='^deps/(newtown/Newtown|rajdhani/Rajdhani-Bold)\.ttf$'
 game_types='hog|dte|shp|fm8|spr|fat|fnt|frc|tga|bik|icd|exe|dll|m3d|asi|cab|bin|dat|iso|cue|img|ccd|sub|nrg|cdi|mdf|mds|wav|mp3|ogg'
 max_size=$((2 * 1024 * 1024))
 licences='(^|/)LICENSE[^/]*$'

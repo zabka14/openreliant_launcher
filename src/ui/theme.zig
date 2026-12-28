@@ -109,17 +109,17 @@ pub fn apply(scale: f32) void {
     style.*.WindowBorderSize = 0;
     style.*.ChildRounding = 0;
     style.*.ChildBorderSize = 0;
-    style.*.PopupRounding = 6;
+    style.*.PopupRounding = 0;
     style.*.PopupBorderSize = 1;
     style.*.FramePadding = .{ .x = 12, .y = 8 };
-    style.*.FrameRounding = 4;
+    style.*.FrameRounding = 0;
     style.*.FrameBorderSize = 1;
     style.*.ItemSpacing = .{ .x = 8, .y = 8 };
     style.*.ItemInnerSpacing = .{ .x = 8, .y = 4 };
     style.*.ScrollbarSize = 12;
-    style.*.ScrollbarRounding = 4;
+    style.*.ScrollbarRounding = 0;
     style.*.GrabMinSize = 12;
-    style.*.GrabRounding = 4;
+    style.*.GrabRounding = 0;
     c.ImGuiStyle_ScaleAllSizes(style, scale);
     style.*.FontScaleDpi = scale;
 

@@ -14,6 +14,7 @@ const c = @import("c");
 
 const gui = @import("gui.zig");
 const layout = @import("layout.zig");
+const shapes = @import("shapes.zig");
 const widgets = @import("widgets.zig");
 const Slot = layout.Slot;
 const Slots = layout.Slots;
@@ -39,6 +40,7 @@ pub const Page = struct {
         c.ImGui_SetNextWindowPos(viewport.*.Pos, 0);
         c.ImGui_SetNextWindowSize(size, 0);
         _ = c.ImGui_Begin(shown.ptr, null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings | c.ImGuiWindowFlags_NoBringToFrontOnFocus);
+        shapes.ground(c.ImGui_GetWindowDrawList(), viewport.*.Pos, .{ .x = viewport.*.Pos.x + size.x, .y = viewport.*.Pos.y + size.y });
         // Buttons that don't fit on a line go on under it.
         const lines = if (used.contains(.buttons)) c.ImGuiStorage_GetInt(c.ImGui_GetStateStorage(), c.ImGui_GetID(lines_kept), 1) else 1;
         const extra = @as(f32, @floatFromInt(lines - 1)) * widgets.button_line;
