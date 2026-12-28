@@ -1,0 +1,55 @@
+# Builds the launcher and runs the tests on Linux, macOS and Windows for every push to any branch and
+# every pull request from a fork, checks the formatting and the repository's files, and packs the
+# archives of the six targets as a release does. It publishes nothing.
+#
+# GitHub doesn't start it for the release pull request, which its own token opens: run it by hand
+# from the Actions tab, on the pull request's branch.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch replaces the run of the last one, except on main.
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    # A pull request from a branch of this repository has the run of its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      # The formatting, the files and the packing script are the same on every system, so they're
+      # checked once.
+      - if: runner.os == 'Linux'
+        run: zig fmt --check build.zig build.zig.zon src
+      - if: runner.os == 'Linux'
+        run: scripts/check-files.sh
+      - if: runner.os == 'Linux'
+        run: python3 scripts/test_package.py
+      - run: zig build --summary all
+      - run: zig build test --summary all
+      # Releases are built ReleaseSafe, so the tests run in that mode too.
+      - run: zig build test --release=safe --summary all
+
+  archives:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    uses: ./.github/workflows/archives.yml

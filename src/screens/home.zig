@@ -1,0 +1,322 @@
+//! The home screen: the game's folder, the engine, and Play.
+
+const std = @import("std");
+const c = @import("c");
+
+const Launcher = @import("../core/launcher.zig").Launcher;
+const Action = @import("../core/state.zig").Action;
+const strings = @import("../core/strings.zig");
+const gui = @import("../ui/gui.zig");
+const Slots = @import("../ui/layout.zig").Slots;
+const Page = @import("../ui/page.zig").Page;
+const widgets = @import("../ui/widgets.zig");
+const busy = @import("busy.zig");
+const chosen_options = @import("chosen_options.zig");
+const Add = @import("add.zig").Add;
+const confirm = @import("confirm.zig");
+const engine_line = @import("engine_line.zig");
+const first = @import("first.zig");
+const installing = @import("installing.zig");
+const View = @import("view.zig").View;
+
+pub const Home = struct {
+    /// Whether the player is asked to confirm that the files of the installation shown are deleted.
+    confirming: bool = false,
+
+    pub fn draw(home: *Home, view: *View) void {
+        const launcher = view.launcher;
+        // Until there is a game, this screen has a question and nothing else.
+        if (launcher.installation() == null) return first.draw(view);
+        var slots: Slots = .initMany(&.{ .title, .text, .content, .buttons });
+        if (launcher.copying != null or launcher.getting != null or launcher.installRuns()) slots.insert(.progress);
+        const page: Page = .begin(slots);
+        defer page.end();
+        {
+            page.open(.title);
+            defer page.close();
+            widgets.title(launcher.game.name);
+        }
+        {
+            page.open(.text);
+            defer page.close();
+            if (launcher.notice) |notice| {
+                widgets.problem(notice.text);
+            } else if (skipped(launcher)) |words| {
+                widgets.problem(words);
+            } else widgets.text(situation(launcher));
+        }
+        {
+            page.open(.content);
+            defer page.close();
+            if (home.drawQuestion(view)) return;
+            drawChoices(view);
+            drawOffer(launcher);
+            if (launcher.state()) |state| if (state.allows(.complete)) {
+                const words = gui.fill(strings.actions.complete, .{ .lacks = launcher.game.completion.?.lacks });
+                if (widgets.link(words, .{ .enabled = launcher.canPick(), .width = c.ImGui_GetContentRegionAvail().x })) view.go = .complete;
+            };
+            drawOptions(view);
+            // A folder that is gone can't be opened.
+            first.drawFooter(view, if (launcher.state()) |state| state.allows(.open_folder) else true);
+        }
+        // An install or a copy is what the player asked for, so it comes before a download.
+        if (launcher.installRuns()) {
+            page.open(.progress);
+            defer page.close();
+            installing.drawProgress(&launcher.installing.?);
+        } else if (launcher.copying) |copying| {
+            page.open(.progress);
+            defer page.close();
+            drawProgress(copying);
+        } else if (launcher.getting != null) {
+            page.open(.progress);
+            defer page.close();
+            engine_line.draw(view);
+        }
+        {
+            page.open(.buttons);
+            defer page.close();
+            home.drawActions(view);
+            // The game can be played, so there is no screen for it. The one of the install says more.
+            if (launcher.notice) |notice| if (notice.kind == .translation_refused and launcher.installing != null) {
+                if (widgets.button(strings.home.show_install, .{})) view.go = .installing;
+            };
+        }
+    }
+
+    pub fn drawProgress(copying: Launcher.Copying) void {
+        const copied = copying.progress orelse return widgets.progress(0, "");
+        const total: f32 = @floatFromInt(@max(1, copied.total));
+        widgets.progress(@as(f32, @floatFromInt(copied.done)) / total, gui.fill(strings.home.progress, .{
+            .done = gui.size(copied.done),
+            .total = gui.size(copied.total),
+        }));
+    }
+
+    /// Asks whether the files are deleted, in place of the rest. Returns whether it does.
+    fn drawQuestion(home: *Home, view: *View) bool {
+        if (!home.confirming) return false;
+        home.confirming = false;
+        // What is asked about may have changed since.
+        const installation = view.launcher.installation() orelse return false;
+        if (!view.launcher.canPick() or !installation.isDeletable()) return false;
+        const answer = confirm.deletion(view.launcher, installation) orelse {
+            home.confirming = true;
+            return true;
+        };
+        if (answer == .confirm) view.delete = true;
+        return true;
+    }
+
+    /// The buttons of what the installation's state offers.
+    fn drawActions(home: *Home, view: *View) void {
+        const launcher = view.launcher;
+        if (busy.drawCancel(view)) return;
+        if (launcher.installRuns()) {
+            if (widgets.button(strings.home.show_install, .{ .kind = .main })) view.go = .installing;
+            installing.drawCancel(view, &launcher.installing.?);
+            return;
+        }
+        // Before the launcher has looked at the installation, Play waits.
+        const actions: []const Action = if (launcher.state()) |state| state.actions() else &.{.play};
+        for (actions, 0..) |action, index| {
+            // These have a link, away from Play.
+            if (action == .open_folder or action == .complete) continue;
+            if (action == .change_settings and launcher.game.settings == null) continue;
+            if (action == .delete and !launcher.installation().?.isDeletable()) continue;
+            if (action == .change_mods and launcher.game.mods == null) continue;
+            const button: ActionButton = .{ .is_main = index == 0, .can_pick = launcher.canPick() };
+            switch (action) {
+                .play => {
+                    if (button.pressed(strings.common.play, .{ .enabled = launcher.canPlay(), .enter = true })) view.play = true;
+                    // An update stands next to Play.
+                    drawUpdate(view);
+                },
+                .change_settings => if (button.pressed(strings.actions.change_settings, .{})) {
+                    view.go = .settings;
+                },
+                .change_mods => if (button.pressed(strings.actions.change_mods, .{})) {
+                    view.go = .mods;
+                },
+                .resume_install => if (button.picked(strings.actions.resume_install)) {
+                    view.resume_install = .{ .id = launcher.installation().?.id, .starts = true };
+                },
+                .delete => if (button.picked(strings.library.delete)) {
+                    home.confirming = true;
+                },
+                .locate => if (button.picked(strings.actions.locate)) {
+                    view.pick = .{ .what = .moved_folder, .kind = .folder, .start = std.fs.path.dirname(launcher.installation().?.folder) };
+                },
+                .copy => if (button.picked(strings.actions.copy)) {
+                    view.pick = .{ .what = .copy_folder, .kind = .folder };
+                },
+                .download_engine => {
+                    const words = if (launcher.pinnedVersion()) |version|
+                        gui.fill(strings.actions.get_version, .{ .version = gui.print("{f}", .{version}) })
+                    else
+                        gui.fill(strings.actions.download_engine, .{ .engine = launcher.game.engine.name });
+                    if (button.pressed(words, .{ .enabled = launcher.canDownload() })) view.download = true;
+                },
+                .follow_updates => if (button.picked(strings.actions.follow_updates)) {
+                    view.manage_engine = true;
+                },
+                .choose_engine => if (button.picked(gui.fill(strings.actions.choose_engine, .{ .engine = launcher.game.engine.name }))) {
+                    view.pick = engine_line.pick(launcher);
+                },
+                .remove => if (button.picked(strings.actions.remove)) {
+                    view.remove = true;
+                },
+                .open_folder, .complete => unreachable,
+            }
+        }
+    }
+
+    const ActionButton = struct {
+        is_main: bool,
+        can_pick: bool,
+
+        fn pressed(button: ActionButton, words: []const u8, options: widgets.ButtonOptions) bool {
+            var own = options;
+            own.kind = if (button.is_main) .main else .other;
+            return widgets.button(words, own);
+        }
+
+        /// For what changes the installation, which waits for what runs.
+        fn picked(button: ActionButton, words: []const u8) bool {
+            return button.pressed(words, .{ .enabled = button.can_pick });
+        }
+    };
+
+    /// The button of a newer engine.
+    fn drawUpdate(view: *View) void {
+        const launcher = view.launcher;
+        const offer = launcher.offer() orelse return;
+        // The download has its own line. An installation that stays on its version isn't updated: the
+        // versions screen has the button for the others.
+        if (launcher.getting != null or launcher.pinnedVersion() != null) return;
+        const words = switch (offer.kind) {
+            .update => strings.update.install,
+            .left => strings.update.install_left,
+            .external => return,
+        };
+        const version = gui.print("{f}", .{offer.release.version});
+        if (widgets.button(gui.fill(words, .{ .version = version }), .{ .enabled = launcher.canUpdate() })) view.update_engine = true;
+    }
+
+    /// A newer engine, and what it changes.
+    fn drawOffer(launcher: *const Launcher) void {
+        const offer = launcher.offer() orelse return;
+        const version = gui.print("{f}", .{offer.release.version});
+        if (launcher.pinnedVersion()) |pinned| {
+            if (offer.kind != .left) widgets.heading(gui.fill(strings.update.stays, .{ .engine = launcher.game.engine.name, .version = version, .pinned = gui.print("{f}", .{pinned}) }));
+            return;
+        }
+        widgets.heading(gui.fill(switch (offer.kind) {
+            .update => strings.update.available,
+            .left => strings.update.left,
+            .external => strings.update.external,
+        }, .{
+            .engine = launcher.game.engine.name,
+            .version = version,
+            .current = gui.print("{f}", .{offer.current}),
+        }));
+        // The player knows what is in the one they left.
+        if (offer.kind != .left) widgets.text(offer.release.notes);
+    }
+
+    fn drawChoices(view: *View) void {
+        const launcher = view.launcher;
+        const installation = launcher.installation();
+        // A name tells something once there are several, or once the player gave one.
+        const named = if (installation) |installed| launcher.library.items.items.len > 1 or !std.mem.eql(u8, installed.name, launcher.game.name) else false;
+        if (widgets.choice(.{
+            .label = if (named) strings.home.installation else strings.home.folder,
+            .value = if (installation) |installed| if (named) installed.name else installed.folder else null,
+            .none = strings.home.none,
+            .detail = if (named) installation.?.folder else null,
+            .button = if (installation == null) strings.common.choose else strings.common.change,
+            .enabled = installation != null or launcher.canPick(),
+        })) {
+            if (installation == null) Add.folder.ask(view) else view.go = .library;
+        }
+        const engine = launcher.engine();
+        const pinned = launcher.pinnedVersion();
+        const version = pinned orelse if (engine) |installed| installed.version else null;
+        const words = strings.home;
+        if (widgets.choice(.{
+            .label = launcher.game.engine.name,
+            .value = if (version) |known| gui.fill(strings.common.version, .{ .version = gui.print("{f}", .{known}) }) else null,
+            .wrong = pinned != null and engine == null,
+            .none = words.none,
+            // Where the launcher keeps its own is of no use to the player.
+            .detail = if (pinned != null) (if (engine == null) words.stays_gone else words.stays) else if (engine) |installed| if (installed.kind == .external) installed.program else null else null,
+            .button = if (version == null) strings.common.choose else strings.common.change,
+            .enabled = launcher.canPick(),
+        })) view.pick = engine_line.pick(launcher);
+        drawOtherEngines(view);
+    }
+
+    /// A link to each engine that the installation can be switched to.
+    fn drawOtherEngines(view: *View) void {
+        const launcher = view.launcher;
+        const pinned = launcher.pinnedVersion() != null;
+        const engine = launcher.engine();
+        if (engine == null and !pinned) return;
+        const width = c.ImGui_GetContentRegionAvail().x;
+        var kept = pinned or engine.?.kind == .managed;
+        var any = false;
+        // Without its version, this is among the buttons.
+        const asked = if (launcher.state()) |state| state == .no_version else false;
+        if (pinned and !asked) {
+            any = true;
+            const used = launcher.engines.inUse(launcher.game.engine);
+            const words = if (used) |installed| gui.fill(strings.home.follow_version, .{ .version = gui.print("{f}", .{installed.version}) }) else strings.home.follow;
+            if (widgets.link(words, .{ .enabled = launcher.canPick(), .width = width })) view.manage_engine = true;
+        }
+        for (launcher.otherEngines(gui.frameArena()) catch @panic("out of memory")) |other| {
+            any = true;
+            c.ImGui_PushID(gui.z(other.id));
+            defer c.ImGui_PopID();
+            const version = gui.print("{f}", .{other.version});
+            const words = switch (other.kind) {
+                .managed => gui.fill(strings.home.use_kept, .{ .version = version }),
+                .external => gui.fill(strings.home.use_own, .{
+                    .version = version,
+                    // The whole path is there once it plays, and on the versions screen.
+                    .folder = std.fs.path.basename(std.fs.path.dirname(other.program) orelse other.program),
+                }),
+            };
+            if (other.kind == .managed) kept = true;
+            if (widgets.link(words, .{ .enabled = launcher.canChangeEngines(), .width = width })) view.use_engine = other.id;
+        }
+        if (!kept and launcher.getting == null) {
+            any = true;
+            const words = gui.fill(strings.home.manage_engine, .{ .engine = launcher.game.engine.name });
+            if (widgets.link(words, .{ .enabled = launcher.canChangeEngines(), .width = width })) view.manage_engine = true;
+        }
+        if (any) widgets.gap();
+    }
+
+    /// The way to the launch options, and the ones Play starts with, so that none is on unnoticed.
+    fn drawOptions(view: *View) void {
+        const installation = view.launcher.installation() orelse return;
+        if (installation.game.launch_options.len == 0) return;
+        if (widgets.link(strings.launch_options.title, .{ .width = c.ImGui_GetContentRegionAvail().x })) view.go = .launch_options;
+        chosen_options.draw(view.launcher);
+    }
+
+    /// The mods that the next start would go without, said before the player presses Play.
+    fn skipped(launcher: *const Launcher) ?[]const u8 {
+        return if (launcher.canPlay()) chosen_options.missingMods(launcher) else null;
+    }
+
+    /// Where the player is, when nothing went wrong.
+    fn situation(launcher: *const Launcher) []const u8 {
+        if (busy.words(launcher)) |what| return what;
+        const installation = launcher.installation() orelse return gui.fill(strings.home.no_game, .{ .game = launcher.game.name });
+        const state = launcher.state() orelse return strings.home.checking;
+        if (launcher.getting) |getting| if (state == .no_engine or !state.needsCare() or (state == .no_version and getting.version != null)) return strings.home.getting;
+        if (!state.needsCare()) if (launcher.mods()) |list| if (list.hasChanges()) return strings.home.mods_waiting;
+        return state.words(gui.frameArena(), installation, launcher.engine()) catch @panic("out of memory");
+    }
+};
