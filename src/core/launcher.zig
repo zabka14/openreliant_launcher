@@ -42,9 +42,6 @@ const repository_list = @import("repository_list.zig");
 const Mod = @import("mods.zig").Mod;
 const ModDescription = @import("mods.zig").Description;
 const mod_place = @import("mod_place.zig");
-const looks = @import("look.zig");
-const Look = looks.Look;
-const Wardrobe = looks.Wardrobe;
 const ModList = @import("mod_list.zig").ModList;
 const library = @import("library.zig");
 const Log = @import("log.zig").Log;
@@ -239,10 +236,6 @@ pub const Launcher = struct {
     resuming: ?[]const u8 = null,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
     left_running: ?Pace = null,
-    /// The look of the game's original installer. `look` gives it, when the player wants one.
-    wardrobe: Wardrobe,
-    /// The disc that has the look, of an install that is over.
-    look_left: ?[]const u8 = null,
     turn: ?Turn = null,
     /// Set while the game is about to start as the launcher opens, without a click on Play.
     starting: ?Starting = null,
@@ -434,8 +427,6 @@ pub const Launcher = struct {
         const game = if (installations.current()) |shown| shown.game else games[0];
         var discs: Discs = try .init(gpa, io, wake, game);
         errdefer discs.deinit();
-        var wardrobe: Wardrobe = try .init(gpa, io, wake, game.id, game.look, settings.folder);
-        errdefer wardrobe.deinit();
         var completion: Completion = try .init(gpa, io, wake, game);
         errdefer completion.deinit();
         const left_running = if (settings.folder) |data| isGameHeld(io, data.path) else false;
@@ -449,7 +440,6 @@ pub const Launcher = struct {
             .library = installations,
             .left_running = if (left_running) .{} else null,
             .discs = discs,
-            .wardrobe = wardrobe,
             .completion = completion,
             .drives = .init(gpa, io, wake, game),
             .destination_memory = .init(gpa),
@@ -501,8 +491,6 @@ pub const Launcher = struct {
         launcher.news.deinit();
         launcher.own.deinit();
         launcher.discs.deinit();
-        launcher.wardrobe.deinit();
-        if (launcher.look_left) |path| launcher.gpa.free(path);
         launcher.completion.deinit();
         launcher.library.deinit();
         launcher.engines.deinit();
@@ -572,7 +560,7 @@ pub const Launcher = struct {
                 }
             },
             .prereleases => launcher.look_due = true,
-            .automatic_updates, .older_versions, .while_playing, .start_game, .disc_look => {},
+            .automatic_updates, .older_versions, .while_playing, .start_game => {},
         }
     }
 
@@ -640,42 +628,6 @@ pub const Launcher = struct {
     /// What the player chose for the launcher itself.
     pub fn preferences(launcher: *const Launcher) Preferences {
         return .of(launcher.settings);
-    }
-
-    /// The look the player gets, or null for the neutral one.
-    pub fn look(launcher: *const Launcher) ?*const Look {
-        if (!launcher.preferences().disc_look) return null;
-        return if (launcher.wardrobe.look) |*worn| worn else null;
-    }
-
-    /// The disc that may have a look, once it was recognised: given for an install, or to add to an
-    /// installation.
-    fn lookDisc(launcher: *const Launcher) ?[]const u8 {
-        const described = launcher.game.look orelse return null;
-        for ([_]*const Discs{ &launcher.discs, &launcher.completion.discs }) |discs| switch (discs.status(described.medium)) {
-            .found => |found| if (found == .medium) return discs.pathOf(described.medium),
-            else => {},
-        };
-        // An install that is over has forgotten its discs.
-        return launcher.look_left;
-    }
-
-    /// Remembers the disc that has the look before the discs of an install are forgotten: an install that
-    /// started first had its drive for itself.
-    fn keepLookDisc(launcher: *Launcher) Allocator.Error!void {
-        const path = launcher.lookDisc() orelse return;
-        const own = try launcher.gpa.dupe(u8, path);
-        if (launcher.look_left) |old| launcher.gpa.free(old);
-        launcher.look_left = own;
-    }
-
-    /// Whether that disc is in a drive that an install or a completion uses or is about to use, or that the
-    /// player is asked to put another disc in.
-    fn needsLookDisc(launcher: *const Launcher) bool {
-        const described = launcher.game.look orelse return false;
-        const starts = if (launcher.checking) |*checking| checking.startsInstaller() else false;
-        if (!starts and !launcher.installRuns()) return false;
-        return launcher.discs.isInDrive(described.medium) or launcher.completion.discs.isInDrive(described.medium);
     }
 
     /// The installation the player selected: Play starts it, and every screen is about it.
@@ -2582,9 +2534,6 @@ pub const Launcher = struct {
     /// Takes in what happened since the last call. Called at each frame, and when there is no frame
     /// to draw.
     pub fn update(launcher: *Launcher) Allocator.Error!void {
-        // Once the player wants no look, what is being read stops.
-        const wants_look = launcher.preferences().disc_look;
-        if (wants_look or launcher.wardrobe.reading != null) try launcher.wardrobe.update(if (wants_look) launcher.lookDisc() else null, !launcher.needsLookDisc());
         if (launcher.surveying) |surveying| {
             while (surveying.next()) |event| switch (event) {
                 // The player may have changed the list since.
@@ -2633,7 +2582,7 @@ pub const Launcher = struct {
         try launcher.catalogue.update();
         if (launcher.checking) |*checking| {
             // What the events point at is the job's. An install starts once nothing else reads the drives.
-            const drives_read = !launcher.drives.isStopped() or (launcher.needsLookDisc() and launcher.wardrobe.reading != null);
+            const drives_read = !launcher.drives.isStopped();
             while (if (checking.startsInstaller() and drives_read) null else checking.job.next()) |event| {
                 if (checking.job.isCanceled()) {
                     // The player doesn't want it any more. A folder made for an install goes.
@@ -3134,7 +3083,6 @@ pub const Launcher = struct {
             if (installing.flow.log) |path| launcher.notice.?.log = try launcher.notice_memory.allocator().dupe(u8, path);
             return;
         }
-        try launcher.keepLookDisc();
         if (installing.completes) return launcher.completion.reset();
         launcher.library.setIncomplete(installing.id, false) catch |err| return launcher.report(.{ .not_kept = err });
         // The next install starts from nothing.
@@ -3397,16 +3345,6 @@ const Fixture = struct {
         return error.TestTimedOut;
     }
 
-    /// Lets the frames pass until there is a look.
-    fn waitLook(fixture: *Fixture) !void {
-        for (0..2000) |_| {
-            try fixture.launcher.update();
-            if (fixture.launcher.look() != null) return;
-            try testing.io.sleep(.fromMilliseconds(5), .awake);
-        }
-        return error.TestTimedOut;
-    }
-
     /// Picks a new folder that holds the game, and the stand-in.
     fn pickBoth(fixture: *Fixture, name: []const u8) !void {
         try fixture.launcher.pickFolder(try fixture.makeGame(name));
@@ -3661,82 +3599,6 @@ test "a disc waits for the engine, and an installed game given for one is added"
     try testing.expectEqualStrings(folder, launcher.installation().?.folder);
     try testing.expect(launcher.discs.status(1) == .empty);
     try testing.expect(launcher.discs.status(0) == .found);
-}
-
-/// Makes the folder "disc", which holds a disc 1 with a look.
-fn writeLookDisc(fixture: *Fixture) !void {
-    try fixture.program.tmp.dir.createDirPath(testing.io, "disc");
-    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc/DRESS.DLL", .data = try lookLibrary(fixture.program.arena()) });
-    try fixture.program.tmp.dir.writeFile(testing.io, .{ .sub_path = "disc/" ++ stand_in.disc_file, .data = "disc 1" });
-}
-
-/// The library of a disc that has the look, with one picture.
-fn lookLibrary(arena: Allocator) ![]const u8 {
-    return @import("pe_resources.zig").build(arena, &.{
-        .{ .kind = "PNG", .name = "SKY", .data = try looks.stand_in.picture(arena, 6, 5, .{ 10, 20, 30 }) },
-    });
-}
-
-test "the look of a disc that completes an installation is taken" {
-    const fixture: *Fixture = try .create();
-    defer fixture.destroy();
-    const launcher = &fixture.launcher;
-    try pickPartial(fixture);
-    try launcher.pickAddedDisc(0, try fixture.path("disc"));
-    try fixture.settle();
-    try testing.expectEqual(null, launcher.look());
-    try writeLookDisc(fixture);
-    try launcher.pickAddedDisc(0, try fixture.path("disc"));
-    try fixture.waitLook();
-    try testing.expect(!launcher.needsLookDisc());
-}
-
-test "the look of a disc in a drive is read after an install that had the drive for itself" {
-    const fixture: *Fixture = try .create();
-    defer fixture.destroy();
-    var fake: stand_in.Drives = try .init();
-    defer fake.deinit();
-    const launcher = &fixture.launcher;
-    launcher.drives.mounted = fake.mounted();
-    defer stand_in.script = .{};
-    stand_in.script = .{ .acts = &.{.make_game} };
-    try prepareInstall(fixture, &.{});
-    try fake.insert("d", "whole");
-    try fake.tmp.dir.writeFile(testing.io, .{ .sub_path = "d/DRESS.DLL", .data = try lookLibrary(fixture.program.arena()) });
-    // It isn't read during the install.
-    try launcher.setPreference(.disc_look, .{ .toggle = false });
-    launcher.preparing = true;
-    try waitField(fixture, 0, true);
-    try launcher.install();
-    launcher.preparing = false;
-    try fixture.settle();
-    try fixture.expectState(.ready);
-    try testing.expectEqual(null, launcher.discs.pathOf(0));
-    try launcher.setPreference(.disc_look, .{ .toggle = true });
-    try fixture.waitLook();
-}
-
-test "the look of a disc that the player gives is taken, and found again at the next start" {
-    const fixture: *Fixture = try .create();
-    defer fixture.destroy();
-    var launcher = &fixture.launcher;
-    try writeLookDisc(fixture);
-    try testing.expectEqual(null, launcher.look());
-    try launcher.pickDisc(0, try fixture.path("disc"));
-    try fixture.waitLook();
-    try testing.expectEqual(6, launcher.look().?.backgrounds.get(.home).?.picture.width);
-    try testing.expectEqual(null, launcher.notice);
-
-    // Off, it goes away at once, and isn't read.
-    try launcher.setPreference(.disc_look, .{ .toggle = false });
-    try testing.expectEqual(null, launcher.look());
-    try fixture.restart();
-    launcher = &fixture.launcher;
-    try fixture.settle();
-    try testing.expectEqual(null, launcher.wardrobe.look);
-    try launcher.setPreference(.disc_look, .{ .toggle = true });
-    try fixture.waitLook();
-    try testing.expect(launcher.look() != null);
 }
 
 test "a download is for the installation shown when it started" {
@@ -6564,13 +6426,6 @@ test "with one drive, the install asks for the second disc and goes on by itself
     try launcher.install();
     launcher.preparing = false;
     try testing.expectEqual(1, try waitQuestion(fixture));
-    // The reader of the look has let go of the disc, which the player takes out now.
-    for (0..2000) |_| {
-        try launcher.update();
-        if (!launcher.wardrobe.isReading()) break;
-        try testing.io.sleep(.fromMilliseconds(5), .awake);
-    } else return error.TestTimedOut;
-    try testing.expect(launcher.needsLookDisc());
     try testing.expect(try isMarked(fixture));
 
     // The disc that is still there isn't an answer.

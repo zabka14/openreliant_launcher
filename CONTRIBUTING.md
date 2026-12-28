@@ -92,8 +92,7 @@ own screens and the launcher always agree, and the game still works without the 
 
 ### What the launcher never does
 
-- **It ships nothing of the game.** The player brings their discs or their installed game. The
-  look of the original installer, where the launcher takes it, is read from the player's own disc.
+- **It ships nothing of the game.** The player brings their discs or their installed game.
 - **It never runs a file from a disc or a mod.**
 - **It never deletes a folder it didn't make.**
 - **It never asks for administrator rights, keeps no statistics, and has no account.**

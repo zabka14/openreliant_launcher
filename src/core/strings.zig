@@ -321,11 +321,6 @@ pub const preferences = struct {
     pub const groups = struct {
         pub const playing = "Playing";
         pub const updates = "Updates";
-        pub const appearance = "Appearance";
-    };
-    pub const disc_look = struct {
-        pub const label = "Look of the original installer";
-        pub const explanation = "Its pictures and sounds, read from your own disc once you choose it for an install.";
     };
     pub const while_playing = struct {
         pub const label = "When the game starts";

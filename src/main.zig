@@ -113,7 +113,6 @@ pub fn main(init: std.process.Init) !u8 {
         .screen = options.screen,
     };
     defer app.dialog.deinit();
-    defer app.player.close();
     const background = theme.vec4(theme.ground);
     var styled_for: ?f32 = null;
     var frame: usize = 0;

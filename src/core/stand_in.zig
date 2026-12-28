@@ -15,7 +15,6 @@ const installs = @import("install.zig");
 const launch_options = @import("launch_options.zig");
 const Option = @import("options.zig").Option;
 const Setting = @import("game_settings.zig").Setting;
-const look = @import("look.zig");
 const Mods = @import("mods.zig").Description;
 
 /// Copies of the program in `stand_in_program.zig`, each in a temporary folder of its own with the
@@ -265,7 +264,6 @@ pub const game: Game = .{
     .listings = &.{.{ .label = "Things", .explanation = "What there is", .arguments = listThings }},
     .settings = .{ .file = "game.ini", .settings = &.{ loud, music, fast } },
     .mods = &mods,
-    .look = &look.stand_in.description,
 };
 
 /// Mods as another game might have them.

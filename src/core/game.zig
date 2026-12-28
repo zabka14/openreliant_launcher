@@ -5,7 +5,7 @@
 //! The contract is written as a protocol: plain values one way, events the other (`job.zig`), so
 //! that a description can drive another program, read files, or be a stand-in for the tests. It
 //! grows with what the launcher does: each part of it (the media, the options, the engine, looking
-//! at a path, installing, the arguments to play with, and the mods, settings and look that a game
+//! at a path, installing, the arguments to play with, and the mods and settings that a game
 //! may not have) comes with the first screen that needs it.
 
 const std = @import("std");
@@ -15,7 +15,6 @@ const Io = std.Io;
 const Engine = @import("engines.zig").Engine;
 const installs = @import("install.zig");
 const Listing = @import("listing.zig").Description;
-const Look = @import("look.zig").Description;
 const Mods = @import("mods.zig").Description;
 const launch_options = @import("launch_options.zig");
 const Option = @import("options.zig").Option;
@@ -66,8 +65,6 @@ pub const Game = struct {
     /// How the game keeps its mods, for a game that has some. The file of its settings then says
     /// which are on, so it needs `settings` too.
     mods: ?*const Mods = null,
-    /// Where the game's disc has the look of its original installer, for a game whose disc has one.
-    look: ?*const Look = null,
 };
 
 pub const InspectError = Allocator.Error || Io.Cancelable;

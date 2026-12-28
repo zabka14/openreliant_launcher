@@ -38,13 +38,6 @@ test {
     _ = @import("core/held.zig");
     _ = @import("core/ini.zig");
     _ = @import("core/hog.zig");
-    _ = @import("core/disc_image.zig");
-    _ = @import("core/look.zig");
-    _ = @import("core/pe_resources.zig");
-    _ = @import("core/wave.zig");
-    _ = @import("games/starlancer_look.zig");
-    _ = @import("platform/sound.zig");
-    _ = @import("ui/skin.zig");
     _ = @import("core/refpack.zig");
     _ = @import("core/png.zig");
     _ = @import("core/catalogue.zig");

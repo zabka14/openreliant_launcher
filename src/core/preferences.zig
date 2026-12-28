@@ -33,9 +33,6 @@ pub const Preferences = struct {
     while_playing: WhilePlaying = .minimize,
     /// Whether the launcher starts the game as it opens, when everything is in order.
     start_game: bool = false,
-    /// Whether the launcher takes the look of the game's original installer, once it has read one from
-    /// the player's disc (`look.zig`).
-    disc_look: bool = true,
 
     pub const key = struct {
         pub const check_updates = "CheckUpdates";
@@ -44,7 +41,6 @@ pub const Preferences = struct {
         pub const older_versions = "OlderVersions";
         pub const while_playing = "WhilePlaying";
         pub const start_game = "StartGame";
-        pub const disc_look = "DiscLook";
     };
 
     pub const Name = std.meta.FieldEnum(Preferences);
@@ -112,7 +108,6 @@ pub const list: []const Field = &.{
     row(.automatic_updates, strings.preferences.groups.updates),
     row(.prereleases, strings.preferences.groups.updates),
     row(.older_versions, strings.preferences.groups.updates),
-    row(.disc_look, strings.preferences.groups.appearance),
 };
 
 fn row(comptime name: Preferences.Name, comptime group: []const u8) Field {
@@ -191,5 +186,5 @@ test "the screen has every preference, and what it sets is read back" {
         try Preferences.set(&settings, name, other);
         try testing.expect(Preferences.of(&settings).get(name).eql(other));
     }
-    try testing.expectEqualStrings("[Launcher]\nWhilePlaying=stay\nStartGame=yes\nCheckUpdates=no\nAutomaticUpdates=yes\nPrereleases=yes\nOlderVersions=10\nDiscLook=no\n", settings.file.text());
+    try testing.expectEqualStrings("[Launcher]\nWhilePlaying=stay\nStartGame=yes\nCheckUpdates=no\nAutomaticUpdates=yes\nPrereleases=yes\nOlderVersions=10\n", settings.file.text());
 }

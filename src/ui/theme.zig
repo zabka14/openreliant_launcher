@@ -1,4 +1,4 @@
-//! The neutral look: OpenReliant's colours on a dark ground, as its editor has them, and Dear ImGui's
+//! The launcher's look: OpenReliant's colours on a dark ground, as its editor has them, and Dear ImGui's
 //! style set from them. Sizes are in the design's pixels, which `gui.px` scales to the display.
 
 const std = @import("std");
@@ -82,30 +82,10 @@ pub const row_hover = rgb(0x171b26);
 pub const scroll_grab = rgb(0x1d2230);
 pub const scroll_grab_hover = rgb(0x2c3446);
 
-/// The colours of the texts, which a look can change.
-pub const Texts = struct {
-    normal: Color = rgb(0xe8eaf0),
-    strong: Color = rgb(0xf3f4f7),
-    muted: Color = rgb(0x9aa3b5),
-    off: Color = rgb(0x5d6679),
-};
-
-const neutral_texts: Texts = .{};
-pub var text = neutral_texts.normal;
-pub var text_strong = neutral_texts.strong;
-pub var text_muted = neutral_texts.muted;
-pub var text_off = neutral_texts.off;
-
-/// Gives the texts that follow the colours `texts`.
-pub fn setTexts(texts: Texts) void {
-    text = texts.normal;
-    text_strong = texts.strong;
-    text_muted = texts.muted;
-    text_off = texts.off;
-    const colors = &c.ImGui_GetStyle().*.Colors;
-    colors[@intCast(c.ImGuiCol_Text)] = vec4(text);
-    colors[@intCast(c.ImGuiCol_TextDisabled)] = vec4(text_off);
-}
+pub const text = rgb(0xe8eaf0);
+pub const text_strong = rgb(0xf3f4f7);
+pub const text_muted = rgb(0x9aa3b5);
+pub const text_off = rgb(0x5d6679);
 
 /// What went wrong.
 pub const problem = rgb(0xf0827a);

@@ -5,7 +5,6 @@ const c = @import("c");
 
 const fonts = @import("fonts.zig");
 const gui = @import("gui.zig");
-const skin = @import("skin.zig");
 const theme = @import("theme.zig");
 
 /// The screen's title.
@@ -382,12 +381,7 @@ pub fn smallButton(words: []const u8) bool {
     const shown = gui.z(words);
     const padding = c.ImGui_GetStyle().*.FramePadding;
     const size: c.ImVec2 = .{ .x = c.ImGui_CalcTextSizeEx(shown, null, true, -1).x + 2 * padding.x, .y = c.ImGui_GetFrameHeight() };
-    // A row of buttons that is off is dimmed as a whole.
-    const dress: skin.Dress = .begin(size, true, false);
-    defer dress.end();
-    const pressed = c.ImGui_ButtonEx(shown, size);
-    if (pressed) skin.notePress();
-    return pressed;
+    return c.ImGui_ButtonEx(shown, size);
 }
 
 /// A button, and whether the player pressed it. Buttons drawn one after the other stand side by
@@ -407,23 +401,17 @@ pub fn button(words: []const u8, options: ButtonOptions) bool {
     const is_first = c.ImGui_GetCursorPosX() <= c.ImGui_GetCursorStartPos().x;
     if (!is_first and width > c.ImGui_GetContentRegionAvail().x + 1) c.ImGui_NewLine();
     const main = options.kind == .main and options.enabled;
-    const dress: skin.Dress = .begin(.{ .x = width, .y = gui.px(button_height) }, options.enabled, main);
-    defer dress.end();
-    const colored = main and !dress.worn;
-    if (colored) {
+    if (main) {
         c.ImGui_PushStyleColor(c.ImGuiCol_Button, theme.accent);
         c.ImGui_PushStyleColor(c.ImGuiCol_ButtonHovered, theme.accent_hover);
         c.ImGui_PushStyleColor(c.ImGuiCol_ButtonActive, theme.accent_pressed);
         c.ImGui_PushStyleColor(c.ImGuiCol_Text, theme.on_accent);
     }
-    defer if (colored) c.ImGui_PopStyleColorEx(4);
+    defer if (main) c.ImGui_PopStyleColorEx(4);
     const pressed = c.ImGui_ButtonEx(shown, .{ .x = width, .y = gui.px(button_height) });
     if (main) c.ImGui_SetItemDefaultFocus();
-    if (pressed) skin.notePress();
     c.ImGui_SameLine();
     if (pressed or !options.enter or !options.enabled) return pressed;
     // Once the keyboard's mark is shown, ImGui presses the control that has it.
-    const entered = !c.ImGui_GetIO().*.NavVisible and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Enter, false);
-    if (entered) skin.notePress();
-    return entered;
+    return !c.ImGui_GetIO().*.NavVisible and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Enter, false);
 }
