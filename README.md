@@ -1,211 +1,214 @@
 # OpenReliant Launcher
 
-A launcher for [OpenReliant](https://github.com/OpenReliant/openreliant), the open-source
-reimplementation of StarLancer's engine. It gets OpenReliant, installs the game from your own
-discs, and starts it.
+OpenReliant Launcher installs and starts [OpenReliant](https://github.com/OpenReliant/openreliant), the
+open-source engine reimplementation of **StarLancer**. It downloads OpenReliant, installs the game from
+your own StarLancer discs or disc images, and starts it. It also sets the game's options, manages its
+mods, and keeps OpenReliant up to date.
 
-It also sets the game's options, adds and updates its mods, and keeps OpenReliant up to date.
+The launcher is written in **Zig** and uses **SDL3** and **Dear ImGui**. It runs on Linux, macOS and
+Windows.
 
-**Status:** not released yet. It works with OpenReliant 1.1.0-rc.3 or later, and OpenReliant 1.1 isn't
-out: until then its download finds no release that is recent enough, and you give the launcher a copy of
-OpenReliant yourself (see [OpenReliant before its release](#openreliant-before-its-release)). The
-[issues](../../issues) hold what is left.
+**[OpenReliant](https://github.com/OpenReliant/openreliant)** · **[Download](../../releases/latest)** · **[Mods](https://mods.openreliant.space/)**
 
-The launcher ships nothing of the game: you need your own copy of StarLancer.
+---
 
-## Contents
+## Legal & Asset Policy
 
-- [Getting the launcher](#getting-the-launcher)
-- [The first start](#the-first-start)
-- [Installing the game](#installing-the-game)
-- [Playing](#playing)
-- [The game's settings and launch options](#the-games-settings-and-launch-options)
-- [Mods](#mods)
-- [OpenReliant's versions](#openreliants-versions)
-- [Several installations](#several-installations)
-- [The launcher's settings](#the-launchers-settings)
-- [When something goes wrong](#when-something-goes-wrong)
-- [The launcher's files](#the-launchers-files)
-- [What the launcher never does](#what-the-launcher-never-does)
-- [Building it](#building-it)
+OpenReliant Launcher is an independent, non-commercial open-source project. It has no connection with
+Warthog Games, Digital Anvil or Microsoft, and they do not endorse it. StarLancer is a trademark of its
+owner.
 
-## Getting the launcher
+**This repository contains no copyrighted game assets**, and the launcher downloads none. To install the
+game, it needs a legally owned copy of StarLancer: the retail discs, images of them, or a game that is
+already installed. We do not support or accept software piracy.
 
-Each release has an archive for Windows, Linux and macOS, on x86_64 and on ARM, with a file of their
-SHA-256 checksums. Unpack the archive anywhere and run the program in it: there is nothing to install,
-and the launcher never asks for administrator rights.
+---
 
-| System | Archive | Program |
-|---|---|---|
-| Windows | `openreliant-launcher-v<version>-windows-x86_64.zip` | `openreliant-launcher.exe` |
-| Linux | `openreliant-launcher-v<version>-linux-x86_64.tar.gz` | `openreliant-launcher` |
-| macOS | `openreliant-launcher-v<version>-macos-aarch64.tar.gz` | `openreliant-launcher` |
+## Current Status
 
-The programs for macOS aren't signed with an Apple certificate, so macOS blocks them once downloaded.
-Allow yours once with:
+The launcher is not released yet. It needs OpenReliant 1.1.0-rc.3 or later, and OpenReliant 1.1 is not
+out yet. Until it is, the launcher finds no release that is recent enough to download, and you give it
+a copy of OpenReliant yourself, with **Use a file I have**. The [issues](../../issues) list what is
+left.
 
-```bash
-xattr -d com.apple.quarantine openreliant-launcher
-```
+- **Install**: From the StarLancer discs in a drive, or from disc images (`.iso`, `.bin` with `.cue`,
+  `.img`, `.nrg`). The launcher reads each disc and says which release it comes from. OpenReliant's own
+  installer copies the files, and the install can be stopped and resumed. Disc 2 and a fan translation
+  can be added later.
+- **An installed game**: A folder that already holds StarLancer stays where it is, and the launcher plays
+  it as it is.
+- **OpenReliant**: Downloaded from its GitHub releases and checked against their checksums. The launcher
+  looks for updates, keeps older versions to go back to, and lets an installation stay on one version.
+- **Settings**: All of the game's settings, saved in the game's own `starlancer.ini`, so the game's
+  screens and the launcher always agree.
+- **Launch options**: The options OpenReliant starts with, for every start or for the next one only.
+- **Mods**: The mods in the game's `mods` folder: turn them on and off, set their load order, add and
+  remove them. A catalogue installs and updates mods from the mod repositories.
+- **Installations**: Several installations of the game, which you can duplicate, move, or delete.
+- **Shortcut**: A shortcut on the desktop starts the game directly.
 
-OpenReliant needs Windows 10 or macOS 15 or later. The Linux programs need glibc 2.31 or later. Until the first release, [build it](#building-it)
-yourself.
+---
 
-## The first start
+## Quickstart
 
-The launcher asks one question: **Where is your game?**
+1. Download the archive for your system from the [latest release](../../releases/latest) and extract
+   it. There is nothing to install, and the launcher never asks for administrator rights.
+2. On macOS, release builds are not signed, so macOS blocks them until you run this once in the
+   extracted folder:
 
-- **Disc images**: files made from the StarLancer discs, such as `.iso`, `.bin`, `.img` or `.nrg`. A
-  `.cue` file leads to the image beside it.
+   ```bash
+   xattr -d com.apple.quarantine openreliant-launcher
+   ```
+
+3. Start `openreliant-launcher` (`openreliant-launcher.exe` on Windows).
+4. Answer **Where is your game?** with your discs, your disc images, or the folder of a game that is
+   already installed. The launcher downloads OpenReliant in the meantime.
+5. Install the game, then press **Play**.
+
+OpenReliant needs Windows 10 or newer, or macOS 15 or newer. The Linux builds need glibc 2.31 or newer.
+
+---
+
+## Using the Launcher
+
+### The First Start
+
+The launcher asks one question, **Where is your game?**:
+
+- **Disc images**: files made from the StarLancer discs. For a `.bin` with a `.cue` next to it, you can
+  give either file.
 - **Discs in a drive**: the StarLancer discs themselves.
-- **A game already installed**: the folder StarLancer is in. It stays where it is, and the launcher
-  uses it as it is.
+- **A game already installed**: the folder that StarLancer is in. The game stays where it is.
 
-Meanwhile the launcher downloads OpenReliant from its GitHub releases, and checks it against the
-release's checksums. You don't have to wait for it: an install starts by itself once OpenReliant is
-there.
+You do not have to wait for the download of OpenReliant. An install starts by itself as soon as
+OpenReliant is there.
 
-### OpenReliant before its release
+### Installing the Game
 
-Until OpenReliant 1.1 is out, the download finds no release that is recent enough. Get a build of
-OpenReliant 1.1.0-rc.3 or later yourself, then use the link **Use a file I have** under the line about
-the engine, and choose either:
+The **Install StarLancer** screen takes the discs:
 
-- the archive of a release, as GitHub gives it: the launcher keeps its own copy, and compares the file
-  with the release's official checksums when it may go on the network;
-- or the OpenReliant program itself: the launcher runs it where it is, and never changes or deletes
-  it.
-
-## Installing the game
-
-The **Install StarLancer** screen takes the discs, from images or from a drive.
-
-1. Choose an image of each disc, or drop it on its field. With discs, put disc 1 in a drive: it shows
-   by itself. The launcher reads each disc, and says which release it is from, or what is wrong with it.
-2. Choose the folder under **Install in**. By default it is a folder in `~/Games` (`Games` in your
-   user folder on Windows). The launcher says when the folder already holds files, holds the game, or
-   lacks room.
-3. Press **Install**. OpenReliant's own installer does the work, and you can use the launcher
-   meanwhile.
+1. Choose an image of each disc, or drop it on its field. With physical discs, insert disc 1 into a
+   drive: it appears by itself. The launcher reads each disc, and says which release it is from, or what
+   is wrong with it.
+2. Check the folder under **Install in**. By default it is a new folder in `Games`, in your home folder.
+   The launcher warns you when the folder already holds files or the game, or when the disk lacks room.
+3. Press **Install**. You can use the launcher while it installs.
 
 With one drive, the install asks for disc 2 once disc 1 is done, and goes on by itself once the disc is
-read. You can also go on without disc 2: the game works without it, but lacks what is on it, and you can
-add it later.
+read. If you do not have disc 2 at hand, choose to go on without it. The game works without disc 2, but
+lacks what is on it, and you can add it later.
 
-**Advanced options** are for the few players who need them, such as installing from a release the
-launcher doesn't know.
+You can cancel an install and resume it later, now or at the next start. When an install succeeds, its
+last screen offers a shortcut on the desktop that starts the game directly.
 
-An install can be cancelled, and resumed later, now or at the next start. Once an install has succeeded,
-its last screen offers a shortcut on the desktop, which starts the game right away.
+**Advanced options** are for the few players who need them, such as installing from a release that the
+launcher does not know. If the launcher does not recognise your disc, please open an issue on
+[OpenReliant](https://github.com/OpenReliant/openreliant/issues) and say which release you have: the
+launcher's screen gives a link with what it found.
 
-On Linux, a disc that the system hasn't mounted can't be read: open it in your file manager first.
+On Linux, the launcher can't read a disc that the system has not mounted. Open the disc in your file
+manager first.
 
-### Adding to the game later
+#### Adding to the Game Later
 
 **Discs and text**, on the home screen, adds what the installed game lacks: disc 2, or a fan
-translation of the game's text. Your settings, mods and saved games stay as they are. Going back to the
-original text needs disc 1 again, of the release you installed.
+translation of the game's text. Your settings, mods and saved games stay as they are. To go back to the
+original text, you need disc 1 again, from the release you installed.
 
-## Playing
+### Playing
 
-The home screen shows the game and **Play**. The launcher minimises itself while the game runs, and
-comes back when it ends. When the game stops with an error, the launcher says why, and keeps a file
-about it in its `logs` folder, with a button to open it and one to report the problem to OpenReliant.
+The home screen shows the game and **Play**. By default the launcher minimises itself while the game
+runs, and comes back when the game ends. If the game stops with an error, the launcher shows the reason,
+with a button to open a report of the crash and one to report the problem to OpenReliant.
 
-The game goes on if you close the launcher. A launcher opened later waits for that game to end.
+The game goes on if you close the launcher. A launcher that you open later waits for that game to end.
 
 To start the game without stopping at the home screen, turn on **Start the game right away** in the
-launcher's settings, or start the launcher with `--play`, as the shortcut on the desktop does. The game
-starts after 3 seconds, which a screen counts, with a button to stay in the launcher.
+launcher's settings, or start the launcher with `--play`, as the shortcut on the desktop does. A screen
+counts down 3 seconds first, with a button to stay in the launcher.
 
-## The game's settings and launch options
+### Settings and Launch Options
 
-**Settings**, on the home screen, has all of the game's settings: graphics, sound, controls and the
-rest. They are saved as you change them, in the game's own `starlancer.ini`, so the game's screens and
-the launcher always agree, and the game still works without the launcher. The launcher keeps the lines
-it doesn't know, and the file's order.
+**Settings**, on the home screen, has all of the game's settings. The launcher saves them as you change
+them, in the game's own `starlancer.ini`. It keeps the lines it does not know and the order of the file,
+so the game also works without the launcher.
 
-**Launch options**, on the home screen, are the options OpenReliant is started with. Those under
-**Every start** are saved; those under **Next start only** are for one start. The same screen asks
-OpenReliant for the controllers the game sees, and for the game's missions with whether each loads.
+**Launch options**, on the home screen, are the options OpenReliant starts with. The options under
+**Every start** are saved, and the options under **Next start only** are for one start. The same screen
+asks OpenReliant which controllers it sees, and which of the game's missions load.
 
-## Mods
+### Mods
 
 **Mods**, on the home screen, lists the mods in the game's `mods` folder, as the game reads them:
 
-- turn a mod on or off, and change the order they load in, then press **Apply**. Nothing is written
-  until then, and the launcher asks before you play or close with changes that aren't applied;
-- **Add mod** adds a mod from a folder or an archive, which you can also drop on the window;
-- **Remove** takes a mod out of the folder;
-- the screen says why a mod doesn't load: an archive the game can't open, a newer engine that it needs,
-  a checksum that doesn't match, or a mod it needs that is missing.
+- Turn mods on and off and change their load order, then press **Apply**. Nothing changes until you do.
+  The launcher asks what to do with your changes if you play or close before that.
+- **Add mod** adds a mod from a folder or an archive. You can also drop it on the window.
+- **Remove** takes a mod out of the folder.
+- The screen says why a mod does not load: an archive the game can't open, a newer engine that the mod
+  needs, a checksum that does not match, or a mod that it needs and that is missing.
 
-**Get mods** opens the catalogue: the mods that the repositories of mods offer, to install and to
-update. **Repositories** chooses which repositories are read, in which order. The launcher reads them
-from the game's settings, as the game does: without a choice, the official one alone.
+**Get mods** opens the catalogue, with the mods that the mod repositories offer, to install and update.
+**Repositories** sets which repositories the launcher reads, and in which order. Without a choice, the
+launcher reads the official one, as the game does.
 
 The launcher never runs a file from a mod.
 
-## OpenReliant's versions
+### OpenReliant Versions
 
-The launcher looks for a newer OpenReliant when it opens, and shows **Update to** beside Play when there
-is one. **Versions**, at the bottom of the home screen, lists the versions on your computer:
+The launcher looks for a newer OpenReliant when it opens, and shows **Update to** next to **Play** when
+there is one. **Versions**, at the bottom of the home screen, lists the versions on your computer. There
+you can use another version, go back to an older one after an update, remove a version, or
+**Check for updates**.
 
-- use another one, or go back to an older one after an update;
-- remove a version;
-- **Check for updates** looks again at once.
+An installation can also stay on one version, which updates do not change. Choose the version under the
+engine's line on the home screen, and choose **Follow updates again** to undo it.
 
-An installation can also stay on one version, which updates don't change: choose it under the engine's
-version on the home screen, and **Follow updates again** to undo that. A game that came with its own
-copy of OpenReliant asks who looks after it: the launcher, which keeps a copy of its own and updates it,
-or you, with the one that is there.
+When a game comes with its own copy of OpenReliant, the launcher asks who looks after it. Either the
+launcher keeps a copy of its own and updates it, or it uses the one that is there, which you update
+yourself.
 
-## Several installations
+### Several Installations
 
-The launcher keeps a list of installations. **Change**, beside the game's folder on the home screen,
-opens **Installations**, where you pick the one that Play and the other screens use. From there an
-installation can be:
+The launcher keeps a list of installations. **Change**, next to the game's folder on the home screen,
+opens **Installations**. The installation that you pick there is the one that **Play** and the other
+screens use. You can also:
 
-- **Duplicate**d, to try mods on a copy, for one;
-- **Copy elsewhere**, to move it to another folder or disk;
-- **Find it**, when its folder moved;
-- **Remove from list**, which leaves its files where they are;
-- **Delete files**, which deletes the folder with everything in it, saved games included. The launcher
-  only offers that for a game it installed or copied itself.
+- **Duplicate** an installation, for example to try mods on a copy.
+- **Copy elsewhere**, to move it to another folder or disk.
+- **Find it**, when its folder has moved.
+- **Remove from list**, which leaves its files where they are.
+- **Delete files**, which deletes the folder and everything in it, saved games included. The launcher
+  only offers this for a game that it installed or copied itself.
 
-## The launcher's settings
+### Launcher Settings
 
 **Launcher settings**, at the bottom of the home screen:
 
-| Setting | What it does |
+| Setting | Description |
 |---|---|
-| When the game starts | Whether the launcher stays open, minimises, or closes while the game runs. A closed launcher comes back only to say why the game stopped with an error |
-| Start the game right away | Starts the game a few seconds after the launcher opens, when everything is in order |
+| When the game starts | Keep the launcher open, minimise it, or close it while the game runs. A closed launcher comes back only to say why the game stopped with an error |
+| Start the game right away | Start the game a few seconds after the launcher opens, when everything is ready |
 | Check for updates | Of OpenReliant, the mods and the launcher. When off, the launcher connects only when you ask it to |
-| Install engine updates automatically | Without asking first |
-| Offer pre-releases of the engine | Versions still being tested |
-| Older engine versions to keep | To go back to. The others are removed after an update |
+| Install engine updates automatically | Install updates of OpenReliant without asking first |
+| Offer pre-releases of the engine | Offer the versions of OpenReliant that are still being tested |
+| Older engine versions to keep | The versions to go back to. The others are removed after an update |
 
-**About** gives the launcher's version and the licences of what is in it, and says when a newer
-launcher is out.
+**About** shows the launcher's version and the licences of its libraries and fonts, and says when a
+newer launcher is out.
 
-## When something goes wrong
+### Command-Line Options
 
-The launcher says what happened, why, and what you can do, with a button for each. For more:
+| Option | Description |
+|---|---|
+| `--play` | Start the game as soon as it is ready, as the shortcut on the desktop does |
+| `--version` | Print the version |
+| `--help` | List all the options, including those for development |
 
-- `launcher.log`, in the launcher's folder, has a line for each start, download, install and game, and
-  for each problem you were told of. **Open log**, beside a problem, opens it;
-- each install keeps its own log, which the screen of a failed install opens;
-- the `logs` folder keeps the last 10 files about a game that stopped with an error;
-- **Report** opens the page to report a problem to OpenReliant.
+### The Launcher's Files
 
-Only one launcher runs at a time. Starting a second one brings the first one's window to the front. If
-the first one doesn't answer, the second says so and stops.
-
-## The launcher's files
-
-The launcher keeps its files in the folder your system gives each user for them, never beside its
-program:
+The launcher keeps its own files in the folder that your system gives each user for them, never next
+to its program:
 
 | System | Folder |
 |---|---|
@@ -213,49 +216,68 @@ program:
 | macOS | `~/Library/Application Support/OpenReliant/Launcher` |
 | Linux | `~/.local/share/OpenReliant/Launcher` |
 
-It holds the launcher's settings, the list of installations, the versions of OpenReliant it
-downloaded, and the logs. The games themselves are where you installed them, and their settings and
-mods are in their own folders, as the game keeps them.
+This folder holds the launcher's settings, the list of installations, the versions of OpenReliant that it
+downloaded, and its logs. The games are where you installed them, with their settings and mods in their
+own folders, as the game keeps them.
 
-To start afresh, close the launcher and delete that folder. Your games stay where they are, and the
-next start can find them as games already installed.
+To start again from nothing, close the launcher and delete this folder. Your games stay where they are,
+and you can add them again as games that are already installed.
 
-### The command line
+Only one launcher runs at a time. If you start a second one, it brings the window of the first one to
+the front. If the first one does not answer, the second one says so and exits.
 
-| Option | What it does |
-|---|---|
-| `--play` | Starts the game as soon as it is ready, as the shortcut on the desktop does |
-| `--version` | Prints the version |
-| `--help` | Lists every option, including those for development |
+---
 
-## What the launcher never does
+## Bugs & Feedback
 
-- It ships nothing of the game: you bring your discs or your installed game.
-- It never runs a file from a disc or a mod.
-- It never deletes a folder it didn't make, or one that holds something else than the game.
-- It never asks for administrator rights, keeps no statistics, and has no account.
-- It downloads over HTTPS only, OpenReliant only from its own repository, and checks what it downloads
-  against its checksum before using it.
+Open an [issue](../../issues/new) for a problem with the launcher itself. For a problem with the game,
+open an issue on [OpenReliant](https://github.com/OpenReliant/openreliant/issues) instead.
 
-## Building it
+Please attach `launcher.log`, from the launcher's folder ([The Launcher's Files](#the-launchers-files)).
+It has a line for each start, download, install and game, and for each problem that the launcher showed
+you. **Open log**, next to a problem, opens it. For a game that stopped with an error, the `logs` folder
+keeps the last 10 crash reports, and **Report** opens OpenReliant's page to report it.
 
-With [Zig 0.17.1](https://ziglang.org), on Windows, macOS or Linux:
+---
+
+## Building from Source
+
+To build the launcher, you need [Zig 0.17.1](https://ziglang.org), on Linux, macOS or Windows:
 
 ```bash
 zig build --release=safe
 zig-out/bin/openreliant-launcher
 ```
 
-The first build fetches the libraries that `build.zig.zon` names, and needs a network. `zig build run`
-builds the launcher and starts it, and `zig build test` runs its tests. `-Dtarget=x86_64-linux-gnu`
-builds for another system: Windows and Linux programs build from Windows too, but building for macOS takes a
-Mac, whose SDK SDL needs.
+The first build downloads the libraries listed in `build.zig.zon`, so it needs a network connection.
+`zig build run` builds the launcher and starts it, and `zig build test` runs its tests.
+`-Dtarget=x86_64-linux-gnu` builds for another system. Windows and Linux builds can be made from
+Windows too, but macOS builds need a Mac, because SDL needs its SDK.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) describes how to work on the launcher, and
-[docs/architecture.md](docs/architecture.md) how it is put together.
-[docs/releases.md](docs/releases.md) describes the builds and the releases.
+[CONTRIBUTING.md](CONTRIBUTING.md) gives the workflow to work on the launcher.
+[docs/architecture.md](docs/architecture.md) describes how it is put together, and
+[docs/releases.md](docs/releases.md) the builds and the releases.
 
-## Licence
+---
 
-[Mozilla Public License 2.0](LICENSE), as OpenReliant. The libraries and fonts in the program keep their
-own licences, which each archive holds as `LICENSE-*.txt`.
+## AI Disclosure
+
+The launcher uses AI coding tools to work faster on the implementation. They are a tool, not the
+author. The maintainer directs the work, and reads and approves every change.
+
+- Each change comes with tests and documentation, and passes the same checks and review as any other
+  change.
+- Tests build their inputs by hand, and never use the game's files.
+- [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) set the rules for people and coding
+  agents alike.
+
+We expect the same care from every contributor. You can use AI tools, but you are responsible for every
+line you submit: understand it, test it, and make sure it meets the project's standards.
+
+---
+
+## License
+
+- Source code is licensed under the [Mozilla Public License 2.0](LICENSE), as OpenReliant is.
+- The libraries and fonts in the program keep their own licences. Each release archive holds them as
+  `LICENSE-*.txt`, and the **About** screen shows them.
