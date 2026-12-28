@@ -23,6 +23,13 @@ test places {
     for (found) |path| try std.testing.expect(std.fs.path.isAbsolute(path));
 }
 
+/// The user's desktop folder, where the launcher puts its shortcut. Null when the system gives none.
+pub fn desktop(arena: std.mem.Allocator) std.mem.Allocator.Error!?[]const u8 {
+    const folder = c.SDL_GetUserFolder(c.SDL_FOLDER_DESKTOP) orelse return null;
+    // SDL ends it with a separator.
+    return try arena.dupe(u8, std.mem.trimEnd(u8, std.mem.span(folder), "/\\"));
+}
+
 /// The folder that games go in by default: `Games` in the user's home, as other launchers have it, on
 /// every system. It needs no administrator's rights, and the game can write in it. Null when the system
 /// gives no home.

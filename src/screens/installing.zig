@@ -44,6 +44,7 @@ pub const Installing = struct {
             page.open(.text);
             defer page.close();
             drawPhase(launcher, installing);
+            if (flow.phase == .done and !installing.completes) drawShortcut(view);
         }
         {
             page.open(.content);
@@ -132,6 +133,18 @@ pub const Installing = struct {
         }
     }
 };
+
+/// The box for the shortcut on the desktop, where the program can make one, and what stopped it.
+fn drawShortcut(view: *View) void {
+    const shortcut = &view.launcher.shortcut;
+    if (!shortcut.offered()) return;
+    if (widgets.checkbox(strings.shortcut.make, shortcut.made != null)) |on| view.set_shortcut = on;
+    if (shortcut.problem) |problem| widgets.problem(switch (problem) {
+        .no_desktop => strings.shortcut.no_desktop,
+        .name_taken => strings.shortcut.name_taken,
+        .unwritable => strings.shortcut.unwritable,
+    });
+}
 
 fn drawFailure(game: *const Game, problem: Problem, said: ?[]const u8) void {
     widgets.problem(problem.words(gui.frameArena(), game) catch @panic("out of memory"));

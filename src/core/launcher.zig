@@ -19,6 +19,7 @@ const disk = @import("disk.zig");
 const copy = @import("copy.zig");
 const deletion = @import("delete.zig");
 const destinations = @import("destination.zig");
+const desktop = @import("desktop.zig");
 const engines = @import("engines.zig");
 const fetch = @import("fetch.zig");
 const game_settings = @import("game_settings.zig");
@@ -191,6 +192,11 @@ pub const Launcher = struct {
     /// The folder that installs go in unless the player chooses another: the program gives `Games` in
     /// the user's home. Null for `games/` in the data folder.
     games_folder: ?[]const u8 = null,
+    /// The shortcut on the desktop offered once an install has succeeded. The program gives its maker.
+    shortcut: desktop.Shortcut = .{},
+    /// Starts the game when the launcher opens, as StartGame does, without changing the preference:
+    /// the program sets it for `--play`, which the shortcut gives.
+    plays_at_start: bool = false,
     /// The game that Play started. `gameRuns` says whether one runs.
     playing: ?*launch.Launch = null,
     /// Where engines are downloaded from. The program sets it; without it nothing is downloaded.
@@ -499,6 +505,7 @@ pub const Launcher = struct {
         launcher.finish("removing", followRemoval);
         for (launcher.cleaning.items) |cleaning| cleaning.job.destroy();
         launcher.cleaning.deinit(launcher.gpa);
+        launcher.shortcut.deinit(launcher.gpa);
         if (launcher.playing) |playing| playing.destroy();
         launcher.mods_due.deinit(launcher.gpa);
         launcher.catalogue.deinit();
@@ -540,7 +547,7 @@ pub const Launcher = struct {
         try launcher.cleanLeftovers();
         const chosen = launcher.preferences();
         // One that an earlier launcher started may still run.
-        if (chosen.start_game and launcher.installation() != null and !launcher.gameRuns()) launcher.starting = .{};
+        if ((chosen.start_game or launcher.plays_at_start) and launcher.installation() != null and !launcher.gameRuns()) launcher.starting = .{};
         if (!chosen.check_updates) return;
         try launcher.lookForLauncher();
         // A version that an installation stays on is had again only when the player asks.
@@ -3133,7 +3140,11 @@ pub const Launcher = struct {
         if (installing.noted) |id| if (!installing.left) try launcher.forgetLeftover(id);
         installing.flow.stopped();
         switch (installing.flow.phase) {
-            .done => try launcher.note(strings.launcher_log.install_done, .{}),
+            .done => {
+                try launcher.note(strings.launcher_log.install_done, .{});
+                // The box is ticked first: the player unticks it to take the shortcut away.
+                if (!installing.completes) try launcher.setShortcut(true);
+            },
             .canceled => try launcher.note(strings.launcher_log.install_canceled, .{}),
             // The problem was told.
             else => {},
@@ -3145,6 +3156,12 @@ pub const Launcher = struct {
         // Only now, so that a computer that stops during the install leaves no such claim.
         launcher.library.setWhole(installing.id, whole, installing.engine) catch |err| return launcher.report(.{ .not_kept = err });
         try launcher.keep();
+    }
+
+    /// Makes the shortcut on the desktop that starts the launcher and the game, or takes away the one it
+    /// made.
+    pub fn setShortcut(launcher: *Launcher, on: bool) Allocator.Error!void {
+        try launcher.shortcut.set(launcher.gpa, launcher.io, launcher.game.name, on);
     }
 
     /// The install ended by itself. Only one that succeeded loses its mark.
@@ -6171,6 +6188,43 @@ test "an install goes in the folder of games the program gives, made only once i
     const folder = try std.fs.path.join(fixture.program.arena(), &.{ games, "Stand-in" });
     try testing.expectEqualStrings(folder, launcher.destination.?.path);
     try testing.expectError(error.FileNotFound, Io.Dir.cwd().access(testing.io, games, .{}));
+}
+
+test "an install that succeeds makes a shortcut, which the player can take away" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    const launcher = &fixture.launcher;
+    var desk: desktop.Desk = .{};
+    defer desk.deinit();
+    launcher.shortcut.maker = desk.maker();
+    try prepareInstall(fixture, &.{ "disc 1", "disc 2" });
+    try launcher.install();
+    try fixture.settle();
+    try testing.expect(launcher.installing.?.flow.phase == .done);
+    try testing.expectEqual(1, desk.files.items.len);
+    try testing.expectEqualStrings("desk/" ++ stand_in.game.name, launcher.shortcut.made.?);
+    try launcher.setShortcut(false);
+    try testing.expectEqual(0, desk.files.items.len);
+    try testing.expectEqual(null, launcher.shortcut.made);
+}
+
+test "--play starts the game once, and leaves the preference as it is" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    try fixture.pickBoth("game");
+    try fixture.program.reply("play", .{});
+    fixture.close();
+    try fixture.open();
+    launcher.network = network.network();
+    launcher.start_delay = .zero;
+    launcher.plays_at_start = true;
+    try launcher.begin();
+    try testing.expectEqual(Launcher.Turn.started, try fixture.waitTurn());
+    try testing.expectEqual(Launcher.Turn.ended, try fixture.waitTurn());
+    try testing.expect(!launcher.preferences().start_game);
 }
 
 test "the game is installed from its discs, and can be played" {

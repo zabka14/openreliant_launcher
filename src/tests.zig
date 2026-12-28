@@ -18,6 +18,7 @@ test {
     _ = @import("core/completion.zig");
     _ = @import("core/copy.zig");
     _ = @import("core/delete.zig");
+    _ = @import("core/desktop.zig");
     _ = @import("core/leftovers.zig");
     _ = @import("core/crash.zig");
     _ = @import("core/data_folder.zig");
@@ -94,6 +95,7 @@ test {
     _ = @import("platform/dialog.zig");
     _ = @import("platform/drives.zig");
     _ = @import("platform/open.zig");
+    _ = @import("platform/shortcut.zig");
     _ = @import("platform/user_folder.zig");
     _ = @import("platform/window.zig");
     _ = @import("screens/add.zig");

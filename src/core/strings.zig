@@ -18,6 +18,8 @@ pub const launcher = struct {
         \\
         \\  --version              print the version
         \\  --help                 print this
+        \\  --play                 start the game as soon as it is ready, as the shortcut on the
+        \\                         desktop does
         \\
         \\For development:
         \\  --data-dir <folder>    keep the launcher's files in this folder, not the user's
@@ -255,6 +257,15 @@ pub const installing = struct {
     pub const again = "Try again";
     pub const show_log = "Show log";
     pub const show_steps = "Show steps";
+};
+
+/// The shortcut on the desktop that the screen of an install offers once the install has succeeded,
+/// `src/core/desktop.zig`.
+pub const shortcut = struct {
+    pub const make = "Shortcut on the desktop";
+    pub const no_desktop = "Shortcut not made: the system gives no desktop folder.";
+    pub const name_taken = "Shortcut not made: other files on the desktop have its name. Rename or remove one, then try again.";
+    pub const unwritable = "Shortcut not made: the desktop folder can't be written to. Check its permissions, then try again.";
 };
 
 /// The screen that adds something to an installed game, `src/screens/complete.zig`, and what the screen

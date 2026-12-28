@@ -7,6 +7,7 @@ const App = @import("app.zig").App;
 const cli = @import("cli.zig");
 const Place = @import("core/drives.zig").Place;
 const DataFolder = @import("core/data_folder.zig").DataFolder;
+const desktop = @import("core/desktop.zig");
 const Http = @import("core/fetch.zig").Http;
 const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
@@ -19,6 +20,7 @@ const system = @import("core/system.zig");
 const games = @import("games/registry.zig");
 const dialog = @import("platform/dialog.zig");
 const drives = @import("platform/drives.zig");
+const shortcut = @import("platform/shortcut.zig");
 const user_folder = @import("platform/user_folder.zig");
 const window_file = @import("platform/window.zig");
 const Window = window_file.Window;
@@ -106,6 +108,10 @@ pub fn main(init: std.process.Init) !u8 {
     launcher.guarded = try guardedPlaces(arena, io);
     // A data folder of its own, for development, keeps its games in it too.
     if (options.data_dir == null) launcher.games_folder = try user_folder.games(arena);
+    launcher.plays_at_start = options.play;
+    // Only for the user's own launcher: a shortcut doesn't carry a data folder for development.
+    var desk: ?Desk = if (options.data_dir != null or options.screenshot != null) null else Desk.find(arena, io);
+    if (desk) |*own| launcher.shortcut.maker = own.maker();
     // A picture shows a screen, and does nothing else.
     if (options.screenshot == null) try launcher.begin();
     var app: App = .{
@@ -152,6 +158,41 @@ fn mountedDiscs(_: ?*anyopaque, arena: std.mem.Allocator, io: std.Io) (std.mem.A
     for (places, found) |*place, disc| place.* = .{ .path = disc.path, .disc = disc.disc };
     return places;
 }
+
+/// Makes the shortcut on the desktop: it starts this program with `--play`.
+const Desk = struct {
+    system: shortcut.System,
+    program: []const u8,
+
+    /// Null where the system takes no shortcut, or the program can't tell where it is.
+    fn find(arena: std.mem.Allocator, io: std.Io) ?Desk {
+        const kind = shortcut.host orelse return null;
+        const program = std.process.executablePathAlloc(io, arena) catch |err| {
+            std.log.warn("can't tell where the launcher is, for a shortcut: {t}", .{err});
+            return null;
+        };
+        return .{ .system = kind, .program = program };
+    }
+
+    fn maker(desk: *Desk) desktop.Maker {
+        return .{ .context = desk, .makeFn = make, .removeFn = remove };
+    }
+
+    fn make(context: ?*anyopaque, arena: std.mem.Allocator, io: std.Io, name: []const u8) desktop.MakeError![]const u8 {
+        const desk: *Desk = @ptrCast(@alignCast(context.?));
+        const folder = try user_folder.desktop(arena) orelse return error.NoDesktop;
+        return shortcut.place(arena, io, desk.system, folder, .{ .name = name, .program = desk.program, .arguments = &.{"--play"} }) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.NameTaken => error.NameTaken,
+            error.Unwritable => error.Unwritable,
+        };
+    }
+
+    fn remove(context: ?*anyopaque, io: std.Io, path: []const u8) void {
+        const desk: *Desk = @ptrCast(@alignCast(context.?));
+        shortcut.remove(io, desk.system, path);
+    }
+};
 
 /// What the launcher must never delete, whatever its settings say: the user's folders, and itself.
 fn guardedPlaces(arena: std.mem.Allocator, io: std.Io) ![]const []const u8 {

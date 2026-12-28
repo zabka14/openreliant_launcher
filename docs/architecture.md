@@ -488,6 +488,11 @@ the settings. An update of the engine that installs itself meanwhile comes first
 again after it. The launcher starts the game by itself once for each time it opens, so a game that crashes
 isn't started again. It never does so when a game runs already, even once that one has ended.
 
+`--play` on the command line does the same for this opening only, and leaves the preference as it is
+(`Launcher.plays_at_start`). The shortcut on the desktop starts the launcher with it.
+
+**Unknown:** when another launcher runs already, `--play` only brings that one to the front.
+
 ## While the game runs
 
 `Launcher.gameRuns` is the one place that says whether the game runs. While it does, the launcher
@@ -1008,6 +1013,29 @@ over, and the installation keeps its entry, so installing there again is how an 
 
 While it runs, the installation stays selected, and nothing else may use its folder or the engine
 (`Launcher.canPick`). The player can go to the other screens.
+
+### The shortcut on the desktop
+
+Once an install has succeeded, the launcher makes a shortcut on the desktop, called after the game, and
+its screen shows a box for it, ticked. The shortcut starts the launcher with `--play`, so the game starts
+as soon as it is ready. Unticking the box takes away the shortcut that the launcher made; ticking it makes
+it again. Completing an installation offers none.
+
+The core decides when (`src/core/desktop.zig`), and the program makes the file
+(`src/platform/shortcut.zig`), by hand on each system, with no administrator's rights and no other program:
+
+| System | Shortcut |
+|---|---|
+| Windows | A Shell Link (`<game>.lnk`, the format Microsoft's MS-SHLLINK describes): its LinkInfo and its EnvironmentVariableDataBlock hold the launcher's path, and its strings the working folder, `--play` and the icon, which is the launcher's. The shell starts no link whose only target is the LinkInfo. A path of 260 characters or more doesn't fit, and the launcher says it can't write the shortcut |
+| Linux | A desktop entry (`<game>.desktop`), executable, with `Exec` quoted as the Desktop Entry Specification says and `Terminal=false` |
+| macOS | A small bundle (`<game>.app`) whose program is a shell script that starts the launcher |
+
+The desktop folder is the one SDL gives (`user_folder.desktop`). The launcher never writes over a file
+there. Where a file has the shortcut's name, it tries `<game> 2`, `<game> 3` and so on up to 9, and says
+so when none is free. A shortcut that is the same as the one it would make is taken as it is, so a second
+install doesn't add a second shortcut. With `--data-dir`, or for a picture, it makes none.
+
+**Unverified:** that the Finder starts the bundle, which has no icon of its own and isn't signed.
 
 ### Stopping and resuming
 
