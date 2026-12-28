@@ -28,8 +28,8 @@ already installed. We do not support or accept software piracy.
 
 The launcher is not released yet. It needs OpenReliant 1.1.0-rc.3 or later, and OpenReliant 1.1 is not
 out yet. Until it is, the launcher finds no release that is recent enough to download, and you give it
-a copy of OpenReliant yourself ([Before OpenReliant 1.1](#before-openreliant-11)). The
-[issues](../../issues) list what is left.
+a copy of OpenReliant yourself, with **Use a file I have**. The [issues](../../issues) list what is
+left.
 
 - **Install**: From the StarLancer discs in a drive, or from disc images (`.iso`, `.bin` with `.cue`,
   `.img`, `.nrg`). The launcher reads each disc and says which release it comes from. OpenReliant's own
@@ -82,16 +82,6 @@ The launcher asks one question, **Where is your game?**:
 
 You do not have to wait for the download of OpenReliant. An install starts by itself as soon as
 OpenReliant is there.
-
-#### Before OpenReliant 1.1
-
-Until OpenReliant 1.1 is out, get OpenReliant 1.1.0-rc.3 or later from its
-[releases page](https://github.com/OpenReliant/openreliant/releases), then click **Use a file I have**
-under the line about the engine. Choose one of these:
-
-- The archive of the release, as GitHub gives it. The launcher keeps its own copy, and compares the
-  archive with the release's official checksums when it is allowed to go on the network.
-- The `openreliant` program itself. The launcher runs it where it is, and never changes or deletes it.
 
 ### Installing the Game
 
@@ -235,15 +225,6 @@ and you can add them again as games that are already installed.
 
 Only one launcher runs at a time. If you start a second one, it brings the window of the first one to
 the front. If the first one does not answer, the second one says so and exits.
-
-### What the Launcher Never Does
-
-- It never ships any file of the game. You bring your own discs or your own installed game.
-- It never runs a file from a disc or from a mod.
-- It never deletes a folder that it did not make.
-- It never asks for administrator rights, keeps no statistics, and has no account.
-- It downloads over HTTPS only, downloads OpenReliant only from its official repository, and checks
-  each download against its checksum before it uses it.
 
 ---
 
