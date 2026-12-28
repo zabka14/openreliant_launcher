@@ -1093,6 +1093,15 @@ lacks a file is refused then. A program that OpenReliant can't read is refused o
 discs were copied. The game is then installed all the same with its own text, and the player is told why
 the translation isn't there (`Warning.without_translation`). They can add one later.
 
+The same goes for a translation that stops for another reason, such as a full disk, once the installer may
+have written half of the game's text. Before the last run, the game's description copies the files that a
+translation replaces to the folder `launcher.text` in the game's folder, and puts them back when the run
+fails for a reason that isn't the translation's. The folder goes once the run has ended. When the text can't
+be set aside, the translation isn't tried, and the game is installed without it. Only when the text can't be
+put back is the install unfinished, and it can be resumed. A launcher that is killed during the last run
+leaves the copy. An install that is resumed without unpacking disc 1 keeps it as the game's text, since the
+text that is there may be half translated, and one that unpacks disc 1 again makes a new one.
+
 ### OpenReliant's installer
 
 `src/games/installer.zig` runs `openreliant install --from <disc> ... <folder>` and reads what it writes.
