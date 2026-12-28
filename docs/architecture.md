@@ -1429,6 +1429,8 @@ titles in Newtown, the face of the game's menus, and the words of buttons and ta
 Rajdhani. Buttons and panels have their top left and bottom right corners cut, and a panel under the
 pointer or the keyboard shows the display's brackets in its corners. Behind every page, the ground has a
 few stars and two glows, one warm and one blue. Fields, menus and scroll bars have square corners.
+OpenReliant's Predator, in orange lines, sits at the right end of a page's title, 130 pixels wide, when
+the title leaves room for it.
 
 | File | What it holds |
 |---|---|
@@ -1436,6 +1438,7 @@ few stars and two glows, one warm and one blue. Fields, menus and scroll bars ha
 | `src/ui/fonts.zig` | The faces and their sizes. Newtown is asked at a smaller size than the others, since its capitals are taller |
 | `src/ui/shapes.zig` | The cut corners, the brackets and the ground |
 | `src/ui/widgets.zig` | The controls, which draw their buttons and panels with those shapes |
+| `src/ui/predator.zig` | The lines of the Predator, under CC BY-SA 4.0 ([deps/predator](../deps/predator/README.md)) |
 
 The two faces of the website are in `deps/`, beside their licences, and are the only binary files that
 `scripts/check-files.sh` lets in. IBM Plex Sans, for the rest of the text, comes with the build.

@@ -228,6 +228,7 @@ fn addNotices(b: *std.Build, target: std.Build.ResolvedTarget, sdl: *std.Build.D
         .{ .name = "IBM Plex Sans", .id = "ibm-plex", .file = b.dependency("plex_sans", .{}).path("LICENSE.txt") },
         .{ .name = "Newtown", .id = "newtown", .file = b.path("deps/newtown/LICENSE.md") },
         .{ .name = "Rajdhani", .id = "rajdhani", .file = b.path("deps/rajdhani/LICENSE.txt") },
+        .{ .name = "OpenReliant's Predator", .id = "predator", .file = b.path("deps/predator/LICENSE.txt") },
         // Zig's own is beside its folder of sources, and some systems package it without.
         .{ .name = "Zig", .id = "zig", .file = b.path("src/notices/zig.txt") },
         // What Zig links in for Dear ImGui, and in each program for Windows.
