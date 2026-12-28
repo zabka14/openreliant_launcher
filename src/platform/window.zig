@@ -181,6 +181,26 @@ pub const Window = struct {
         return .{ .handle = handle, .renderer = renderer, .scale = scale, .fixed_scale = options.scale != null };
     }
 
+    /// A picture of the icon: red, green, blue and alpha for each pixel, row by row from the top.
+    pub const Icon = struct { width: u32, height: u32, rgba: []const u8 };
+
+    /// Gives the window its icon, at its sizes from the smallest: the system takes the one that fits
+    /// the display. Where the system takes the icon from the program, as Windows does, it changes
+    /// nothing. A failure leaves the system's own icon.
+    pub fn setIcon(window: *Window, sizes: []const Icon) void {
+        if (sizes.len == 0) return;
+        var surfaces: [4]?*c.SDL_Surface = @splat(null);
+        defer for (surfaces) |surface| if (surface) |made| c.SDL_DestroySurface(made);
+        for (sizes[0..@min(sizes.len, surfaces.len)], &surfaces) |icon, *surface| {
+            surface.* = c.SDL_CreateSurfaceFrom(@intCast(icon.width), @intCast(icon.height), c.SDL_PIXELFORMAT_RGBA32, @constCast(icon.rgba.ptr), @intCast(icon.width * 4));
+        }
+        const first = surfaces[0] orelse return logError("SDL_CreateSurfaceFrom");
+        for (surfaces[1..]) |other| if (other) |larger| {
+            if (!c.SDL_AddSurfaceAlternateImage(first, larger)) logError("SDL_AddSurfaceAlternateImage");
+        };
+        if (!c.SDL_SetWindowIcon(window.handle, first)) logError("SDL_SetWindowIcon");
+    }
+
     pub fn close(window: *Window) void {
         window.dropping.memory.deinit();
         c.cImGui_ImplSDLRenderer3_Shutdown();

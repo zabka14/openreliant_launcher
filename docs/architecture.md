@@ -1367,3 +1367,6 @@ few stars and two glows, one warm and one blue. Fields, menus and scroll bars ha
 
 The two faces of the website are in `deps/`, beside their licences, and are the only binary files that
 `scripts/check-files.sh` lets in. IBM Plex Sans, for the rest of the text, comes with the build.
+
+The launcher has OpenReliant's icon ([assets/icon](../assets/icon/README.md)). On Windows the program
+carries it, and the window takes it from there. On macOS and Linux, `src/main.zig` gives it to the window.

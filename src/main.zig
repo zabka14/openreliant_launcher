@@ -11,6 +11,7 @@ const Http = @import("core/fetch.zig").Http;
 const Instance = @import("core/instance.zig").Instance;
 const Launcher = @import("core/launcher.zig").Launcher;
 const Log = @import("core/log.zig").Log;
+const png = @import("core/png.zig");
 const Settings = @import("core/settings.zig").Settings;
 const Target = @import("core/releases.zig").Target;
 const strings = @import("core/strings.zig");
@@ -87,6 +88,7 @@ pub fn main(init: std.process.Init) !u8 {
         .hidden = options.screenshot != null,
     });
     defer window.close();
+    giveIcon(arena, &window);
     fonts.load();
 
     var http: Http = .init(init.gpa, io);
@@ -158,6 +160,34 @@ fn guardedPlaces(arena: std.mem.Allocator, io: std.Io) ![]const []const u8 {
         return user_folder.places(arena);
     };
     return std.mem.concat(arena, []const u8, &.{ try user_folder.places(arena), &.{own} });
+}
+
+/// OpenReliant's icon (`assets/icon`), at the size for a display at 100% and at the size for one at
+/// 200%. On Windows the program carries it, and the window takes it from there.
+const icons = [_][]const u8{ @embedFile("openreliant-256.png"), @embedFile("openreliant-512.png") };
+
+/// The most memory a picture of the icon takes once read: 512 by 512, at 4 bytes each.
+const most_icon = 512 * 512 * 4;
+
+/// Gives the window the icon, where the system takes it from the window: macOS, which shows it in the
+/// Dock too, and Linux.
+fn giveIcon(arena: std.mem.Allocator, window: *Window) void {
+    if (@import("builtin").os.tag == .windows) return;
+    var sizes: [icons.len]Window.Icon = undefined;
+    for (&sizes, icons) |*size, file| {
+        const picture = png.read(arena, file, most_icon) catch |err| return std.log.warn("can't read the icon: {t}", .{err});
+        size.* = .{ .width = picture.width, .height = picture.height, .rgba = picture.rgba };
+    }
+    window.setIcon(&sizes);
+}
+
+test icons {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    for (icons, [_]u32{ 256, 512 }) |file, side| {
+        const picture = try png.read(memory.allocator(), file, most_icon);
+        try std.testing.expectEqual([2]u32{ side, side }, [2]u32{ picture.width, picture.height });
+    }
 }
 
 fn print(io: std.Io, text: []const u8) !u8 {

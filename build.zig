@@ -58,6 +58,7 @@ pub fn build(b: *std.Build) void {
     launcher.addOptions("build_options", build_options);
     if (macos_sdk) |sdk| addMacosSdk(b, launcher, sdk);
     addFonts(b, launcher);
+    addIcon(b, launcher);
     const notices = addNotices(b, target, sdl_dependency);
     launcher.addImport("notices", notices);
 
@@ -93,6 +94,7 @@ pub fn build(b: *std.Build) void {
     tested.addOptions("stand_in_program", test_options);
     if (macos_sdk) |sdk| addMacosSdk(b, tested, sdk);
     addFonts(b, tested);
+    addIcon(b, tested);
     tested.addImport("notices", notices);
 
     const tests = b.addTest(.{ .root_module = tested });
@@ -116,12 +118,16 @@ fn addMacosSdk(b: *std.Build, module: *std.Build.Module, sdk: []const u8) void {
     module.addLibraryPath(b.graph.cwdRelativePath(b.pathJoin(&.{ sdk, "usr/lib" })));
 }
 
-/// Gives the Windows executable its name and version for the file's properties and the Task Manager,
-/// and its manifest (`src/platform/windows.manifest`). The rc package compiles them without the
+/// Gives the Windows executable its icon (`assets/icon`), its name and version for the file's
+/// properties and the Task Manager, and its manifest (`src/platform/windows.manifest`). The rc package compiles them without the
 /// system's headers, so every system builds the same bytes.
 fn addWindowsResources(b: *std.Build, exe: *std.Build.Step.Compile, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) void {
     const numbers = std.SemanticVersion.parse(version) catch @panic("build.zig.zon's version isn't a semantic version");
-    const script = b.addWriteFiles().add("launcher.rc", b.fmt(
+    const files = b.addWriteFiles();
+    // Beside the script, which names it.
+    _ = files.addCopyFile(b.path("assets/icon/openreliant.ico"), "launcher.ico");
+    const script = files.add("launcher.rc", b.fmt(
+        \\1 ICON "launcher.ico"
         \\1 VERSIONINFO
         \\FILEVERSION {0d},{1d},{2d},0
         \\PRODUCTVERSION {0d},{1d},{2d},0
@@ -186,6 +192,14 @@ fn interfaceIncludes(b: *std.Build) [4]std.Build.LazyPath {
     const imgui = b.dependency("imgui", .{});
     const bindings = b.dependency("dear_bindings", .{});
     return .{ imgui.path("."), imgui.path("backends"), bindings.path("."), bindings.path("backends") };
+}
+
+/// The icon as the window takes it on macOS and Linux, which `src/main.zig` embeds. On Windows, the
+/// program carries it (`addWindowsResources`).
+fn addIcon(b: *std.Build, module: *std.Build.Module) void {
+    for ([_][]const u8{ "openreliant-256.png", "openreliant-512.png" }) |file| {
+        module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("assets/icon/{s}", .{file})) });
+    }
 }
 
 /// The fonts the launcher carries, which `src/ui/fonts.zig` embeds.
