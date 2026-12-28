@@ -209,7 +209,8 @@ pub fn shellLink(arena: Allocator, link: Link) LinkError![]u8 {
     try put(arena, &out, u16, 0);
 
     // The strings: the working folder, the arguments and the icon.
-    try putString(arena, &out, std.fs.path.dirname(link.program) orelse "");
+    // A path of Windows, whatever system the tests run on.
+    try putString(arena, &out, std.fs.path.dirnameWindows(link.program) orelse "");
     if (flags.has_arguments) try putString(arena, &out, try std.mem.join(arena, " ", link.arguments));
     try putString(arena, &out, link.program);
 
