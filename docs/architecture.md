@@ -232,8 +232,20 @@ A download goes on while an archive is checked, and stops only once the engine i
 that is refused costs nothing. A download that was cancelled holds back neither the archive nor Play,
 even when it takes long to end.
 
-An archive that the player picked isn't compared with the release's checksums. What the launcher
-checks is that it is whole and that its program answers as the engine.
+Once the engine is added, the launcher compares the archive with the official one of its version,
+when it may go on the network by itself (the "check for updates" preference). It asks GitHub for the
+release of that version, reads its `-sha256sums.txt`, and looks for the digest of the archive by its
+official name for this system, since the player may have renamed theirs. The engine is used whatever
+comes of it, since the player may have built it:
+
+- **It matches.** The launcher's log says so, and nothing is shown.
+- **It differs.** A problem that doesn't stop anything says that the file isn't the official archive
+  of that version: it is damaged, or was changed. The player downloads it again, unless they built it.
+- **It can't be compared.** The network fails, or the release or its digest for this system isn't
+  there. A problem that doesn't stop anything says so, with the reason.
+
+Without the preference, or without a network, the archive isn't compared and nothing is shown. What
+the launcher checks then is that the archive is whole and that its program answers as the engine.
 
 ### The store
 

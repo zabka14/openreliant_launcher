@@ -102,6 +102,11 @@ pub const Problem = union(enum) {
     archive_refused: struct { file: []const u8, why: store.Refusal, needed: releases.Target },
     /// The archive `file` couldn't be read, or its engine written to the store.
     import_failed: struct { file: []const u8, err: anyerror },
+    /// The archive `file` was added, and isn't the official one of its version.
+    archive_unofficial: struct { file: []const u8, version: engines.Version },
+    /// The archive `file` was added, and couldn't be compared with the official one of its version, for
+    /// this reason. Null when the release has no checksum for it.
+    archive_uncompared: struct { file: []const u8, version: engines.Version, err: ?anyerror },
 
     /// The problem in words, for the player of `game`.
     pub fn words(problem: Problem, arena: Allocator, game: *const Game) Allocator.Error![]const u8 {
@@ -173,6 +178,11 @@ pub const Problem = union(enum) {
             .version_holds => |what| strings.fill(arena, texts.version_holds, .{ .engine = engine.name, .version = try print(arena, what.version), .path = what.path }),
             .version_elsewhere => |program| strings.fill(arena, texts.version_elsewhere, .{ .file = program }),
             .import_failed => |what| strings.fill(arena, texts.import_failed, .{ .file = what.file, .reason = strings.reason(what.err) }),
+            .archive_unofficial => |what| strings.fill(arena, texts.archive_unofficial, .{ .file = what.file, .engine = engine.name, .version = try print(arena, what.version) }),
+            .archive_uncompared => |what| if (what.err) |err|
+                strings.fill(arena, texts.archive_uncompared, .{ .file = what.file, .engine = engine.name, .version = try print(arena, what.version), .reason = strings.reason(err) })
+            else
+                strings.fill(arena, texts.archive_unlisted, .{ .file = what.file, .engine = engine.name, .version = try print(arena, what.version) }),
             .archive_refused => |what| switch (what.why) {
                 .not_engine => strings.fill(arena, texts.archive_not_engine, .{ .file = what.file, .engine = engine.name }),
                 .damaged => strings.fill(arena, texts.archive_damaged, .{ .file = what.file }),
@@ -237,6 +247,9 @@ pub const Problem = union(enum) {
             .mods_left_out,
             .archive_refused,
             .import_failed,
+            // The engine was added, and can be played.
+            .archive_unofficial,
+            .archive_uncompared,
             => return null,
         }, .{ .game = game.name, .engine = game.engine.name });
     }

@@ -67,6 +67,7 @@ const OwnUpdate = own_update.OwnUpdate;
 const Preferences = @import("preferences.zig").Preferences;
 const updates = @import("updates.zig");
 const Release = @import("releases.zig").Release;
+const releases = @import("releases.zig");
 
 /// The file in the folder of logs that takes what the engine writes to its standard error.
 const errors_name = "game-errors.txt";
@@ -83,8 +84,21 @@ const Check = jobs.Job(union(enum) {
     unpacking,
     archive: stores.Outcome,
     archive_failed: anyerror,
+    /// What came of comparing the archive that was added with its official release, after `archive`.
+    official: Official,
     failed: anyerror,
 }, void);
+
+/// An archive the player gave, compared with the checksums its release publishes.
+const Official = struct {
+    version: engines.Version,
+    verdict: union(enum) {
+        matches,
+        differs,
+        /// It couldn't be compared, for this reason. Null when the release has no checksum for it.
+        uncompared: ?anyerror,
+    },
+};
 
 const Looked = struct {
     inspection: contract.Inspection,
@@ -2351,7 +2365,10 @@ pub const Launcher = struct {
     /// Makes the file at `path` the engine: a program, which is asked for its version and stays where
     /// it is, or an archive, whose engine is added to the store. A download goes on until it is.
     pub fn pickEngine(launcher: *Launcher, path: []const u8) Allocator.Error!void {
-        try launcher.startCheck(checkEngine, path, .engine, .{launcher.settings.folder});
+        // An archive is compared with its release only where the launcher may go on the network by
+        // itself.
+        const network = if (launcher.preferences().check_updates) launcher.network else null;
+        try launcher.startCheck(checkEngine, path, .engine, .{ launcher.settings.folder, network });
     }
 
     /// Stops looking at what the player picked, or adding the archive that it is. It is over a moment
@@ -2406,20 +2423,45 @@ pub const Launcher = struct {
         return if (game.completion) |completion| completion.missing(io, folder) else .empty;
     }
 
-    fn checkEngine(job: *Check, game: *const Game, path: []const u8, data: ?DataFolder) Io.Cancelable!void {
+    fn checkEngine(job: *Check, game: *const Game, path: []const u8, data: ?DataFolder, network: ?fetch.Network) Io.Cancelable!void {
         if (try archives.isMeant(job.io, path)) {
             try job.send(.unpacking);
             const outcome = import(job, game.engine, path, data) catch |err| switch (err) {
                 error.Canceled => return error.Canceled,
                 else => return job.send(.{ .archive_failed = err }),
             };
-            return job.send(.{ .archive = outcome });
+            try job.send(.{ .archive = outcome });
+            const added = switch (outcome) {
+                .added => |added| added,
+                .refused => return,
+            };
+            const official = compareOfficial(job, game.engine, path, network orelse return, added.version) catch |err| switch (err) {
+                error.Canceled => return error.Canceled,
+                else => Official{ .version = added.version, .verdict = .{ .uncompared = err } },
+            };
+            return job.send(.{ .official = official });
         }
         const answer = engines.ask(job.arena(), job.io, game, path) catch |err| switch (err) {
             error.Canceled => |canceled| return canceled,
             error.OutOfMemory => return job.send(.{ .failed = err }),
         };
         try job.send(.{ .engine = answer });
+    }
+
+    /// Compares the archive at `path`, of `version` for this machine, with the checksums of its release.
+    fn compareOfficial(job: *Check, of: *const engines.Engine, path: []const u8, network: fetch.Network, version: engines.Version) !Official {
+        const arena = job.arena();
+        const none: Official = .{ .version = version, .verdict = .{ .uncompared = null } };
+        const release = try updates.askFor(arena, network, of, version) orelse return none;
+        // By the name of the official archive: the player may have renamed theirs.
+        const archive = try release.archive(arena, of, .host) orelse return none;
+        const checksums = try release.checksums(arena, of) orelse return none;
+        const list = try network.read(arena, .{ .url = checksums.url, .limit = downloads.longest_checksums });
+        const expected = releases.digestIn(list, archive.name) orelse return none;
+        const file = try Io.Dir.cwd().openFile(job.io, path, .{});
+        defer file.close(job.io);
+        const same = std.mem.eql(u8, &try downloads.digestOf(job.io, file), &expected);
+        return .{ .version = version, .verdict = if (same) .matches else .differs };
     }
 
     /// Adds the engine in the archive at `path` to the store.
@@ -2595,6 +2637,7 @@ pub const Launcher = struct {
                     .unpacking => checking.unpacking = true,
                     .archive => |outcome| try launcher.tookArchive(checking.path, outcome),
                     .archive_failed => |err| try launcher.report(.{ .import_failed = .{ .file = std.fs.path.basename(checking.path), .err = err } }),
+                    .official => |official| try launcher.tookOfficial(checking.path, official),
                     .folder => |looked| try launcher.tookFolder(checking.path, checking.purpose, looked),
                     .engine => |answer| try launcher.tookEngine(checking.path, answer),
                     .place => |place| try launcher.tookPlace(place.path, checking.purpose.place.chosen, place.found),
@@ -3139,6 +3182,17 @@ pub const Launcher = struct {
         switch (outcome) {
             .added => |added| try launcher.chose(.managed, added.program, added.version),
             .refused => |why| try launcher.report(.{ .archive_refused = .{ .file = std.fs.path.basename(path), .why = why, .needed = .host } }),
+        }
+    }
+
+    /// Tells what came of comparing the archive at `path` with its release. The engine is used whatever
+    /// it is: the player may have built it.
+    fn tookOfficial(launcher: *Launcher, path: []const u8, official: Official) Allocator.Error!void {
+        const file = std.fs.path.basename(path);
+        switch (official.verdict) {
+            .matches => try launcher.noteEngine(strings.launcher_log.official, official.version),
+            .differs => try launcher.report(.{ .archive_unofficial = .{ .file = file, .version = official.version } }),
+            .uncompared => |err| try launcher.report(.{ .archive_uncompared = .{ .file = file, .version = official.version, .err = err } }),
         }
     }
 
@@ -4664,6 +4718,71 @@ test "an archive the player has is added to the engines, and Play uses it" {
     }
 }
 
+test "an archive the player has is compared with the official one of its version, and used whatever it is" {
+    const Case = struct { release: ?StandInNetwork.Release, words: ?[]const u8 };
+    for ([_]Case{
+        .{ .release = .{}, .words = null },
+        .{ .release = .{ .wrong_digest = true }, .words = "downloaded (1) isn't the official archive of Stand-in Engine 1.1.0: it is damaged, or was changed. Download it again, unless you built it yourself." },
+        .{ .release = .{ .has_checksums = false }, .words = "downloaded (1) couldn't be compared with the official archive of Stand-in Engine 1.1.0: its release has no checksum for it." },
+        .{ .release = .{ .has_archive = false }, .words = "downloaded (1) couldn't be compared with the official archive of Stand-in Engine 1.1.0: its release has no checksum for it." },
+        .{ .release = null, .words = "downloaded (1) couldn't be compared with the official archive of Stand-in Engine 1.1.0: its release has no checksum for it." },
+    }) |case| {
+        const fixture: *Fixture = try .create();
+        defer fixture.destroy();
+        var network: StandInNetwork = .init();
+        defer network.deinit();
+        const launcher = &fixture.launcher;
+        var log: Log = try .init(testing.allocator, testing.io, launcher.settings.folder.?);
+        defer log.deinit();
+        launcher.log = &log;
+        defer launcher.log = null;
+        if (case.release) |release| _ = try network.publish(release);
+        launcher.network = network.network();
+        // Whatever its name is: it is compared by the name of the official archive.
+        try launcher.pickEngine(try fixture.makeArchive("downloaded (1)", .{}));
+        try fixture.settle();
+        if (case.words) |words| {
+            try testing.expectEqualStrings(words, launcher.notice.?.text);
+            try testing.expectEqual(null, launcher.notice.?.title);
+        } else try testing.expectEqual(null, launcher.notice);
+        try testing.expectEqual(engines.Kind.managed, launcher.engine().?.kind);
+        try testing.expectFmt("1.1.0", "{f}", .{launcher.engine().?.version});
+        const text = try Io.Dir.cwd().readFileAlloc(testing.io, log.path, fixture.program.arena(), .unlimited);
+        try testing.expectEqual(case.words == null, std.mem.find(u8, text, "The archive of Stand-in Engine 1.1.0 matches the official one.") != null);
+    }
+}
+
+test "an archive the player has isn't compared when the launcher can't go on the network by itself" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    _ = try network.publish(.{ .wrong_digest = true });
+    launcher.network = network.network();
+    try launcher.setPreference(.check_updates, .{ .toggle = false });
+    try launcher.pickEngine(try fixture.makeArchive("given.zip", .{}));
+    try fixture.settle();
+    try testing.expectEqual(null, launcher.notice);
+    try testing.expectEqual(0, network.askedOf(&stand_in.engine));
+    try testing.expectFmt("1.1.0", "{f}", .{launcher.engine().?.version});
+}
+
+test "an archive the player has is used when the network fails, which says why it wasn't compared" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    var network: StandInNetwork = .init();
+    defer network.deinit();
+    const launcher = &fixture.launcher;
+    const files = try network.publish(.{});
+    try network.put(files.checksums, .{ .fails = error.Interrupted });
+    launcher.network = network.network();
+    try launcher.pickEngine(try fixture.makeArchive("given.zip", .{}));
+    try fixture.settle();
+    try testing.expect(std.mem.startsWith(u8, launcher.notice.?.text, "given.zip couldn't be compared with the official archive of Stand-in Engine 1.1.0: "));
+    try testing.expectFmt("1.1.0", "{f}", .{launcher.engine().?.version});
+}
+
 test "an archive that can't be used is refused with the reason, and what was there stays" {
     const fixture: *Fixture = try .create();
     defer fixture.destroy();
@@ -4735,7 +4854,8 @@ test "an archive is added during a download, which stops only once it is" {
     try launcher.pickEngine(try fixture.makeArchive("good.zip", .{}));
     try fixture.waitChecked();
     try fixture.settle();
-    try testing.expectEqual(null, launcher.notice);
+    // Only 1.2.0 is out, so 1.1.0 can't be compared: it is used all the same.
+    try fixture.expectNotice(.archive_uncompared);
     try testing.expectFmt("1.1.0", "{f}", .{launcher.engine().?.version});
 }
 

@@ -682,6 +682,9 @@ pub const problems = struct {
     pub const archive_holds = "{engine} wasn't added: the folder of this version holds {path}, which isn't part of it. Move that to another folder, and add {engine} again.";
     pub const archive_damaged = "{file} is damaged or incomplete. Download it again.";
     pub const archive_other_target = "{file} is for {target}. This computer needs the one for {needed}.";
+    pub const archive_unofficial = "{file} isn't the official archive of {engine} {version}: it is damaged, or was changed. Download it again, unless you built it yourself.";
+    pub const archive_uncompared = "{file} couldn't be compared with the official archive of {engine} {version}: {reason}.";
+    pub const archive_unlisted = "{file} couldn't be compared with the official archive of {engine} {version}: its release has no checksum for it.";
 };
 
 /// The screen of a problem that stops the player, `src/screens/problem.zig`.
@@ -785,6 +788,7 @@ pub const launcher_log = struct {
     pub const downloading = "Downloading {engine} {version}.";
     pub const latest = "(the latest)";
     pub const added = "{engine} {version} is in the store.";
+    pub const official = "The archive of {engine} {version} matches the official one.";
     pub const problem = "{text} [{id}]";
     pub const installing = "Installing in {folder}.";
     pub const completing = "Adding to the game in {folder}.";

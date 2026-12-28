@@ -58,7 +58,7 @@ pub const Order = struct {
 };
 
 /// A line for each archive is all it holds.
-const longest_checksums = 64 * 1024;
+pub const longest_checksums = 64 * 1024;
 
 /// The work of a `Download`.
 pub fn run(job: *Download, order: Order) Io.Cancelable!void {
