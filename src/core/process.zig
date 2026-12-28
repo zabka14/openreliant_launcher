@@ -68,9 +68,16 @@ pub const FollowError = Allocator.Error || std.process.SpawnError || Child.WaitE
 /// second. An error of either stops the program, and so does cancelling: with everything it started,
 /// and before this returns. On Windows it stops as well when the launcher itself is killed.
 pub fn follow(gpa: Allocator, io: Io, argv: []const []const u8, reader: anytype) (FollowError || ErrorOf(@TypeOf(reader)))!Child.Term {
+    return followHolding(gpa, io, argv, &.{}, reader);
+}
+
+/// As `follow`, and the program holds the files `held` as long as it runs (`held.zig`). Where the
+/// system doesn't stop it with the launcher, on Linux and macOS, a launcher opened later sees that it
+/// still runs, and waits for its end.
+pub fn followHolding(gpa: Allocator, io: Io, argv: []const []const u8, held: []const Io.File, reader: anytype) (FollowError || ErrorOf(@TypeOf(reader)))!Child.Term {
     var tree: Tree = try .open();
     defer tree.close();
-    var child = try startWith(io, argv, .{ .stdout = .pipe, .stderr = .pipe }, true);
+    var child = try startWith(io, argv, .{ .stdout = .pipe, .stderr = .pipe, .held = held }, true);
     // Closed last, as in `run`.
     const pipes = [_]Io.File{ child.stdout.?, child.stderr.? };
     child.stdout = null;
@@ -293,6 +300,10 @@ const TestReader = struct {
         return module.follow(testing.allocator, testing.io, &.{ path, "install" }, reader);
     }
 
+    fn followHolding(reader: *TestReader, path: []const u8, held: []const Io.File) !Child.Term {
+        return module.followHolding(testing.allocator, testing.io, &.{ path, "install" }, held, reader);
+    }
+
     fn line(reader: *TestReader, output: Output, text: []const u8) Allocator.Error!void {
         try reader.text.print(reader.arena, "{t}:{s}\n", .{ output, text });
     }
@@ -335,4 +346,26 @@ test "cancelling stops the program that is followed, and what it started" {
     try testing.io.sleep(.fromMilliseconds(300), .awake);
     try testing.expectError(error.FileNotFound, program.tmp.dir.access(testing.io, "ended.txt", .{}));
     try testing.expectError(error.FileNotFound, program.tmp.dir.access(testing.io, "another-ended.txt", .{}));
+}
+
+test "a program that is followed holds what it is given, until it ends" {
+    const held = @import("held.zig");
+    const io = testing.io;
+    var program: stand_in.Program = try .create("tool");
+    defer program.destroy();
+    try program.hold();
+    const given = [_]Io.File{try held.take(io, program.tmp.dir, "given")};
+    var own = true;
+    defer if (own) given[0].close(io);
+    var reader: TestReader = .{ .arena = program.arena() };
+    var running = try io.concurrent(TestReader.followHolding, .{ &reader, program.path, &given });
+    defer _ = running.cancel(io) catch {};
+    _ = try program.arguments();
+    // The launcher that started it is gone: the program holds it alone.
+    given[0].close(io);
+    own = false;
+    try testing.expect(held.isHeld(io, program.tmp.dir, "given"));
+    try program.release();
+    _ = try running.await(io);
+    try testing.expect(!held.isHeld(io, program.tmp.dir, "given"));
 }

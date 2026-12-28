@@ -253,6 +253,9 @@ pub const Launcher = struct {
     resuming: ?[]const u8 = null,
     /// Set while a game that an earlier run of the launcher started goes on. How it ends isn't known.
     left_running: ?Pace = null,
+    /// Set while an install that an earlier run of the launcher started goes on: where the system
+    /// doesn't stop it with the launcher, on Linux and macOS. Nothing may write in its folder until it ends.
+    left_installing: ?Pace = null,
     turn: ?Turn = null,
     /// Set while the game is about to start as the launcher opens, without a click on Play.
     starting: ?Starting = null,
@@ -456,6 +459,7 @@ pub const Launcher = struct {
             .engines = known,
             .library = installations,
             .left_running = if (left_running) .{} else null,
+            .left_installing = if (settings.folder) |data| if (isHeldIn(io, data.path, .installing)) .{} else null else null,
             .discs = discs,
             .completion = completion,
             .drives = .init(gpa, io, wake, game),
@@ -753,11 +757,24 @@ pub const Launcher = struct {
         return held.isHeld(io, folder, Entry.running.name());
     }
 
+    /// Whether an install that an earlier run of the launcher started still runs. The launcher waits
+    /// for its end before it offers to resume it, or does anything else with the installations.
+    pub fn installLeftRuns(launcher: *const Launcher) bool {
+        return launcher.left_installing != null;
+    }
+
+    /// Whether a program holds the file `entry` in the data folder `path`.
+    fn isHeldIn(io: Io, path: []const u8, entry: Entry) bool {
+        const folder = Io.Dir.cwd().openDir(io, path, .{}) catch return false;
+        defer folder.close(io);
+        return held.isHeld(io, folder, entry.name());
+    }
+
     /// Whether the player can pick a folder or an engine, or change the list.
     pub fn canPick(launcher: *const Launcher) bool {
         // While the engine lists something, its program can't be replaced, nor the folder.
         const lists = if (launcher.listing) |listing| listing.runs() else false;
-        return launcher.checking == null and launcher.copying == null and launcher.removing == null and launcher.deleting == null and launcher.changing_mods == null and !lists and !launcher.installRuns() and !launcher.gameRuns();
+        return launcher.checking == null and launcher.copying == null and launcher.removing == null and launcher.deleting == null and launcher.changing_mods == null and !lists and !launcher.installRuns() and !launcher.gameRuns() and !launcher.installLeftRuns();
     }
 
     /// Whether an install runs, or is being stopped. It uses the engine, and writes in the folder of the
@@ -1323,7 +1340,7 @@ pub const Launcher = struct {
     /// Whether the launcher may write in the settings file of the game that `installed` is.
     fn canWriteIn(launcher: *const Launcher, installed: library.Installation) bool {
         const known = launcher.stateOf(installed) orelse return false;
-        return known.allows(.change_settings) and launcher.copying == null and launcher.deleting == null and !launcher.installRuns() and !launcher.gameRuns();
+        return known.allows(.change_settings) and launcher.copying == null and launcher.deleting == null and !launcher.installRuns() and !launcher.gameRuns() and !launcher.installLeftRuns();
     }
 
     /// The settings of the installation shown, for the engine that plays it.
@@ -1362,7 +1379,7 @@ pub const Launcher = struct {
     /// Whether a release can be downloaded now. The launcher waits for GitHub's answer first, so as
     /// not to ask it twice.
     fn canGet(launcher: *const Launcher) bool {
-        return launcher.network != null and launcher.getting == null and launcher.looking == null and launcher.removing == null and !launcher.installRuns() and !launcher.gameRuns();
+        return launcher.network != null and launcher.getting == null and launcher.looking == null and launcher.removing == null and !launcher.installRuns() and !launcher.gameRuns() and !launcher.installLeftRuns();
     }
 
     /// Downloads the latest release of the engine, and makes it the engine. For an installation that
@@ -2791,10 +2808,19 @@ pub const Launcher = struct {
             launcher.turn = .ended;
             try launcher.readGameSettings();
         };
+        try launcher.followLeftInstall();
         try launcher.goOnStarting();
     }
 
     /// Takes in what the copy did.
+    /// Looks whether the install that an earlier launcher left running has ended.
+    fn followLeftInstall(launcher: *Launcher) Allocator.Error!void {
+        const pace = if (launcher.left_installing) |*pace| pace else return;
+        if (!pace.due(launcher.io) or isHeldIn(launcher.io, launcher.settings.folder.?.path, .installing)) return;
+        launcher.left_installing = null;
+        try launcher.note(strings.launcher_log.install_left_ended, .{});
+    }
+
     fn followCopy(launcher: *Launcher) Allocator.Error!void {
         const copying = if (launcher.copying) |*copying| copying else return;
         while (copying.job.next()) |event| switch (event) {
@@ -3014,6 +3040,7 @@ pub const Launcher = struct {
             .engine = try nameOf(arena, used),
             .logs = if (launcher.settings.folder) |data| try data.join(arena, .logs) else null,
             .completes = completes,
+            .held = if (launcher.settings.folder) |data| data.path else null,
         };
     }
 
@@ -8511,4 +8538,42 @@ test "a resumed install uses the version its installation stays on, and waits wh
     try testing.expect(!launcher.installation().?.incomplete);
     try testing.expectEqual(null, launcher.installation().?.pinned);
     try fixture.expectEngine("1.2.0");
+}
+
+test "an install that an earlier launcher left running holds the installations back until it ends" {
+    const fixture: *Fixture = try .create();
+    defer fixture.destroy();
+    defer stand_in.script = .{};
+    const launcher = &fixture.launcher;
+    stand_in.script = .{ .acts = &.{ .make_game, .{ .say = "  game.dat" }, .stay } };
+    try prepareInstall(fixture, &.{"whole"});
+    try launcher.install();
+    try waitInstall(fixture);
+    const data = try Io.Dir.cwd().openDir(testing.io, try fixture.path("data"), .{});
+    defer data.close(testing.io);
+    // The install holds its file while it runs, and gives it to the programs it starts.
+    try testing.expect(held.isHeld(testing.io, data, Entry.installing.name()));
+    launcher.cancelInstall();
+    try fixture.settle();
+    try testing.expect(!held.isHeld(testing.io, data, Entry.installing.name()));
+    const id = try fixture.program.arena().dupe(u8, launcher.installation().?.id);
+    try testing.expect(launcher.canResume(id));
+
+    // The launcher is killed, and the engine that it started goes on: here the test holds the file.
+    const left = try held.take(testing.io, data, Entry.installing.name());
+    var holds = true;
+    defer if (holds) left.close(testing.io);
+    fixture.close();
+    try fixture.open();
+    try launcher.update();
+    try testing.expect(launcher.installLeftRuns());
+    try testing.expect(!launcher.canResume(id) and !launcher.canPick() and !launcher.canPlay());
+    try launcher.resumeInstall(id, true);
+    try testing.expect(launcher.installing == null and launcher.resuming == null and launcher.checking == null);
+
+    // It ends.
+    left.close(testing.io);
+    holds = false;
+    try fixture.settle();
+    try testing.expect(!launcher.installLeftRuns() and launcher.canResume(id));
 }

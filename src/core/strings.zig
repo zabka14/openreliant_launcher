@@ -73,6 +73,8 @@ pub const home = struct {
     pub const checking = "Checking...";
     pub const importing = "Checking and unpacking {file}...";
     pub const playing = "{game} is running.";
+    /// An install that an earlier launcher started, which outlived it (`Launcher.installLeftRuns`).
+    pub const install_left = "An earlier install of {game} is still running. You can resume it when it ends.";
     pub const folder = "Game folder";
     pub const installation = "Installation";
     pub const none = "None yet";
@@ -796,6 +798,7 @@ pub const launcher_log = struct {
     pub const install_canceled = "The install was stopped.";
     pub const game_started = "The game starts with {engine} {version}.";
     pub const game_ended = "The game ended.";
+    pub const install_left_ended = "The install that an earlier launcher started has ended.";
 };
 
 pub const install_log = struct {

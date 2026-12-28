@@ -1023,6 +1023,18 @@ isn't started by itself once the player has changed a disc or the folder, or lef
 install that failed, "Try again" shows the same screen and waits for the player, since what the install was
 given may be what was wrong.
 
+On Linux and macOS the installer goes on when the launcher is killed, since the system has no job object
+to stop it with the launcher, and Zig's standard library gives no way to ask Linux for a signal when the
+launcher ends (`PR_SET_PDEATHSIG` needs code run in the new process before the installer starts). So the
+install holds `install.running` in the data folder while it runs, and `process.followHolding` gives the
+file to the installer, which holds it until it ends, as the game holds `game.running`. A launcher that
+opens and finds the file held waits (`Launcher.installLeftRuns`): the home screen says that an earlier
+install still runs, and nothing can be picked, played, resumed or deleted, so nothing writes in the
+folder at the same time. The launcher looks at the file a few times a second, and once it is free the
+install can be resumed as usual. The launcher doesn't learn how it ended, so the installation keeps its
+mark, and resuming goes over what the installer did. On Windows the installer ends with the launcher, and
+the file is free at once.
+
 The install goes over everything again, unless disc 1 was copied whole. The settings then keep `Whole1`,
 which is written once the install has stopped, so not when the launcher is killed. The next install is told
 (`Order.whole`) when it is given the same disc 1 and the same version of the engine. StarLancer's description makes sure
@@ -1123,7 +1135,8 @@ before the archives are.
 `process.follow` runs the installer and gives its lines as they come. When the job is cancelled, it stops
 the program and all that the program started: with a job object on Windows, which also stops them when the
 launcher is killed, and with a process group elsewhere. On Linux and macOS a launcher that is killed
-leaves the installer to finish, and the installation keeps its mark.
+leaves the installer to finish, and the installation keeps its mark. The next launcher waits for it
+(see "Stopping and resuming").
 
 **Unverified:** the messages were recorded from OpenReliant 1.1.0-rc.9 with discs made by hand. A full
 disk, the Russian release and real discs weren't tried.
@@ -1311,6 +1324,7 @@ the user (`src/platform/user_folder.zig`).
 | `launcher.lock` | Nothing. Held by the launcher while it runs |
 | `launcher.call` | Nothing. There while a second start asks for the window of the first |
 | `game.running` | Nothing. Held by the game while it runs, and there after |
+| `install.running` | Nothing. Held by an install and its installer while they run, and there after |
 | `logs/crash-<date>-<time>.txt` | What was set aside when the game stopped with an error, named after the time in UTC |
 | `logs/install-<date>-<time>.txt` | The log of an install or a completion. The last 10 stay |
 | `logs/game-errors.txt` | What the engine wrote to its standard error the last time the game ran |
@@ -1359,7 +1373,8 @@ An entry that this version doesn't understand stays in the file, and its id isn'
 The tests run a stand-in in place of the engine, `src/core/stand_in_program.zig`, which the build
 makes for them alone. `stand_in.Program` (`src/core/stand_in.zig`) puts a copy of it in a temporary
 folder and gives it its replies: what it writes, the files it makes, its exit code, and whether it stays
-running.
+running. An installer that outlived the launcher is a file that the test holds itself, in place of the
+installer (`held.zig` tells no difference), so that this is tested on every system.
 
 `stand_in_network.zig` stands in for the network: it answers each address with what the test gave,
 and `publish` puts out a release of the stand-in engine. `stand_in_archive.zig` makes the archives.

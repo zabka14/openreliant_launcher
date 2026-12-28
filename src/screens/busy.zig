@@ -37,6 +37,7 @@ pub fn drawCancel(view: *View) bool {
 pub fn words(launcher: *const Launcher) ?[]const u8 {
     const game = launcher.game.name;
     if (launcher.gameRuns()) return gui.fill(strings.home.playing, .{ .game = game });
+    if (launcher.installLeftRuns()) return gui.fill(strings.home.install_left, .{ .game = game });
     if (launcher.installRuns()) {
         const running = &launcher.installing.?;
         if (running.job.isCanceled()) return strings.home.canceling;

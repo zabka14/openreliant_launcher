@@ -473,7 +473,7 @@ fn sizeOnDisc(arena: Allocator, io: Io, path: []const u8, engine: []const u8, pa
     };
 }
 
-/// Follows the installer, for `process.follow`.
+/// Follows the installer, for `process.followHolding`.
 const Follower = struct {
     run: *installs.Run,
     order: contract.Order,
@@ -531,7 +531,7 @@ const Follower = struct {
         if (follower.translation) |path| try argv.appendSlice(arena, &.{ "--translation", path });
         for (follower.sources) |source| try argv.appendSlice(arena, &.{ "--from", source.path });
         try argv.append(arena, order.folder);
-        const term = process.follow(follower.run.job.gpa, io, argv.items, follower) catch |err| switch (err) {
+        const term = process.followHolding(follower.run.job.gpa, io, argv.items, follower.run.held, follower) catch |err| switch (err) {
             error.Canceled, error.OutOfMemory => |other| return other,
             else => |other| return .{ .why = .{ .unstartable = other } },
         };
