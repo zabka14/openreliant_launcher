@@ -279,5 +279,6 @@ line you submit: understand it, test it, and make sure it meets the project's st
 ## License
 
 - Source code is licensed under the [Mozilla Public License 2.0](LICENSE), as OpenReliant is.
-- The libraries and fonts in the program keep their own licences. Each release archive holds them as
-  `LICENSE-*.txt`, and the **About** screen shows them.
+- The libraries, fonts and drawing in the program keep their own licences. OpenReliant's Predator is
+  under [Creative Commons Attribution-ShareAlike 4.0](deps/predator/LICENSE.txt). Each release archive
+  holds them as `LICENSE-*.txt`, and the **About** screen shows them.

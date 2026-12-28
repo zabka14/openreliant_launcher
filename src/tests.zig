@@ -134,6 +134,7 @@ test {
     _ = @import("ui/mod_row.zig");
     _ = @import("ui/modal.zig");
     _ = @import("ui/page.zig");
+    _ = @import("ui/predator.zig");
     _ = @import("ui/shapes.zig");
     _ = @import("ui/theme.zig");
     _ = @import("ui/widgets.zig");

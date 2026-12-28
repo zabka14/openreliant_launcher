@@ -5,6 +5,7 @@ const c = @import("c");
 
 const fonts = @import("fonts.zig");
 const gui = @import("gui.zig");
+const predator = @import("predator.zig");
 const shapes = @import("shapes.zig");
 const theme = @import("theme.zig");
 
@@ -25,11 +26,16 @@ const State = struct {
     }
 };
 
-/// The screen's title.
+/// The screen's title, with OpenReliant's Predator at the right end of its slot when there is room.
 pub fn title(words: []const u8) void {
-    fonts.push(.title, fonts.size.title);
-    defer fonts.pop();
-    label(theme.text_strong, gui.upper(words));
+    const start = c.ImGui_GetCursorScreenPos();
+    const room = c.ImGui_GetContentRegionAvail();
+    {
+        fonts.push(.title, fonts.size.title);
+        defer fonts.pop();
+        label(theme.text_strong, gui.upper(words));
+    }
+    if (predator.fits(room.x, c.ImGui_GetItemRectSize().x)) predator.draw(c.ImGui_GetWindowDrawList(), start.x + room.x, start.y, room.y);
 }
 
 /// Text that wraps at the slot's width.

@@ -23,7 +23,7 @@ request from a fork:
 | `openreliant-launcher-v<version>-macos-aarch64.tar.gz` | macOS | `aarch64-macos` |
 
 Each holds one folder with the archive's name, and in it the program, `README.md`, `LICENSE`,
-`CHANGELOG.md` once there is one, and a `LICENSE-*.txt` for each library and font in the program.
+`CHANGELOG.md` once there is one, and a `LICENSE-*.txt` for each library, font and drawing in the program.
 `zig build` installs these licences (`addNotices` in `build.zig`), and puts them in the program for its About screen: a new library adds its own.
 
 `openreliant-launcher-v<version>-sha256sums.txt` lists the SHA-256 of each archive, in the format
